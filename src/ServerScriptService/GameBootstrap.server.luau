@@ -88,29 +88,41 @@ DayNightService.Start()
 MonetizationAndRewardsService.Start()
 
 -- Central Shop & Progression RemoteEvent Router
+local shopHandlers: {[string]: (Player, any, any) -> ()} = {
+	BuyUpgrade = function(p, a1)
+		if typeof(a1) == "string" then UpgradeShopService.HandleBuyUpgrade(p, a1) end
+	end,
+	InstantSell = function(p, a1)
+		if typeof(a1) == "string" then BlackMarketService.HandleInstantSell(p, a1) end
+	end,
+	ListAuction = function(p, a1, a2)
+		if typeof(a1) == "string" then
+			BlackMarketService.HandleListAuction(p, a1, typeof(a2) == "number" and a2 or nil)
+		end
+	end,
+	PlaceBid = function(p, a1)
+		BlackMarketService.HandlePlaceBid(p, typeof(a1) == "number" and a1 or nil)
+	end,
+	FuseRelics = function(p, a1)
+		if typeof(a1) == "string" then ProgressionService.HandleFuseRelics(p, a1) end
+	end,
+	ScrapCraft = function(p) ProgressionService.HandleScrapCraft(p) end,
+	DoRebirth = function(p) ProgressionService.HandleRebirth(p) end,
+	ToggleLock = function(p, a1)
+		if typeof(a1) == "string" then ProgressionService.HandleToggleLock(p, a1) end
+	end,
+	BuyPass = function(p, a1)
+		if typeof(a1) == "string" then MonetizationAndRewardsService.HandlePurchaseRequest(p, "GamePass", a1) end
+	end,
+	BuyProduct = function(p, a1)
+		if typeof(a1) == "string" then MonetizationAndRewardsService.HandlePurchaseRequest(p, "DevProduct", a1) end
+	end,
+}
+
 local shopRe = RS.Remotes:WaitForChild("ShopAction") :: RemoteEvent
 shopRe.OnServerEvent:Connect(function(player: Player, action: string, arg1: any, arg2: any)
-	if action == "BuyUpgrade" and typeof(arg1) == "string" then
-		UpgradeShopService.HandleBuyUpgrade(player, arg1)
-	elseif action == "InstantSell" and typeof(arg1) == "string" then
-		BlackMarketService.HandleInstantSell(player, arg1)
-	elseif action == "ListAuction" and typeof(arg1) == "string" then
-		BlackMarketService.HandleListAuction(player, arg1, typeof(arg2) == "number" and arg2 or nil)
-	elseif action == "PlaceBid" then
-		BlackMarketService.HandlePlaceBid(player, typeof(arg1) == "number" and arg1 or nil)
-	elseif action == "FuseRelics" and typeof(arg1) == "string" then
-		ProgressionService.HandleFuseRelics(player, arg1)
-	elseif action == "ScrapCraft" then
-		ProgressionService.HandleScrapCraft(player)
-	elseif action == "DoRebirth" then
-		ProgressionService.HandleRebirth(player)
-	elseif action == "ToggleLock" and typeof(arg1) == "string" then
-		ProgressionService.HandleToggleLock(player, arg1)
-	elseif action == "BuyPass" and typeof(arg1) == "string" then
-		MonetizationAndRewardsService.HandlePurchaseRequest(player, "GamePass", arg1)
-	elseif action == "BuyProduct" and typeof(arg1) == "string" then
-		MonetizationAndRewardsService.HandlePurchaseRequest(player, "DevProduct", arg1)
-	end
+	local fn = shopHandlers[action]
+	if fn then fn(player, arg1, arg2) end
 end)
 
 local actionRe = RS.Remotes:WaitForChild("ActionRequest") :: RemoteEvent
@@ -221,4 +233,4 @@ Players.PlayerRemoving:Connect(function(player: Player)
 	task.defer(DataProfileService.RefreshAllFriendCounts)
 end)
 
-print("[AbyssSteal] Server Bootstrap Online — All 14 Services Active!")
+print("[AbyssSteal] Server Bootstrap Online — All 16 Services Active!")
