@@ -15,6 +15,7 @@ local activeBlackout = false
 local carryPenaltyProvider: ((Player) -> number)? = nil
 local jetpackFuel: {[number]: number} = {}
 local lastLaunchPadAt: {[number]: number} = {}
+local launchGraceUntil: {[number]: number} = {}
 
 function MovementAuthorityService.SetCarryPenaltyProvider(fn: (Player) -> number)
 	carryPenaltyProvider = fn
@@ -71,6 +72,11 @@ function MovementAuthorityService.AllowTeleport(player: Player, targetPos: Vecto
 	lastValidPos[player.UserId] = targetPos
 end
 
+function MovementAuthorityService.GrantLaunchGrace(player: Player, durationSec: number?)
+	local deadline = workspace:GetServerTimeNow() + (durationSec or 1.5)
+	launchGraceUntil[player.UserId] = math.max(launchGraceUntil[player.UserId] or 0, deadline)
+end
+
 local function wireJumpPads()
 	local world = workspace:FindFirstChild("World")
 	local z3 = world and world:FindFirstChild("Zone3_AbyssBridges")
@@ -92,7 +98,7 @@ local function wireJumpPads()
 					local root = char:FindFirstChild("HumanoidRootPart") :: BasePart?
 					if root then
 						root.AssemblyLinearVelocity = launchVel
-						lastValidPos[player.UserId] = root.Position + launchVel * 0.6
+						MovementAuthorityService.GrantLaunchGrace(player, 1.5)
 						local vfx = RS.Remotes:FindFirstChild("VFXEvent") :: RemoteEvent?
 						if vfx then
 							vfx:FireClient(player, "JumpPadBoost", pad.Position)
@@ -126,6 +132,7 @@ function MovementAuthorityService.Start()
 		lastValidPos[player.UserId] = nil
 		jetpackFuel[player.UserId] = nil
 		lastLaunchPadAt[player.UserId] = nil
+		launchGraceUntil[player.UserId] = nil
 	end)
 
 	-- Server-Authoritative Heartbeat enforcement (speed cap, jetpack lift, anti-teleport, shield intrusion check)
@@ -166,7 +173,7 @@ function MovementAuthorityService.Start()
 			if prev then
 				local horizDist = Vector3.new(cur.X - prev.X, 0, cur.Z - prev.Z).Magnitude
 				local maxAllowed = math.max(95, (hum.WalkSpeed + 35)) * math.max(dt, 0.05) + 18
-				if horizDist > maxAllowed and (now - (lastLaunchPadAt[player.UserId] or 0)) > 1.5 then
+				if horizDist > maxAllowed and (now - (lastLaunchPadAt[player.UserId] or 0)) > 1.5 and now >= (launchGraceUntil[player.UserId] or 0) then
 					root.CFrame = CFrame.new(prev)
 					cur = prev
 				end

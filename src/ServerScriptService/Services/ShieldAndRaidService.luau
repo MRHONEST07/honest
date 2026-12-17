@@ -216,9 +216,47 @@ local function handleRaidSteal(thief: Player, baseIndex: number, slotIndex: numb
 	if thiefProf and thiefProf.OnboardingStep < 7 then
 		thiefProf.OnboardingStep = 7
 		OnboardingAnalytics.LogStep(thief, 7)
+		local ob = RS.Remotes:FindFirstChild("OnboardingSync") :: RemoteEvent?
+		if ob then ob:FireClient(thief, 7, BaseService.GetPlayerBaseIndex(thief)) end
 	end
 
 	return true
+end
+
+local function applyShieldVisuals(base: Model, wall: BasePart?, shieldLbl: TextLabel?, protected: boolean, isNewbie: boolean, rem: number)
+	local lockBtn = base:FindFirstChild("ShieldLockButton")
+	local lockPrompt = lockBtn and lockBtn:FindFirstChild("LockShieldPrompt") :: ProximityPrompt?
+	if lockPrompt then
+		lockPrompt.ActionText = protected and "Turn Shield OFF" or "Lock Laser Shield"
+		lockPrompt.ObjectText = protected and "Open Your Door" or "Protect Your Base"
+	end
+
+	if wall then
+		wall.CanCollide = protected
+		if isNewbie then
+			wall.Color = Color3.fromRGB(72, 196, 255)
+			wall.Transparency = 0.45
+		elseif protected then
+			wall.Color = Color3.fromRGB(68, 224, 138)
+			wall.Transparency = 0.45
+		else
+			wall.Color = Color3.fromRGB(255, 92, 108)
+			wall.Transparency = 0.94
+		end
+	end
+
+	if shieldLbl then
+		if isNewbie then
+			shieldLbl.Text = "NEWBIE: " .. FormatUtil.Time(rem)
+			shieldLbl.TextColor3 = Color3.fromRGB(70, 225, 255)
+		elseif protected then
+			shieldLbl.Text = "LOCKED: " .. math.ceil(rem) .. "s"
+			shieldLbl.TextColor3 = Color3.fromRGB(70, 255, 150)
+		else
+			shieldLbl.Text = "UNLOCKED!"
+			shieldLbl.TextColor3 = Color3.fromRGB(255, 85, 100)
+		end
+	end
 end
 
 function ShieldAndRaidService.Start()
@@ -280,40 +318,7 @@ function ShieldAndRaidService.Start()
 
 				local protected, isNewbie, rem = ShieldAndRaidService.IsBaseProtected(idx)
 				base:SetAttribute("ShieldProtected", protected)
-
-				local lockBtn = base:FindFirstChild("ShieldLockButton")
-				local lockPrompt = lockBtn and lockBtn:FindFirstChild("LockShieldPrompt") :: ProximityPrompt?
-				if lockPrompt then
-					lockPrompt.ActionText = protected and "Turn Shield OFF" or "Lock Laser Shield"
-					lockPrompt.ObjectText = protected and "Open Your Door" or "Protect Your Base"
-				end
-
-				if wall then
-					wall.CanCollide = protected
-					if isNewbie then
-						wall.Color = Color3.fromRGB(72, 196, 255)
-						wall.Transparency = 0.45
-					elseif protected then
-						wall.Color = Color3.fromRGB(68, 224, 138)
-						wall.Transparency = 0.45
-					else
-						wall.Color = Color3.fromRGB(255, 92, 108)
-						wall.Transparency = 0.94
-					end
-				end
-
-				if shieldLbl then
-					if isNewbie then
-						shieldLbl.Text = "NEWBIE: " .. FormatUtil.Time(rem)
-						shieldLbl.TextColor3 = Color3.fromRGB(70, 225, 255)
-					elseif protected then
-						shieldLbl.Text = "LOCKED: " .. math.ceil(rem) .. "s"
-						shieldLbl.TextColor3 = Color3.fromRGB(70, 255, 150)
-					else
-						shieldLbl.Text = "UNLOCKED!"
-						shieldLbl.TextColor3 = Color3.fromRGB(255, 85, 100)
-					end
-				end
+				applyShieldVisuals(base, wall, shieldLbl, protected, isNewbie, rem)
 
 				-- Eject any rival who is inside a protected base (zero wall-clipping!)
 				if protected then
