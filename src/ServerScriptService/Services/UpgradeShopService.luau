@@ -48,7 +48,7 @@ function UpgradeShopService.HandleBuyUpgrade(player: Player, upgradeId: string):
 		OnboardingAnalytics.LogStep(player, 6)
 		local ob = RS.Remotes:FindFirstChild("OnboardingSync") :: RemoteEvent?
 		if ob then ob:FireClient(player, 6, BaseService.GetPlayerBaseIndex(player)) end
-		DataProfileService.Notify(player, "SPEED BOOSTED (+18%)! Head deep into the Radiation Wreck or Raid Rivals!", "Success", 5)
+		DataProfileService.Notify(player, "SPEED BOOSTED (+18%)! Head deep into the Desert Canyon or Raid Rivals!", "Success", 5)
 	else
 		DataProfileService.Notify(player, string.format("Upgraded %s to Lv.%d!", def.Name, curLv + 1), "Success", 3)
 	end
