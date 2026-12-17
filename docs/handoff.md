@@ -1,8 +1,8 @@
 ## Current State
-- Completed: PR-01..PR-09 all merged into `main` (`cc539ac`; 31 `.luau` scripts, 7,870 lines)
-- Verified by: `rojo build default.project.json` + static Luau check (0 errors)
-- Key contracts / files: `default.project.json`, `src/**`, `HUD/*` modules, `DEVELOPMENT_SUMMARY.md`
+- Completed: Synced `main` (31 scripts) + PR-10 (`Gadget5`/`6` `InputAction`s) + PR-11 (Audio API 11 cues & HUD mute toggle) to Studio (`placeId: 117241834947833`, saved v8)
+- Verified by: `rojo build default.project.json` (0 errors), 33/33 Studio parity hashes, Playtest (`Server`/`Client` checks, 11/11 Audio API ready, Sandbox purchase, HUD screenshots)
+- Key contracts / files: `AudioConfig.luau`, `AudioController.client.luau`, `InputController.client.luau`, `HUDController.client.luau`, `SoundService.GameAudio`, `ExploreContext`
 
 ## Next Step
-- Target: Sync `main` into Roblox Studio (`placeId: 117241834947833`) via `rojo serve`, enable Studio API Services, add audio & real Pass/Product IDs, and run 2+ client Playtest
-- Must NOT touch: Break `--!native` headers (`BaseIncomeService`, `PvEGuardService`, `BlackMarketService`) or `GameConfig.GamePasses`/`DevProducts` structure
+- Target: Enable Studio API Services, create 6 GamePasses + 5 DevProducts & fill `GameConfig.luau`, then run 2+ client PvP Playtest
+- Must NOT touch: `--!native` headers (`BaseIncomeService`, `PvEGuardService`, `BlackMarketService`) or `GameConfig.GamePasses`/`DevProducts` keys

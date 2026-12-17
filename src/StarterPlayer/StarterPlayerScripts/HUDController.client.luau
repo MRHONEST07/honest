@@ -110,7 +110,14 @@ UIKit.StyleCard(rightPill, C.OUTLINE, 14)
 local shieldStatusLbl = UIKit.MakeLabel(rightPill, "NEWBIE SHIELD: 5:00", UDim2.new(0.66, 0, 0.78, 0), UDim2.new(0.04, 0, 0.11, 0), C.CYAN, {AlignLeft = true})
 local homeBtn = UIKit.MakeButton(rightPill, "BASE", UDim2.new(0.25, 0, 0.76, 0), UDim2.new(0.72, 0, 0.12, 0), C.CYAN, C.PURE_WHITE, C.OUTLINE)
 homeBtn.MouseButton1Click:Connect(function()
+	clientBus:Fire("PlaySFX", "UIClick")
 	ActionRequest:FireServer("TeleportHome")
+end)
+
+local audioMuteBtn = UIKit.MakeButton(gui, "SFX", UDim2.new(0, 52, 0, 38), UDim2.new(0.02, 303, 0, 72), C.DARK_BG, C.EMERALD, C.OUTLINE)
+audioMuteBtn.Name = "AudioMuteBtn"
+audioMuteBtn.MouseButton1Click:Connect(function()
+	clientBus:Fire("ToggleMute")
 end)
 
 -- ============================================================
@@ -163,6 +170,7 @@ UIKit.StyleCard(modalHeader, nil, 16)
 local modalTitleLbl = UIKit.MakeLabel(modalHeader, "PANEL", UDim2.new(0.75, 0, 0.72, 0), UDim2.new(0.03, 0, 0.14, 0), C.CYAN, {AlignLeft = true, ZIndex = 12})
 local closeBtn = UIKit.MakeButton(modalHeader, "X", UDim2.new(0, 42, 0, 36), UDim2.new(1, -52, 0.5, -18), C.CRIMSON, C.PURE_WHITE, nil, 12)
 closeBtn.MouseButton1Click:Connect(function()
+	clientBus:Fire("PlaySFX", "UIClick")
 	activePanelName = nil
 	modalBackdrop.Visible = false
 end)
@@ -207,6 +215,7 @@ local function renderActiveModal()
 end
 
 local function openPanel(panelId: string)
+	clientBus:Fire("PlaySFX", "UIClick")
 	if activePanelName == panelId and modalBackdrop.Visible then
 		activePanelName = nil
 		modalBackdrop.Visible = false
@@ -481,6 +490,10 @@ clientBus.Event:Connect(function(cmd: string, a: any)
 	elseif cmd == "PreferredInputChanged" then
 		preferredInputMode = tostring(a)
 		refreshHUD()
+	elseif cmd == "AudioMuteChanged" then
+		local muted = (a == true)
+		audioMuteBtn.Text = muted and "MUTE" or "SFX"
+		audioMuteBtn.TextColor3 = muted and C.CRIMSON or C.EMERALD
 	elseif cmd == "DeRustReveal" and typeof(a) == "table" then
 		local rCol = GameConfig.RarityColors[a.Rarity] or C.CYAN
 		revName.Text = tostring(a.RelicName) .. " (" .. tostring(a.Rarity) .. ")"
