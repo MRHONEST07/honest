@@ -210,7 +210,8 @@ local function useHoloDecoy(player: Player)
 
 	decoy.Parent = workspace.World.RuntimeVFX
 	local forward = root.CFrame.LookVector
-	forward = Vector3.new(forward.X, 0, forward.Z).Unit
+	forward = Vector3.new(forward.X, 0, forward.Z)
+	forward = (forward.Magnitude < 0.01) and Vector3.new(0, 0, -1) or forward.Unit
 
 	task.spawn(function()
 		local startTime = os.clock()
@@ -262,7 +263,7 @@ local function useQuantumGrapple(player: Player, aimDirection: Vector3?)
 
 	local dir = (typeof(aimDirection) == "Vector3" and aimDirection.Magnitude > 0.1) and aimDirection.Unit or root.CFrame.LookVector
 	local targetPos = root.Position + dir * 48 + Vector3.new(0, 8, 0)
-	MovementAuthorityService.AllowTeleport(player, targetPos)
+	MovementAuthorityService.GrantLaunchGrace(player, 1.4)
 	root.AssemblyLinearVelocity = dir * 92 + Vector3.new(0, 32, 0)
 
 	local vfx = RS.Remotes:FindFirstChild("VFXEvent") :: RemoteEvent?
