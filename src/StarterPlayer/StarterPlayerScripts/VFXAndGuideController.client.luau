@@ -133,10 +133,6 @@ OnboardingSync.OnClientEvent:Connect(function(step: number, baseIdx: number)
 	if baseIdx and baseIdx > 0 then
 		myBaseIndex = baseIdx
 	end
-	if clientBus then
-		local _, hint = computeGuideTarget()
-		clientBus:Fire("OnboardingHint", step, hint)
-	end
 end)
 
 -- === OWNER BASE PASS-THROUGH & PER-PLAYER ASSET INTERACTION FILTER ===
@@ -150,6 +146,48 @@ local OWNER_ONLY_PROMPTS = {
 	TreadmillBuySpeedPrompt = true,
 }
 
+type BaseCacheEntry = {
+	Base: Model,
+	ShieldWall: BasePart?,
+	OwnerPrompts: {ProximityPrompt},
+	PedestalPrompts: {ProximityPrompt},
+}
+local baseCache: {[number]: BaseCacheEntry} = {}
+
+local function registerPromptInEntry(entry: BaseCacheEntry, inst: Instance)
+	if not inst:IsA("ProximityPrompt") then return end
+	if OWNER_ONLY_PROMPTS[inst.Name] then
+		table.insert(entry.OwnerPrompts, inst)
+	elseif inst.Name == "PedestalPrompt" then
+		table.insert(entry.PedestalPrompts, inst)
+	end
+end
+
+local function ensureBaseCache(idx: number, base: Model): BaseCacheEntry
+	local existing = baseCache[idx]
+	if existing and existing.Base == base then
+		return existing
+	end
+	local entry: BaseCacheEntry = {
+		Base = base,
+		ShieldWall = base:FindFirstChild("ShieldWall") :: BasePart?,
+		OwnerPrompts = {},
+		PedestalPrompts = {},
+	}
+	for _, desc in base:GetDescendants() do
+		registerPromptInEntry(entry, desc)
+	end
+	base.DescendantAdded:Connect(function(desc)
+		if desc.Name == "ShieldWall" and desc:IsA("BasePart") then
+			entry.ShieldWall = desc
+		else
+			registerPromptInEntry(entry, desc)
+		end
+	end)
+	baseCache[idx] = entry
+	return entry
+end
+
 task.spawn(function()
 	while true do
 		task.wait(0.25)
@@ -158,35 +196,28 @@ task.spawn(function()
 		if not bases then continue end
 		for i = 1, 12 do
 			local base = bases:FindFirstChild("Base_" .. i)
-			if not base then continue end
+			if not base or not base:IsA("Model") then continue end
+			local entry = ensureBaseCache(i, base)
 			local ownerId = tonumber(base:GetAttribute("OwnerUserId")) or 0
 			local isMine = (ownerId == player.UserId)
 			local isProtected = base:GetAttribute("ShieldProtected") == true
 
-			-- Owner ALWAYS passes straight through their own ShieldWall cleanly!
-			local wall = base:FindFirstChild("ShieldWall") :: BasePart?
+			local wall = entry.ShieldWall
 			if wall then
-				if isMine then
-					wall.CanCollide = false
-				else
-					wall.CanCollide = isProtected
-				end
+				wall.CanCollide = (not isMine) and isProtected
 			end
 
-			-- Filter ProximityPrompts so players only see prompts on their OWN base assets
-			-- (Rival bases only show Steal prompt when unlocked AND pedestal actually holds a relic!)
-			for _, desc in base:GetDescendants() do
-				if desc:IsA("ProximityPrompt") then
-					if OWNER_ONLY_PROMPTS[desc.Name] then
-						desc.Enabled = isMine
-					elseif desc.Name == "PedestalPrompt" then
-						if isMine then
-							desc.Enabled = true
-						else
-							local ped = desc.Parent and desc.Parent.Parent
-							local hasRelic = ped and ped:FindFirstChild("DisplayedRelic") ~= nil
-							desc.Enabled = (ownerId > 0) and (not isProtected) and hasRelic
-						end
+			for _, pr in entry.OwnerPrompts do
+				if pr.Parent then pr.Enabled = isMine end
+			end
+			for _, pr in entry.PedestalPrompts do
+				if pr.Parent then
+					if isMine then
+						pr.Enabled = true
+					else
+						local ped = pr.Parent.Parent
+						local hasRelic = ped and ped:FindFirstChild("DisplayedRelic") ~= nil
+						pr.Enabled = (ownerId > 0) and (not isProtected) and hasRelic
 					end
 				end
 			end
@@ -328,18 +359,23 @@ end
 
 -- === SECRET NEBULA AURORA SKY EVENT ===
 local function playSecretSkyBurst()
-	local oldAmbient = Lighting.Ambient
-	local oldOutdoor = Lighting.OutdoorAmbient
 	TweenService:Create(Lighting, TweenInfo.new(1.0), {
 		Ambient = Color3.fromRGB(70, 200, 230),
 		OutdoorAmbient = Color3.fromRGB(210, 90, 255),
 	}):Play()
 	task.delay(6.0, function()
+		-- Restore ambient matching current Day/Night state instead of stale pre-transition snapshot
+		local isNight = Lighting.ClockTime >= 18.5 or Lighting.ClockTime < 6.0
 		TweenService:Create(Lighting, TweenInfo.new(1.5), {
-			Ambient = oldAmbient,
-			OutdoorAmbient = oldOutdoor,
+			Ambient = isNight and Color3.fromRGB(108, 124, 178) or Color3.fromRGB(145, 162, 188),
+			OutdoorAmbient = isNight and Color3.fromRGB(115, 132, 192) or Color3.fromRGB(165, 185, 215),
 		}):Play()
 	end)
+end
+
+local function getPlayerPos(): Vector3?
+	local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	return root and root.Position or nil
 end
 
 -- === VFX EVENT DISPATCHER ===
@@ -359,8 +395,12 @@ VFXEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any)
 		playSecretSkyBurst()
 	elseif kind == "MeteorStrike" and typeof(arg1) == "Vector3" then
 		playMeteorStrike(arg1)
+	elseif kind == "BossTelegraph" and typeof(arg1) == "Vector3" then
+		spawnBurstRing(arg1 + Vector3.new(0, 0.8, 0), (tonumber(arg2) or 32) * 0.65, Color3.fromRGB(255, 185, 50), 0.9)
 	elseif kind == "BossShockwave" and typeof(arg1) == "Vector3" then
 		spawnBurstRing(arg1 + Vector3.new(0, 1, 0), tonumber(arg2) or 32, Color3.fromRGB(255, 90, 35), 0.6)
+	elseif kind == "HazardHit" and typeof(arg1) == "Vector3" then
+		spawnBurstRing(arg1 + Vector3.new(0, 1, 0), 11, Color3.fromRGB(255, 65, 85), 0.45)
 	elseif kind == "StunSwing" and typeof(arg1) == "Vector3" then
 		spawnBurstRing(arg1, 9, Color3.fromRGB(0, 240, 255), 0.35)
 	elseif kind == "StunHit" and typeof(arg1) == "Vector3" then
@@ -373,14 +413,38 @@ VFXEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any)
 		spawnQuickBeam(arg1, arg2, Color3.fromRGB(0, 255, 235), 0.45, 0.45)
 	elseif kind == "RecallChannel" and typeof(arg1) == "Vector3" then
 		spawnBurstRing(arg1, 10, Color3.fromRGB(0, 245, 255), 2.4)
+	elseif kind == "RecallComplete" then
+		local pos = getPlayerPos()
+		if pos then spawnBurstRing(pos, 14, Color3.fromRGB(0, 245, 255), 0.7) end
+	elseif kind == "RecallInterrupted" then
+		local pos = getPlayerPos()
+		if pos then spawnFloatingText(pos + Vector3.new(0, 4, 0), "INTERRUPTED!", Color3.fromRGB(255, 75, 85)) end
 	elseif kind == "ShieldLocked" and typeof(arg1) == "Vector3" then
 		spawnBurstRing(arg1, 14, Color3.fromRGB(45, 255, 145), 0.6)
 	elseif kind == "JumpPadBoost" and typeof(arg1) == "Vector3" then
 		spawnBurstRing(arg1, 12, Color3.fromRGB(0, 255, 215), 0.5)
+	elseif kind == "UpgradeBought" then
+		local pos = getPlayerPos()
+		if pos then
+			spawnBurstRing(pos, 11, Color3.fromRGB(45, 235, 120), 0.55)
+			spawnFloatingText(pos + Vector3.new(0, 4, 0), "UPGRADED!", Color3.fromRGB(60, 255, 145))
+		end
+	elseif kind == "FusionComplete" then
+		local pos = getPlayerPos()
+		if pos then
+			spawnBurstRing(pos, 16, Color3.fromRGB(185, 85, 255), 0.8)
+			spawnFloatingText(pos + Vector3.new(0, 4.5, 0), "FUSED!", Color3.fromRGB(215, 115, 255))
+		end
+	elseif kind == "SpinResult" then
+		local pos = getPlayerPos()
+		if pos then
+			spawnBurstRing(pos, 15, Color3.fromRGB(255, 210, 55), 0.8)
+			spawnFloatingText(pos + Vector3.new(0, 4.5, 0), "WIN: " .. tostring(arg1), Color3.fromRGB(255, 220, 65))
+		end
 	elseif kind == "RebirthBurst" then
-		local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
-		if root then
-			spawnBurstRing(root.Position, 26, Color3.fromRGB(255, 215, 55), 1.1)
+		local pos = getPlayerPos()
+		if pos then
+			spawnBurstRing(pos, 26, Color3.fromRGB(255, 215, 55), 1.1)
 		end
 	end
 end)
