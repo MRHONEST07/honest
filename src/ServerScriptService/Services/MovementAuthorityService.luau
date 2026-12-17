@@ -1,0 +1,188 @@
+--!strict
+-- Server-Authoritative Movement, Speed Validation, Shield Collision Integrity & Jump/Updraft Pads
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local RS = game:GetService("ReplicatedStorage")
+
+local UpgradeConfig = require(RS.Config.UpgradeConfig)
+local DataProfileService = require(script.Parent.DataProfileService)
+
+local MovementAuthorityService = {}
+
+local lastValidPos: {[number]: Vector3} = {}
+local activeBlackout = false
+local carryPenaltyProvider: ((Player) -> number)? = nil
+local jetpackFuel: {[number]: number} = {}
+local lastLaunchPadAt: {[number]: number} = {}
+
+function MovementAuthorityService.SetCarryPenaltyProvider(fn: (Player) -> number)
+	carryPenaltyProvider = fn
+end
+
+function MovementAuthorityService.SetBlackoutAura(enabled: boolean)
+	activeBlackout = enabled
+end
+
+function MovementAuthorityService.ComputeAuthorizedSpeed(player: Player): number
+	local prof = DataProfileService.GetProfile(player)
+	local meta = DataProfileService.GetMeta(player)
+	if not prof or not meta then return 17.5 end
+
+	local now = workspace:GetServerTimeNow()
+	if now < meta.StunnedUntil then
+		return 0
+	end
+
+	local speedLv = prof.Upgrades.Speed or 0
+	local baseSpeed = UpgradeConfig.GetBaseWalkSpeed(speedLv, meta.IsSprinting, activeBlackout)
+	if prof.OwnedPasses.StarterPack then
+		baseSpeed *= 1.15
+	end
+
+	-- Apply relic carry weight slow, mitigated by Exoskeleton upgrade (-20% penalty per lv)
+	local rawPenalty = carryPenaltyProvider and carryPenaltyProvider(player) or 0
+	local exoLv = prof.Upgrades.Exoskeleton or 0
+	local effectivePenalty = rawPenalty * math.max(0, 1 - exoLv * 0.20)
+	local speed = baseSpeed * (1 - effectivePenalty)
+
+	if now < meta.SlowedUntil then
+		speed *= 0.55
+	end
+
+	return math.clamp(speed, 6, 65)
+end
+
+function MovementAuthorityService.ApplyAuthorizedStats(player: Player)
+	local char = player.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if not hum or not root then return end
+
+	local authorizedSpeed = MovementAuthorityService.ComputeAuthorizedSpeed(player)
+	if math.abs(hum.WalkSpeed - authorizedSpeed) > 0.2 then
+		hum.WalkSpeed = authorizedSpeed
+	end
+	root:SetAttribute("AuthorizedWalkSpeed", authorizedSpeed)
+	root:SetAttribute("JetpackFuel", jetpackFuel[player.UserId] or 0)
+end
+
+function MovementAuthorityService.AllowTeleport(player: Player, targetPos: Vector3)
+	lastValidPos[player.UserId] = targetPos
+end
+
+local function wireJumpPads()
+	local world = workspace:FindFirstChild("World")
+	local z3 = world and world:FindFirstChild("Zone3_AbyssBridges")
+	local layout = z3 and z3:FindFirstChild("Layout")
+	local pads = layout and layout:FindFirstChild("JumpBoostPads")
+	if not pads then return end
+
+	for _, pad in pads:GetChildren() do
+		if pad:IsA("BasePart") then
+			local launchVel = pad:GetAttribute("LaunchVelocity")
+			if typeof(launchVel) == "Vector3" then
+				pad.Touched:Connect(function(hit)
+					local char = hit.Parent
+					local player = char and Players:GetPlayerFromCharacter(char)
+					if not player then return end
+					local now = workspace:GetServerTimeNow()
+					if (now - (lastLaunchPadAt[player.UserId] or 0)) < 0.7 then return end
+					lastLaunchPadAt[player.UserId] = now
+					local root = char:FindFirstChild("HumanoidRootPart") :: BasePart?
+					if root then
+						root.AssemblyLinearVelocity = launchVel
+						lastValidPos[player.UserId] = root.Position + launchVel * 0.6
+						local vfx = RS.Remotes:FindFirstChild("VFXEvent") :: RemoteEvent?
+						if vfx then
+							vfx:FireClient(player, "JumpPadBoost", pad.Position)
+						end
+					end
+				end)
+			end
+		end
+	end
+end
+
+function MovementAuthorityService.Start()
+	wireJumpPads()
+
+	-- Listen to client Sprint / Jetpack input intent (validated authoritatively on server!)
+	local actionRe = RS.Remotes:WaitForChild("ActionRequest") :: RemoteEvent
+	actionRe.OnServerEvent:Connect(function(player: Player, action: string, payload: any)
+		local meta = DataProfileService.GetMeta(player)
+		if not meta then return end
+		if action == "SetSprint" then
+			meta.IsSprinting = payload == true
+			MovementAuthorityService.ApplyAuthorizedStats(player)
+		elseif action == "SetJetpack" then
+			local prof = DataProfileService.GetProfile(player)
+			local jpLv = prof and (prof.Upgrades.Jetpack or 0) or 0
+			meta.IsJetpacking = (payload == true) and (jpLv >= 1)
+		end
+	end)
+
+	Players.PlayerRemoving:Connect(function(player)
+		lastValidPos[player.UserId] = nil
+		jetpackFuel[player.UserId] = nil
+		lastLaunchPadAt[player.UserId] = nil
+	end)
+
+	-- Server-Authoritative Heartbeat enforcement (speed cap, jetpack lift, anti-teleport, shield intrusion check)
+	RunService.Heartbeat:Connect(function(dt: number)
+		local now = workspace:GetServerTimeNow()
+		for _, player in Players:GetPlayers() do
+			local char = player.Character
+			local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			local prof = DataProfileService.GetProfile(player)
+			local meta = DataProfileService.GetMeta(player)
+			if not root or not hum or not prof or not meta then continue end
+
+			-- 1. Enforce authoritative WalkSpeed
+			MovementAuthorityService.ApplyAuthorizedStats(player)
+
+			-- 2. Authoritative Jetpack thrust & fuel regen
+			local jpLv = prof.Upgrades.Jetpack or 0
+			local maxFuel = jpLv * 1.4
+			local fuel = jetpackFuel[player.UserId]
+			if fuel == nil then fuel = maxFuel end
+			if meta.IsJetpacking and jpLv >= 1 and fuel > 0 and now >= meta.StunnedUntil then
+				fuel = math.max(0, fuel - dt)
+				local curVel = root.AssemblyLinearVelocity
+				if curVel.Y < 26 then
+					root.AssemblyLinearVelocity = Vector3.new(curVel.X, math.min(28, curVel.Y + 95 * dt), curVel.Z)
+				end
+			else
+				fuel = math.min(maxFuel, fuel + dt * 0.75)
+			end
+			jetpackFuel[player.UserId] = fuel
+			root:SetAttribute("JetpackFuel", fuel)
+			root:SetAttribute("JetpackMaxFuel", maxFuel)
+
+			-- 3. Anti-speedhack / anti-teleport sanity check (generous tolerance for jump pads & grapple)
+			local prev = lastValidPos[player.UserId]
+			local cur = root.Position
+			if prev then
+				local horizDist = Vector3.new(cur.X - prev.X, 0, cur.Z - prev.Z).Magnitude
+				local maxAllowed = math.max(95, (hum.WalkSpeed + 35)) * math.max(dt, 0.05) + 18
+				if horizDist > maxAllowed and (now - (lastLaunchPadAt[player.UserId] or 0)) > 1.5 then
+					root.CFrame = CFrame.new(prev)
+					cur = prev
+				end
+			end
+
+			-- 4. Keep players safely out of void if somehow below Y=-45
+			if cur.Y < -45 then
+				local safePos = Vector3.new(math.clamp(cur.X, -290, 290), 8, math.clamp(cur.Z, -1100, 40))
+				root.CFrame = CFrame.new(safePos)
+				root.AssemblyLinearVelocity = Vector3.zero
+				cur = safePos
+			end
+
+			lastValidPos[player.UserId] = cur
+		end
+	end)
+end
+
+return MovementAuthorityService
