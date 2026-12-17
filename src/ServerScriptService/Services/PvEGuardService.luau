@@ -1,7 +1,7 @@
 --!native
 --!strict
--- PvE Patrol Mech Guards, Sweeping/Pulse Lasers, Mid-Zone Valkyrie Sentinel & Crater Abyss Colossus Bosses
--- Fair & readable: Telegraphed red shockwave rings + non-lethal knockback/slow + 25% Abyss Scrap compensation!
+-- PvE Patrol Guards (8 Rookie + 11 Canyon + 6 Bridge + 7 Crater), 2 Bosses & Escalating Zone 1-4 Hazards
+-- Zone 1-2 lasers/spinners knockback; NPC/Boss contact & Zone 3-4 pulse/sweeper/rotator/geyser hazards eliminate + drop loot with 25% Scrap Insurance!
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -13,8 +13,10 @@ local GameConfig = require(RS.Config.GameConfig)
 local FormatUtil = require(RS.Shared.FormatUtil)
 
 local DataProfileService = require(script.Parent.DataProfileService)
+local BaseService = require(script.Parent.BaseService)
 local CarryAndHatchService = require(script.Parent.CarryAndHatchService)
 local CurrencyAnalytics = require(SSS.Analytics.Currency)
+local OnboardingAnalytics = require(SSS.Analytics.Onboarding)
 
 local PvEGuardService = {}
 
@@ -41,6 +43,23 @@ local function grantScrapCompensation(player: Player)
 	end
 end
 
+local function handleRelicDropAndInterrupt(player: Player, origin: Vector3, dropReason: string?)
+	if recallInterruptCallback then
+		recallInterruptCallback(player)
+	end
+	if dropReason then
+		local carried = CarryAndHatchService.GetCarried(player)
+		if #carried > 0 then
+			grantScrapCompensation(player)
+			CarryAndHatchService.DropCarriedRelics(player, dropReason, true)
+		end
+	end
+	local vfx = RS.Remotes:FindFirstChild("VFXEvent") :: RemoteEvent?
+	if vfx then
+		vfx:FireClient(player, "HazardHit", origin)
+	end
+end
+
 local function killPlayerByNpc(player: Player, origin: Vector3, npcName: string)
 	local now = workspace:GetServerTimeNow()
 	if (now - (hitCooldown[player.UserId] or 0)) < 1.2 then return end
@@ -51,21 +70,7 @@ local function killPlayerByNpc(player: Player, origin: Vector3, npcName: string)
 	if not root or not hum or hum.Health <= 0 then return end
 	hitCooldown[player.UserId] = now
 
-	if recallInterruptCallback then
-		recallInterruptCallback(player)
-	end
-
-	local carried = CarryAndHatchService.GetCarried(player)
-	if #carried > 0 then
-		grantScrapCompensation(player)
-		CarryAndHatchService.DropCarriedRelics(player, "Eliminated by " .. npcName, true)
-	end
-
-	local vfx = RS.Remotes:FindFirstChild("VFXEvent") :: RemoteEvent?
-	if vfx then
-		vfx:FireClient(player, "HazardHit", origin)
-	end
-
+	handleRelicDropAndInterrupt(player, origin, "Eliminated by " .. npcName)
 	DataProfileService.Notify(player, "CAUGHT by " .. npcName .. "! Train Speed on the Treadmill to outrun them!", "Warning", 3.5)
 	hum.Health = 0
 end
@@ -80,40 +85,21 @@ local function hitPlayerNonLethal(player: Player, origin: Vector3, pushForce: nu
 	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
 	if not meta or not root then return end
 
-	if recallInterruptCallback then
-		recallInterruptCallback(player)
-	end
-
-	-- Calculate knockback pushing player AWAY from hazard (fair & readable, never instant kill!)
-	local dir = (root.Position - origin)
-	dir = Vector3.new(dir.X, 0, dir.Z)
-	if dir.Magnitude < 0.5 then
-		dir = Vector3.new(0, 0, 1)
-	else
-		dir = dir.Unit
-	end
+	local dir = Vector3.new(root.Position.X - origin.X, 0, root.Position.Z - origin.Z)
+	dir = (dir.Magnitude < 0.5) and Vector3.new(0, 0, 1) or dir.Unit
 	root.AssemblyLinearVelocity = dir * pushForce + Vector3.new(0, 34, 0)
 	meta.SlowedUntil = math.max(meta.SlowedUntil, now + slowDuration)
 
-	local vfx = RS.Remotes:FindFirstChild("VFXEvent") :: RemoteEvent?
-	if vfx then
-		vfx:FireClient(player, "HazardHit", origin)
-	end
-
-	-- Newbie 5-min protection shields players from dropping relics in Zone 1!
+	-- Newbie 5-min protection shields players from dropping relics in Zone 1
 	local isNewbieProtected = now < meta.NewbieEndTime and root.Position.Z > -245
-	if canDropRelic and not isNewbieProtected then
-		local carried = CarryAndHatchService.GetCarried(player)
-		if #carried > 0 then
-			grantScrapCompensation(player)
-			CarryAndHatchService.DropCarriedRelics(player, reason, true)
-		end
-	else
+	local shouldDrop = canDropRelic and not isNewbieProtected and #CarryAndHatchService.GetCarried(player) > 0
+	handleRelicDropAndInterrupt(player, origin, shouldDrop and reason or nil)
+	if not shouldDrop then
 		DataProfileService.Notify(player, "Knocked back by " .. reason .. "!", "Warning", 2.2)
 	end
 end
 
-type PatrolGuard = {
+type GuardAgent = {
 	Model: Model,
 	Waypoints: {Vector3},
 	CurrentIdx: number,
@@ -126,6 +112,10 @@ type PatrolGuard = {
 	MinZ: number,
 	MaxZ: number,
 	HoverY: number,
+	VerticalTolerance: number?,
+	UseWaddle: boolean,
+	IdleLabel: string,
+	ChaseLabel: string,
 	ZoneLabel: string,
 	AttackCooldownUntil: number,
 	StatusLabel: TextLabel?,
@@ -142,24 +132,11 @@ type BossEntity = {
 	Color: Color3,
 }
 
-type StarterRookie = {
-	Model: Model,
-	Waypoints: {Vector3},
-	CurrentIdx: number,
-	Speed: number,
-	ChaseSpeed: number,
-	DetectRadius: number,
-	AttackCooldownUntil: number,
-	StatusLabel: TextLabel?,
-}
-
-local guards: {PatrolGuard} = {}
-local starterRookies: {StarterRookie} = {}
+local guards: {GuardAgent} = {}
 local bosses: {BossEntity} = {}
 local hazardsFolder: Folder
 
 local function spawnTelegraphedBossShockwave(boss: BossEntity, center: Vector3)
-	-- Visible glowing RED warning ring expanding for 1.75s so players can ALWAYS react & dodge!
 	local ring = Instance.new("Part")
 	ring.Name = "BossWarningRing"
 	ring.Shape = Enum.PartType.Cylinder
@@ -190,7 +167,6 @@ local function spawnTelegraphedBossShockwave(boss: BossEntity, center: Vector3)
 			task.wait(1.40 / steps)
 		end
 
-		-- Detonate Shockwave!
 		if ring.Parent then
 			ring.Color = Color3.fromRGB(255, 220, 70)
 			ring.Transparency = 0.05
@@ -205,8 +181,7 @@ local function spawnTelegraphedBossShockwave(boss: BossEntity, center: Vector3)
 			local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
 			if not root then continue end
 			local horiz = Vector3.new(root.Position.X - center.X, 0, root.Position.Z - center.Z).Magnitude
-			local dy = math.abs(root.Position.Y - center.Y)
-			if horiz <= boss.AttackRadius and dy <= 12 then
+			if horiz <= boss.AttackRadius and math.abs(root.Position.Y - center.Y) <= 12 then
 				killPlayerByNpc(player, center, boss.Name)
 			end
 		end
@@ -248,8 +223,60 @@ local function attachGuardTag(model: Model, title: string): TextLabel?
 	return lbl
 end
 
+local function addGuard(template: Instance, name: string, wps: {Vector3}, cfg: {
+	Speed: number,
+	ChaseSpeed: number,
+	DetectRadius: number,
+	ContactRadius: number,
+	MinX: number,
+	MaxX: number,
+	MinZ: number,
+	MaxZ: number,
+	HoverY: number,
+	VerticalTolerance: number?,
+	UseWaddle: boolean,
+	IdleLabel: string,
+	ChaseLabel: string,
+	ZoneLabel: string,
+})
+	local m = template:Clone() :: Model
+	m.Name = name
+	m:PivotTo(CFrame.new(wps[1]))
+	m.Parent = hazardsFolder
+
+	local statusLbl: TextLabel? = nil
+	if cfg.UseWaddle then
+		local tag = m.PrimaryPart and m.PrimaryPart:FindFirstChild("RookieTag")
+		local bg = tag and tag:FindFirstChildOfClass("Frame")
+		statusLbl = bg and bg:FindFirstChild("StatusText") :: TextLabel?
+	else
+		statusLbl = attachGuardTag(m, cfg.IdleLabel)
+	end
+
+	table.insert(guards, {
+		Model = m,
+		Waypoints = wps,
+		CurrentIdx = 2,
+		Speed = cfg.Speed,
+		ChaseSpeed = cfg.ChaseSpeed,
+		DetectRadius = cfg.DetectRadius,
+		ContactRadius = cfg.ContactRadius,
+		MinX = cfg.MinX,
+		MaxX = cfg.MaxX,
+		MinZ = cfg.MinZ,
+		MaxZ = cfg.MaxZ,
+		HoverY = cfg.HoverY,
+		VerticalTolerance = cfg.VerticalTolerance,
+		UseWaddle = cfg.UseWaddle,
+		IdleLabel = cfg.IdleLabel,
+		ChaseLabel = cfg.ChaseLabel,
+		ZoneLabel = cfg.ZoneLabel,
+		AttackCooldownUntil = 0,
+		StatusLabel = statusLbl,
+	})
+end
+
 local function spawnEnemies()
-	table.clear(starterRookies)
 	table.clear(guards)
 	table.clear(bosses)
 
@@ -259,10 +286,7 @@ local function spawnEnemies()
 	local midBossTpl = enemyTemplates:WaitForChild("Boss_ValkyrieSentinel")
 	local craterBossTpl = enemyTemplates:WaitForChild("Boss_AbyssColossus")
 
-	-- =====================================================================
-	-- ZONE 1 (STARTER MEADOW: X=-310..+310, Z=-12..-238) — 7 ROOKIE GUARDS!
-	-- Wide multi-lane patrol routes + FULL Zone 1 chase jurisdiction!
-	-- =====================================================================
+	-- ZONE 1 (Starter Meadow): 8 Rookie Guards
 	if rookieTpl then
 		local rookieRoutes = {
 			{Vector3.new(-265, 3.6, -48), Vector3.new(-265, 3.6, -210), Vector3.new(-145, 3.6, -210), Vector3.new(-145, 3.6, -48)},
@@ -270,36 +294,20 @@ local function spawnEnemies()
 			{Vector3.new(0, 3.6, -55), Vector3.new(-80, 3.6, -135), Vector3.new(0, 3.6, -215), Vector3.new(80, 3.6, -135)},
 			{Vector3.new(145, 3.6, -65), Vector3.new(25, 3.6, -185), Vector3.new(145, 3.6, -210), Vector3.new(255, 3.6, -125)},
 			{Vector3.new(265, 3.6, -48), Vector3.new(150, 3.6, -48), Vector3.new(150, 3.6, -210), Vector3.new(265, 3.6, -210)},
-			-- 3 Cross-Zone Horizontal Sweepers covering ALL 3 lanes east-to-west!
 			{Vector3.new(-285, 3.6, -92), Vector3.new(0, 3.6, -92), Vector3.new(285, 3.6, -92), Vector3.new(0, 3.6, -135)},
 			{Vector3.new(285, 3.6, -175), Vector3.new(0, 3.6, -175), Vector3.new(-285, 3.6, -175), Vector3.new(0, 3.6, -218)},
 			{Vector3.new(-220, 3.6, -52), Vector3.new(220, 3.6, -52), Vector3.new(220, 3.6, -155), Vector3.new(-220, 3.6, -155)},
 		}
 		for i, wps in rookieRoutes do
-			local m = rookieTpl:Clone() :: Model
-			m.Name = "StarterRookie_" .. i
-			m:PivotTo(CFrame.new(wps[1]))
-			m.Parent = hazardsFolder
-			local tag = m.PrimaryPart and m.PrimaryPart:FindFirstChild("RookieTag")
-			local bg = tag and tag:FindFirstChildOfClass("Frame")
-			local lbl = bg and bg:FindFirstChild("StatusText") :: TextLabel?
-			table.insert(starterRookies, {
-				Model = m,
-				Waypoints = wps,
-				CurrentIdx = 2,
-				Speed = 16.5,
-				ChaseSpeed = 19.5,
-				DetectRadius = 88,
-				AttackCooldownUntil = 0,
-				StatusLabel = lbl,
+			addGuard(rookieTpl, "StarterRookie_" .. i, wps, {
+				Speed = 16.5, ChaseSpeed = 19.5, DetectRadius = 88, ContactRadius = 5.5,
+				MinX = -312, MaxX = 312, MinZ = -238, MaxZ = -12, HoverY = 3.6,
+				UseWaddle = true, IdleLabel = "ROOKIE GUARD", ChaseLabel = "HEY! COME BACK!", ZoneLabel = "Rookie Guard",
 			})
 		end
 	end
 
-	-- =====================================================================
-	-- ZONE 2 (DESERT CANYON: X=-310..+310, Z=-242..-596) — 10 CANYON MECH GUARDS!
-	-- Wide cross-canyon patrol routes + FULL Zone 2 active chase!
-	-- =====================================================================
+	-- ZONE 2 (Desert Canyon): 11 Canyon Mech Guards
 	local z2Routes = {
 		{Vector3.new(-275, 4.5, -265), Vector3.new(-275, 4.5, -420), Vector3.new(-110, 4.5, -420), Vector3.new(-110, 4.5, -265)},
 		{Vector3.new(275, 4.5, -265), Vector3.new(110, 4.5, -265), Vector3.new(110, 4.5, -420), Vector3.new(275, 4.5, -420)},
@@ -314,33 +322,14 @@ local function spawnEnemies()
 		{Vector3.new(-290, 4.5, -430), Vector3.new(290, 4.5, -430), Vector3.new(0, 4.5, -275)},
 	}
 	for i, wps in z2Routes do
-		local m = guardTpl:Clone() :: Model
-		m.Name = "CanyonGuard_" .. i
-		m:PivotTo(CFrame.new(wps[1]))
-		m.Parent = hazardsFolder
-		table.insert(guards, {
-			Model = m,
-			Waypoints = wps,
-			CurrentIdx = 2,
-			Speed = 20.5,
-			ChaseSpeed = 24.0,
-			DetectRadius = 85,
-			ContactRadius = 7.2,
-			MinX = -312,
-			MaxX = 312,
-			MinZ = -596,
-			MaxZ = -242,
-			HoverY = 4.5,
-			ZoneLabel = "CANYON GUARD",
-			AttackCooldownUntil = 0,
-			StatusLabel = attachGuardTag(m, "CANYON GUARD"),
+		addGuard(guardTpl, "CanyonGuard_" .. i, wps, {
+			Speed = 20.5, ChaseSpeed = 24.0, DetectRadius = 85, ContactRadius = 7.2,
+			MinX = -312, MaxX = 312, MinZ = -596, MaxZ = -242, HoverY = 4.5, VerticalTolerance = 14,
+			UseWaddle = false, IdleLabel = "CANYON GUARD", ChaseLabel = "TARGET LOCKED!", ZoneLabel = "CANYON GUARD",
 		})
 	end
 
-	-- =====================================================================
-	-- ZONE 3 (DUAL ELEVATED BRIDGES Y=+14, Z=-645..-895) — 6 BRIDGE GUARDS!
-	-- 3 covering full West Bridge (X=-110) + 3 covering full East Bridge (X=+110)!
-	-- =====================================================================
+	-- ZONE 3 (Dual Elevated Bridges Y=+14): 6 Bridge Mech Guards
 	local z3Specs = {
 		{Wps = {Vector3.new(-110, 17.5, -650), Vector3.new(-110, 17.5, -740)}, MinX = -124, MaxX = -96, MinZ = -744, MaxZ = -645},
 		{Wps = {Vector3.new(-110, 17.5, -738), Vector3.new(-118, 17.5, -695), Vector3.new(-102, 17.5, -652)}, MinX = -124, MaxX = -96, MinZ = -744, MaxZ = -645},
@@ -350,33 +339,14 @@ local function spawnEnemies()
 		{Wps = {Vector3.new(118, 17.5, -888), Vector3.new(102, 17.5, -845), Vector3.new(110, 17.5, -800)}, MinX = 96, MaxX = 124, MinZ = -895, MaxZ = -795},
 	}
 	for i, sp in z3Specs do
-		local m = guardTpl:Clone() :: Model
-		m.Name = "BridgeGuard_" .. i
-		m:PivotTo(CFrame.new(sp.Wps[1]))
-		m.Parent = hazardsFolder
-		table.insert(guards, {
-			Model = m,
-			Waypoints = sp.Wps,
-			CurrentIdx = 2,
-			Speed = 22.0,
-			ChaseSpeed = 26.5,
-			DetectRadius = 82,
-			ContactRadius = 7.2,
-			MinX = sp.MinX,
-			MaxX = sp.MaxX,
-			MinZ = sp.MinZ,
-			MaxZ = sp.MaxZ,
-			HoverY = 17.5,
-			ZoneLabel = "BRIDGE GUARD",
-			AttackCooldownUntil = 0,
-			StatusLabel = attachGuardTag(m, "BRIDGE GUARD"),
+		addGuard(guardTpl, "BridgeGuard_" .. i, sp.Wps, {
+			Speed = 22.0, ChaseSpeed = 26.5, DetectRadius = 82, ContactRadius = 7.2,
+			MinX = sp.MinX, MaxX = sp.MaxX, MinZ = sp.MinZ, MaxZ = sp.MaxZ, HoverY = 17.5, VerticalTolerance = 14,
+			UseWaddle = false, IdleLabel = "BRIDGE GUARD", ChaseLabel = "TARGET LOCKED!", ZoneLabel = "BRIDGE GUARD",
 		})
 	end
 
-	-- =====================================================================
-	-- ZONE 4 (SUNKEN METEOR CRATER: X=-195..+195, Z=-968..-1172, Y=-10) — 6 CRATER GUARDS!
-	-- Patrol & chase across the ENTIRE 400x210 crater floor alongside Abyss Colossus!
-	-- =====================================================================
+	-- ZONE 4 (Sunken Meteor Crater Y=-10): 7 Crater Mech Guards
 	local z4Routes = {
 		{Vector3.new(-175, -5.8, -985), Vector3.new(175, -5.8, -985), Vector3.new(175, -5.8, -1065), Vector3.new(-175, -5.8, -1065)},
 		{Vector3.new(175, -5.8, -1155), Vector3.new(-175, -5.8, -1155), Vector3.new(-175, -5.8, -1075), Vector3.new(175, -5.8, -1075)},
@@ -387,30 +357,14 @@ local function spawnEnemies()
 		{Vector3.new(0, -5.8, -980), Vector3.new(0, -5.8, -1165)},
 	}
 	for i, wps in z4Routes do
-		local m = guardTpl:Clone() :: Model
-		m.Name = "CraterGuard_" .. i
-		m:PivotTo(CFrame.new(wps[1]))
-		m.Parent = hazardsFolder
-		table.insert(guards, {
-			Model = m,
-			Waypoints = wps,
-			CurrentIdx = 2,
-			Speed = 24.0,
-			ChaseSpeed = 28.5,
-			DetectRadius = 105,
-			ContactRadius = 7.8,
-			MinX = -195,
-			MaxX = 195,
-			MinZ = -1172,
-			MaxZ = -968,
-			HoverY = -5.8,
-			ZoneLabel = "CRATER GUARD",
-			AttackCooldownUntil = 0,
-			StatusLabel = attachGuardTag(m, "CRATER GUARD"),
+		addGuard(guardTpl, "CraterGuard_" .. i, wps, {
+			Speed = 24.0, ChaseSpeed = 28.5, DetectRadius = 105, ContactRadius = 7.8,
+			MinX = -195, MaxX = 195, MinZ = -1172, MaxZ = -968, HoverY = -5.8, VerticalTolerance = 14,
+			UseWaddle = false, IdleLabel = "CRATER GUARD", ChaseLabel = "TARGET LOCKED!", ZoneLabel = "CRATER GUARD",
 		})
 	end
 
-	-- Mid-Zone Valkyrie Sentinel Boss (Zone 2 Arena: 0, 0, -430)
+	-- 2 Bosses: Valkyrie Sentinel (Zone 2) & Abyss Colossus (Zone 4)
 	local midBoss = midBossTpl:Clone() :: Model
 	midBoss.Name = "ValkyrieSentinelBoss"
 	midBoss:PivotTo(CFrame.new(0, 6.2, -430))
@@ -426,7 +380,6 @@ local function spawnEnemies()
 		Color = Color3.fromRGB(255, 130, 30),
 	})
 
-	-- Crater Abyss Colossus Boss (Zone 4 Meteor Crater: 0, -10, -1070)
 	local abyssBoss = craterBossTpl:Clone() :: Model
 	abyssBoss.Name = "AbyssColossusBoss"
 	abyssBoss:PivotTo(CFrame.new(0, -1.5, -1070))
@@ -443,145 +396,107 @@ local function spawnEnemies()
 	})
 end
 
+local function wireTouchHazards(folder: Instance?, matchFn: (BasePart) -> boolean, onHit: (Player, BasePart) -> ()): {BasePart}
+	local parts: {BasePart} = {}
+	if not folder then return parts end
+	for _, p in folder:GetChildren() do
+		if p:IsA("BasePart") and matchFn(p) then
+			table.insert(parts, p)
+			p.Touched:Connect(function(hit)
+				local player = hit.Parent and Players:GetPlayerFromCharacter(hit.Parent)
+				if player then
+					onHit(player, p)
+				end
+			end)
+		end
+	end
+	return parts
+end
+
 function PvEGuardService.Start()
 	local world = workspace:WaitForChild("World")
 	hazardsFolder = world:WaitForChild("RuntimeHazards") :: Folder
 	hazardsFolder:ClearAllChildren()
-
 	spawnEnemies()
 
-	-- Wire Zone 1 Starter Warning Lasers
-	local z1Lasers = world.Zone1_OuterRuins.Layout:FindFirstChild("StarterLasers")
-	if z1Lasers then
-		for _, p in z1Lasers:GetChildren() do
-			if p:IsA("BasePart") and p:GetAttribute("HazardType") == "StarterLaser" then
-				p.Touched:Connect(function(hit)
-					local player = hit.Parent and Players:GetPlayerFromCharacter(hit.Parent)
-					if player then
-						hitPlayerNonLethal(player, p.Position, 38, 1.0, false, "Warning Laser")
-					end
-				end)
-			end
-		end
-	end
+	wireTouchHazards(world.Zone1_OuterRuins.Layout:FindFirstChild("StarterLasers"), function(p)
+		return p:GetAttribute("HazardType") == "StarterLaser"
+	end, function(player, p)
+		hitPlayerNonLethal(player, p.Position, 38, 1.0, false, "Warning Laser")
+	end)
 
-	-- Collect Zone 2 Sweeping Lasers & Zone 3 Bridge Pulse Lasers
-	local sweepLasers: {BasePart} = {}
-	local z2Sweep = world.Zone2_MidWreck.Layout:FindFirstChild("SweepingLasers")
-	if z2Sweep then
-		for _, p in z2Sweep:GetChildren() do
-			if p:IsA("BasePart") then
-				table.insert(sweepLasers, p)
-				p.Touched:Connect(function(hit)
-					local player = hit.Parent and Players:GetPlayerFromCharacter(hit.Parent)
-					if player then
-						hitPlayerNonLethal(player, p.Position, 52, 1.8, true, "Radiation Sweeper Laser")
-					end
-				end)
-			end
-		end
-	end
+	local sweepLasers = wireTouchHazards(world.Zone2_MidWreck.Layout:FindFirstChild("SweepingLasers"), function()
+		return true
+	end, function(player, p)
+		hitPlayerNonLethal(player, p.Position, 52, 1.8, true, "Radiation Sweeper Laser")
+	end)
 
-	local pulseLasers: {BasePart} = {}
-	local z3Pulse = world.Zone3_AbyssBridges.Layout:FindFirstChild("BridgePulseLasers")
-	if z3Pulse then
-		for _, p in z3Pulse:GetChildren() do
-			if p:IsA("BasePart") then
-				table.insert(pulseLasers, p)
-				p.Touched:Connect(function(hit)
-					if p:GetAttribute("Active") ~= true then return end
-					local player = hit.Parent and Players:GetPlayerFromCharacter(hit.Parent)
-					if player then
-						-- Zone 3 escalating obstacle: active Bridge Pulse Lasers are LETHAL!
-						killPlayerByNpc(player, p.Position, "Abyss Pulse Laser")
-					end
-				end)
-			end
+	local pulseLasers = wireTouchHazards(world.Zone3_AbyssBridges.Layout:FindFirstChild("BridgePulseLasers"), function()
+		return true
+	end, function(player, p)
+		if p:GetAttribute("Active") == true then
+			killPlayerByNpc(player, p.Position, "Abyss Pulse Laser")
 		end
-	end
+	end)
 
-	-- Zone 2 NEW Obstacle: 4 Spinning Cartoon Hazard Bars (knockback + drops loot!)
-	local canyonSpinners: {BasePart} = {}
-	local z2Spin = world.Zone2_MidWreck.Layout:FindFirstChild("CanyonSpinners")
-	if z2Spin then
-		for _, p in z2Spin:GetChildren() do
-			if p:IsA("BasePart") and p.Name:find("SpinnerBar_") then
-				table.insert(canyonSpinners, p)
-				p.Touched:Connect(function(hit)
-					local player = hit.Parent and Players:GetPlayerFromCharacter(hit.Parent)
-					if player then
-						hitPlayerNonLethal(player, p.Position, 64, 2.0, true, "Canyon Spinner Bar")
-					end
-				end)
-			end
-		end
-	end
+	local canyonSpinners = wireTouchHazards(world.Zone2_MidWreck.Layout:FindFirstChild("CanyonSpinners"), function(p)
+		return p.Name:find("SpinnerBar_") ~= nil
+	end, function(player, p)
+		hitPlayerNonLethal(player, p.Position, 64, 2.0, true, "Canyon Spinner Bar")
+	end)
 
-	-- Zone 3 NEW Obstacle: 4 Moving Bridge Sweeper Bars (LETHAL!)
-	local bridgeSweepers: {BasePart} = {}
-	local z3Sweep = world.Zone3_AbyssBridges.Layout:FindFirstChild("BridgeSweepers")
-	if z3Sweep then
-		for _, p in z3Sweep:GetChildren() do
-			if p:IsA("BasePart") and p.Name:find("BridgeSweeper_") then
-				table.insert(bridgeSweepers, p)
-				p.Touched:Connect(function(hit)
-					local player = hit.Parent and Players:GetPlayerFromCharacter(hit.Parent)
-					if player then
-						killPlayerByNpc(player, p.Position, "Bridge Sweeper Bar")
-					end
-				end)
-			end
-		end
-	end
+	local bridgeSweepers = wireTouchHazards(world.Zone3_AbyssBridges.Layout:FindFirstChild("BridgeSweepers"), function(p)
+		return p.Name:find("BridgeSweeper_") ~= nil
+	end, function(player, p)
+		killPlayerByNpc(player, p.Position, "Bridge Sweeper Bar")
+	end)
 
-	-- Zone 4 NEW Obstacles: 2 Giant Rotating Crater Sweep Arms + 6 Erupting Crystal Geysers (LETHAL!)
-	local craterRotators: {BasePart} = {}
-	local craterGeysers: {BasePart} = {}
 	local z4Obs = world.Zone4_MeteorCrater.Layout:FindFirstChild("CraterObstacles")
-	if z4Obs then
-		for _, p in z4Obs:GetChildren() do
-			if p:IsA("BasePart") and p.Name:find("CraterRotator_") then
-				table.insert(craterRotators, p)
-				p.Touched:Connect(function(hit)
-					local player = hit.Parent and Players:GetPlayerFromCharacter(hit.Parent)
-					if player then
-						killPlayerByNpc(player, p.Position, "Crater Energy Sweep")
-					end
-				end)
-			elseif p:IsA("BasePart") and p.Name:find("CraterGeyser_") then
-				table.insert(craterGeysers, p)
-				p.Touched:Connect(function(hit)
-					if p:GetAttribute("Active") ~= true then return end
-					local player = hit.Parent and Players:GetPlayerFromCharacter(hit.Parent)
-					if player then
-						killPlayerByNpc(player, p.Position, "Crystal Crater Geyser")
-					end
-				end)
-			end
+	local craterRotators = wireTouchHazards(z4Obs, function(p)
+		return p.Name:find("CraterRotator_") ~= nil
+	end, function(player, p)
+		killPlayerByNpc(player, p.Position, "Crater Energy Sweep")
+	end)
+	local craterGeysers = wireTouchHazards(z4Obs, function(p)
+		return p.Name:find("CraterGeyser_") ~= nil
+	end, function(player, p)
+		if p:GetAttribute("Active") == true then
+			killPlayerByNpc(player, p.Position, "Crystal Crater Geyser")
 		end
-	end
+	end)
 
-	-- Main Native-Accelerated PvE Simulation Heartbeat
 	RunService.Heartbeat:Connect(function(dt: number)
 		local now = workspace:GetServerTimeNow()
 		local players = Players:GetPlayers()
 
-		-- 1. Animate Zone 2 Sweeping Lasers (faster & harder!)
+		-- Complete solo onboarding Step 6 -> 7 when crossing into Desert Canyon (Z < -245)
+		for pIdx = 1, #players do
+			local p = players[pIdx]
+			local prof = DataProfileService.GetProfile(p)
+			if prof and prof.OnboardingStep == 6 then
+				local root = p.Character and p.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+				if root and root.Position.Z < -245 then
+					prof.OnboardingStep = 7
+					OnboardingAnalytics.LogStep(p, 7)
+					local ob = RS.Remotes:FindFirstChild("OnboardingSync") :: RemoteEvent?
+					if ob then ob:FireClient(p, 7, BaseService.GetPlayerBaseIndex(p)) end
+					DataProfileService.SyncClient(p)
+				end
+			end
+		end
+
+		-- Animate Zone 2-4 Obstacles
 		for i = 1, #sweepLasers do
 			local beam = sweepLasers[i]
 			local bx = tonumber(beam:GetAttribute("BaseX")) or 0
 			local bz = tonumber(beam:GetAttribute("BaseZ")) or -380
 			local phase = tonumber(beam:GetAttribute("PhaseOffset")) or 0
-			local offsetZ = math.sin(now * 1.75 + phase) * 28
-			local y = 2.8 + math.sin(now * 2.8 + phase) * 1.6
-			beam.Position = Vector3.new(bx, y, bz + offsetZ)
+			beam.Position = Vector3.new(bx, 2.8 + math.sin(now * 2.8 + phase) * 1.6, bz + math.sin(now * 1.75 + phase) * 28)
 		end
 
-		-- 2. Cycle Zone 3 Bridge Pulse Lasers (1.6s OFF -> 0.6s YELLOW WARN -> 2.2s LETHAL ACTIVE)
 		for i = 1, #pulseLasers do
 			local beam = pulseLasers[i]
-			local off = tonumber(beam:GetAttribute("CycleOffset")) or 0
-			local t = (now + off) % 4.4
+			local t = (now + (tonumber(beam:GetAttribute("CycleOffset")) or 0)) % 4.4
 			if t < 1.6 then
 				beam:SetAttribute("Active", false)
 				beam.Transparency = 0.92
@@ -597,7 +512,6 @@ function PvEGuardService.Start()
 			end
 		end
 
-		-- 2a. Animate Escalating Obstacles: Zone 2 Spinners, Zone 3 Bridge Sweepers, Zone 4 Rotators & Geysers!
 		for i = 1, #canyonSpinners do
 			local bar = canyonSpinners[i]
 			local center = bar:GetAttribute("CenterPos")
@@ -625,8 +539,7 @@ function PvEGuardService.Start()
 
 		for i = 1, #craterGeysers do
 			local g = craterGeysers[i]
-			local off = tonumber(g:GetAttribute("CycleOffset")) or 0
-			local t = (now + off) % 4.4
+			local t = (now + (tonumber(g:GetAttribute("CycleOffset")) or 0)) % 4.4
 			if t < 1.5 then
 				g:SetAttribute("Active", false)
 				g.Transparency = 0.94
@@ -642,69 +555,7 @@ function PvEGuardService.Start()
 			end
 		end
 
-		-- 2b. Update 7 Starter Rookie Guards handling the WHOLE Zone 1 (X=-315..+315, Z=-12..-238)!
-		for i = 1, #starterRookies do
-			local rk = starterRookies[i]
-			local prim = rk.Model.PrimaryPart
-			if not prim then continue end
-			local cur = prim.Position
-
-			local chasePlayer: Player? = nil
-			local chaseRoot: BasePart? = nil
-			local bestDist = rk.DetectRadius
-			for pIdx = 1, #players do
-				local player = players[pIdx]
-				local char = player.Character
-				local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
-				local hum = char and char:FindFirstChildOfClass("Humanoid")
-				local meta = DataProfileService.GetMeta(player)
-				if not root or not hum or hum.Health <= 0 or not meta or now < meta.CloakedUntil then continue end
-				-- Full Zone 1 coverage (strictly North of Z=-12 Safe Line, down to Z=-238!)
-				if root.Position.Z > -12 or root.Position.Z < -238 then continue end
-				local d = Vector3.new(root.Position.X - cur.X, 0, root.Position.Z - cur.Z).Magnitude
-				if d < bestDist then
-					bestDist = d
-					chasePlayer = player
-					chaseRoot = root
-				end
-			end
-
-			local targetPos: Vector3
-			local moveSpeed: number
-			if chasePlayer and chaseRoot then
-				targetPos = Vector3.new(math.clamp(chaseRoot.Position.X, -312, 312), 3.6, math.clamp(chaseRoot.Position.Z, -236, -14))
-				moveSpeed = rk.ChaseSpeed
-				if rk.StatusLabel then
-					rk.StatusLabel.Text = "HEY! COME BACK!"
-					rk.StatusLabel.TextColor3 = Color3.fromRGB(235, 62, 74)
-				end
-				if bestDist <= 5.5 and now >= rk.AttackCooldownUntil then
-					rk.AttackCooldownUntil = now + 1.8
-					killPlayerByNpc(chasePlayer, cur, "Rookie Guard")
-				end
-			else
-				targetPos = rk.Waypoints[rk.CurrentIdx]
-				moveSpeed = rk.Speed
-				if rk.StatusLabel then
-					rk.StatusLabel.Text = "ROOKIE GUARD"
-					rk.StatusLabel.TextColor3 = Color3.fromRGB(48, 128, 235)
-				end
-				if Vector3.new(targetPos.X - cur.X, 0, targetPos.Z - cur.Z).Magnitude < 3.5 then
-					rk.CurrentIdx = (rk.CurrentIdx % #rk.Waypoints) + 1
-				end
-			end
-
-			local delta = Vector3.new(targetPos.X - cur.X, 0, targetPos.Z - cur.Z)
-			local dist = delta.Magnitude
-			if dist > 0.4 then
-				local step = cur + delta.Unit * math.min(dist, moveSpeed * dt)
-				local waddleY = 3.6 + math.abs(math.sin(now * (chasePlayer and 9.5 or 5.5) + i)) * 0.45
-				local waddleRoll = math.sin(now * (chasePlayer and 9.5 or 5.5) + i) * math.rad(7)
-				rk.Model:PivotTo(CFrame.lookAt(Vector3.new(step.X, waddleY, step.Z), Vector3.new(targetPos.X, waddleY, targetPos.Z)) * CFrame.Angles(0, 0, waddleRoll))
-			end
-		end
-
-		-- 3. Update 22 Zone-Wide Hover Mech Guards (10 Canyon + 6 Bridge + 6 Crater) with Full-Area Chasing!
+		-- Unified Patrol/Chase Loop for all 32 Zone Guards (8 Rookie + 11 Canyon + 6 Bridge + 7 Crater)
 		for i = 1, #guards do
 			local g = guards[i]
 			local prim = g.Model.PrimaryPart
@@ -721,10 +572,9 @@ function PvEGuardService.Start()
 				local hum = char and char:FindFirstChildOfClass("Humanoid")
 				local meta = DataProfileService.GetMeta(player)
 				if not root or not hum or hum.Health <= 0 or not meta or now < meta.CloakedUntil then continue end
-				-- Check if player is anywhere inside this guard's full assigned zone bounds!
 				local pPos = root.Position
 				if pPos.X < g.MinX or pPos.X > g.MaxX or pPos.Z < g.MinZ or pPos.Z > g.MaxZ then continue end
-				if math.abs(pPos.Y - g.HoverY) > 14 then continue end
+				if g.VerticalTolerance and math.abs(pPos.Y - g.HoverY) > g.VerticalTolerance then continue end
 				local d = Vector3.new(pPos.X - cur.X, 0, pPos.Z - cur.Z).Magnitude
 				if d < bestDist then
 					bestDist = d
@@ -743,7 +593,7 @@ function PvEGuardService.Start()
 				)
 				moveSpeed = g.ChaseSpeed
 				if g.StatusLabel then
-					g.StatusLabel.Text = "TARGET LOCKED!"
+					g.StatusLabel.Text = g.ChaseLabel
 					g.StatusLabel.TextColor3 = Color3.fromRGB(235, 58, 72)
 				end
 				if bestDist <= g.ContactRadius and now >= g.AttackCooldownUntil then
@@ -754,7 +604,7 @@ function PvEGuardService.Start()
 				targetPos = g.Waypoints[g.CurrentIdx]
 				moveSpeed = g.Speed
 				if g.StatusLabel then
-					g.StatusLabel.Text = g.ZoneLabel
+					g.StatusLabel.Text = g.IdleLabel
 					g.StatusLabel.TextColor3 = Color3.fromRGB(48, 128, 235)
 				end
 				if Vector3.new(targetPos.X - cur.X, 0, targetPos.Z - cur.Z).Magnitude < 3.5 then
@@ -766,12 +616,19 @@ function PvEGuardService.Start()
 			local dist = delta.Magnitude
 			if dist > 0.4 then
 				local stepPos = cur + delta.Unit * math.min(dist, moveSpeed * dt)
-				local bobY = g.HoverY + math.sin(now * 3.5 + i) * 0.7
-				g.Model:PivotTo(CFrame.lookAt(Vector3.new(stepPos.X, bobY, stepPos.Z), Vector3.new(targetPos.X, bobY, targetPos.Z)))
+				if g.UseWaddle then
+					local freq = chasePlayer and 9.5 or 5.5
+					local waddleY = g.HoverY + math.abs(math.sin(now * freq + i)) * 0.45
+					local waddleRoll = math.sin(now * freq + i) * math.rad(7)
+					g.Model:PivotTo(CFrame.lookAt(Vector3.new(stepPos.X, waddleY, stepPos.Z), Vector3.new(targetPos.X, waddleY, targetPos.Z)) * CFrame.Angles(0, 0, waddleRoll))
+				else
+					local bobY = g.HoverY + math.sin(now * 3.5 + i) * 0.7
+					g.Model:PivotTo(CFrame.lookAt(Vector3.new(stepPos.X, bobY, stepPos.Z), Vector3.new(targetPos.X, bobY, targetPos.Z)))
+				end
 			end
 		end
 
-		-- 4. Update Mid-Zone & Crater Bosses
+		-- Update 2 Bosses
 		for i = 1, #bosses do
 			local b = bosses[i]
 			local ang = now * (i == 1 and 0.78 or 0.65) + i * 2
@@ -782,7 +639,6 @@ function PvEGuardService.Start()
 			b.Model:PivotTo(CFrame.lookAt(Vector3.new(bx, hoverY, bz), lookTarget))
 
 			if now >= b.NextAttackAt then
-				-- Check if any uncloaked player is near the boss arena!
 				local closestRoot: BasePart? = nil
 				local bestDist = b.AttackRadius * 2.2
 				for pIdx = 1, #players do
