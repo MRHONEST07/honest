@@ -1,7 +1,7 @@
 --!strict
 -- Day / Night Heist & Restock Cycle
 -- DAYTIME (120s): Loot zones OPEN; every egg/item can only be stolen ONCE per day!
--- NIGHTTIME (30s): Frontier Lockdown at Z=0 (players cannot enter steal zones), safe escort back to Safe Avenue,
+-- NIGHTTIME (10s): Frontier Lockdown at Z=0 (players cannot enter steal zones), safe escort back to Safe Avenue,
 -- and FULL RESTOCK of all eggs & items across all 4 zones before Dawn!
 
 local Players = game:GetService("Players")
@@ -16,7 +16,7 @@ local MovementAuthorityService = require(script.Parent.MovementAuthorityService)
 local DayNightService = {}
 
 local DAY_DURATION = 120
-local NIGHT_DURATION = 30
+local NIGHT_DURATION = 10
 
 local isNight = false
 local dayNumber = 1
@@ -96,12 +96,12 @@ function DayNightService.SetNight(enterNight: boolean)
 			nightBanner.Enabled = true
 		end
 
-		DayNightService.ApplyCurrentLighting(2.0)
+		DayNightService.ApplyCurrentLighting(1.5)
 
 		pushOutIfInLootZones(false)
-		DataProfileService.Broadcast("NIGHTFALL! Steal zones LOCKED for 30s — Restocking fresh eggs & treasures! Train, sell & upgrade at base!", "Banner", 6)
+		DataProfileService.Broadcast(string.format("NIGHTFALL! Steal zones LOCKED for %ds — Restocking fresh eggs & treasures! Train, sell & upgrade at base!", NIGHT_DURATION), "Banner", 4.5)
 
-		task.delay(3.0, function()
+		task.delay(2.0, function()
 			if isNight then
 				RelicSpawnerService.RestockAllZonesForNewDay()
 			end
@@ -118,7 +118,7 @@ function DayNightService.SetNight(enterNight: boolean)
 			nightBanner.Enabled = false
 		end
 
-		DayNightService.ApplyCurrentLighting(2.0)
+		DayNightService.ApplyCurrentLighting(1.5)
 
 		DataProfileService.Broadcast(string.format("DAY #%d DAWN! All 4 zones RESTOCKED with fresh eggs & items — GO STEAL!", dayNumber), "Success", 5.5)
 	end
