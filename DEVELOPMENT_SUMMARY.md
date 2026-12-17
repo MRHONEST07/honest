@@ -91,3 +91,14 @@ Built from scratch as an open, 1,200-stud linear frontier (`648 studs` wide, `X 
 - [ ] Save a binary backup copy (`File → Download a Copy...` → `AbyssSteal.rbxl`) into this repository if desired.
 - [ ] In Creator Hub: create the 6 Game Passes & 5 Dev Products, enable **Regional Pricing**, and replace placeholder `0` IDs in `src/ReplicatedStorage/Config/GameConfig.luau`.
 - [ ] Run a 2+ client test (**Test → Clients and Servers**) to verify live multi-player raiding, Stun Baton drops, and player-vs-player auction bidding.
+
+---
+
+## 6. Studio Audit & Known Launch Blockers
+Audited live in Roblox Studio (`placeId: 117241834947833`, `Edit` + `Playtest`) against `main`:
+- **API Access Disabled in Studio:** `DataStoreService` returns `502: StudioAccessToApisNotAllowed`; profiles fall back to ephemeral in-memory defaults in Studio until **Studio Access to API Services** is enabled.
+- **Placeholder Monetization IDs:** All 6 `GamePasses` and 5 `DevProducts` in `GameConfig.luau` use `Id = 0`, so purchases only simulate in Studio Sandbox and will not prompt on live servers.
+- **Zero Audio Assets:** `Audio/Sound` instances in the DataModel = `0` (game is completely silent).
+- **Unbound `[5]` / `[6]` Gadget Keys:** `ReplicatedStorage.InputContexts.ExploreContext` only defines `Gadget1..Gadget4` (`1..4`); `[5] OpticalCloak` and `[6] QuantumGrapple` only work via mouse click until bound.
+- **Unhandled Client VFX & Solo Progression:** 7 `VFXEvent` kinds (`BossTelegraph`, `FusionComplete`, `HazardHit`, `RecallComplete`, `RecallInterrupted`, `SpinResult`, `UpgradeBought`) have no client handlers; solo players cannot advance `OnboardingStep` `6 -> 7` (requires PvP raid).
+- **PvP / Multiplayer Features Untested in 1-Player Studio:** Base raiding, `[1] Stun Baton`, `[2] Tripwire Trap`, `AutoSlowTurret`, Friend Aura, and player-vs-player auction bidding require 2+ clients.

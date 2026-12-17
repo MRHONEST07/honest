@@ -1,0 +1,614 @@
+--!strict
+-- Overhead Relic Carry (Dual/Triple Support), 3-Second Laser De-Rust Hatch, Pedestal Placement & Index Unlocking
+
+local Players = game:GetService("Players")
+local RS = game:GetService("ReplicatedStorage")
+local SSS = game:GetService("ServerScriptService")
+local ProximityPromptService = game:GetService("ProximityPromptService")
+local HttpService = game:GetService("HttpService")
+
+local RelicConfig = require(RS.Config.RelicConfig)
+local MutationConfig = require(RS.Config.MutationConfig)
+local GameConfig = require(RS.Config.GameConfig)
+local FormatUtil = require(RS.Shared.FormatUtil)
+
+local DataProfileService = require(script.Parent.DataProfileService)
+local BaseService = require(script.Parent.BaseService)
+local MovementAuthorityService = require(script.Parent.MovementAuthorityService)
+local RelicSpawnerService = require(script.Parent.RelicSpawnerService)
+local OnboardingAnalytics = require(SSS.Analytics.Onboarding)
+local CustomAnalytics = require(SSS.Analytics.Custom)
+
+export type CarriedEntry = {
+	Uid: string,
+	RelicId: string,
+	Mutations: {string},
+	IsRustShell: boolean,
+	Zone: string,
+	StolenFromUserId: number?,
+	StolenFromSlot: number?,
+}
+
+local CarryAndHatchService = {}
+
+local carriedByUser: {[number]: {CarriedEntry}} = {}
+local hatchingByUser: {[number]: boolean} = {}
+local lastDroppedItemByUser: {[number]: {Item: CarriedEntry, WorldModel: Model?, DroppedAt: number}} = {}
+local raidStealCallback: ((thief: Player, baseIndex: number, slotIndex: number) -> boolean)? = nil
+
+function CarryAndHatchService.SetRaidStealHandler(fn: (thief: Player, baseIndex: number, slotIndex: number) -> boolean)
+	raidStealCallback = fn
+end
+
+function CarryAndHatchService.GetMaxCarrySlots(prof: DataProfileService.PlayerProfile): number
+	local slots = 1
+	if (prof.Upgrades.DualCarry or 0) >= 1 then
+		slots += 1
+	end
+	if prof.OwnedPasses.ExtraCarry then
+		slots += 1
+	end
+	return slots
+end
+
+function CarryAndHatchService.GetCarried(player: Player): {CarriedEntry}
+	local list = carriedByUser[player.UserId]
+	if not list then
+		list = {}
+		carriedByUser[player.UserId] = list
+	end
+	return list
+end
+
+function CarryAndHatchService.GetCarrySlowPenalty(player: Player): number
+	local list = carriedByUser[player.UserId]
+	if not list or #list == 0 then return 0 end
+	local penalty = 0
+	for _, entry in list do
+		local def = RelicConfig.ById[entry.RelicId]
+		penalty += def and def.WeightSlow or 0.05
+	end
+	return math.min(0.45, penalty)
+end
+
+function CarryAndHatchService.GetLastDroppedForRescue(player: Player)
+	local rec = lastDroppedItemByUser[player.UserId]
+	if rec and (workspace:GetServerTimeNow() - rec.DroppedAt) <= 10 then
+		return rec
+	end
+	return nil
+end
+
+function CarryAndHatchService.ClearLastDroppedForRescue(player: Player)
+	lastDroppedItemByUser[player.UserId] = nil
+end
+
+function CarryAndHatchService.RefreshOverheadVisuals(player: Player)
+	local char = player.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if not root then return end
+
+	local old = char:FindFirstChild("CarriedRelicsVisual")
+	if old then old:Destroy() end
+
+	local list = CarryAndHatchService.GetCarried(player)
+	root:SetAttribute("CarriedCount", #list)
+
+	if #list == 0 then
+		MovementAuthorityService.ApplyAuthorizedStats(player)
+		return
+	end
+
+	local folder = Instance.new("Folder")
+	folder.Name = "CarriedRelicsVisual"
+	folder.Parent = char
+
+	for idx, entry in list do
+		local vis = RelicSpawnerService.BuildRelicVisual(entry.RelicId, entry.Mutations, entry.IsRustShell, true)
+		vis.Name = "Carried_" .. idx
+		local primary = vis.PrimaryPart :: BasePart
+		local offset = CFrame.new(0, 4.6 + (idx - 1) * 3.1, 0)
+		vis:PivotTo(root.CFrame * offset)
+
+		-- Unanchor & weld all parts cleanly to HumanoidRootPart so it bobs overhead smoothly!
+		for _, p in vis:GetDescendants() do
+			if p:IsA("BasePart") then
+				p.Anchored = false
+				p.CanCollide = false
+				p.Massless = true
+				local w = Instance.new("WeldConstraint")
+				w.Part0 = root
+				w.Part1 = p
+				w.Parent = p
+			end
+		end
+		vis.Parent = folder
+	end
+
+	MovementAuthorityService.ApplyAuthorizedStats(player)
+end
+
+function CarryAndHatchService.UnlockIndexEntry(player: Player, relicId: string, mutations: {string})
+	local prof = DataProfileService.GetProfile(player)
+	if not prof then return end
+	local keys = {relicId}
+	for _, mut in mutations do
+		table.insert(keys, relicId .. "_" .. mut)
+	end
+	local oldCount = prof.IndexCount
+	local added = false
+	for _, k in keys do
+		if not prof.Index[k] then
+			prof.Index[k] = true
+			prof.IndexCount += 1
+			added = true
+		end
+	end
+	if added then
+		for _, ms in GameConfig.IndexMilestones do
+			if oldCount < ms.Count and prof.IndexCount >= ms.Count then
+				DataProfileService.Notify(player, string.format("INDEX MILESTONE (%d)! +%d%% Income & +%d%% Luck PERMANENT!", ms.Count, math.floor(ms.IncomeBonus * 100), math.floor(ms.LuckBonus * 100)), "Success", 5)
+			end
+		end
+	end
+end
+
+-- Display a relic visually on a base pedestal
+function CarryAndHatchService.RenderPedestalItem(base: Model, slotIndex: number, item: DataProfileService.RelicItem?)
+	local peds = base:FindFirstChild("Pedestals")
+	local ped = peds and peds:FindFirstChild("Pedestal_" .. slotIndex)
+	if not ped then return end
+
+	local old = ped:FindFirstChild("DisplayedRelic")
+	if old then old:Destroy() end
+
+	local plinth = ped:FindFirstChild("Plinth") :: BasePart?
+	local trim = ped:FindFirstChild("PlinthTrim") :: BasePart?
+	local anchor = ped:FindFirstChild("DisplayAnchor") :: BasePart?
+	local prompt = plinth and plinth:FindFirstChild("PedestalPrompt") :: ProximityPrompt?
+	local bb = plinth and plinth:FindFirstChild("PedestalInfo")
+	local bg = bb and bb:FindFirstChildOfClass("Frame")
+	local stroke = bg and bg:FindFirstChild("BorderStroke") :: UIStroke?
+	local title = bg and bg:FindFirstChild("TitleLabel") :: TextLabel?
+	local rate = bg and bg:FindFirstChild("RateLabel") :: TextLabel?
+	local bank = bg and bg:FindFirstChild("BankLabel") :: TextLabel?
+
+	if not item then
+		if prompt then
+			prompt.ActionText = "Place Relic"
+			prompt.ObjectText = "Pedestal #" .. slotIndex
+		end
+		if title then
+			local unlocked = ped:GetAttribute("Unlocked") == true
+			title.Text = unlocked and ("SLOT #" .. slotIndex .. " (EMPTY)") or ("SLOT #" .. slotIndex .. " (LOCKED)")
+			title.TextColor3 = unlocked and Color3.fromRGB(235, 244, 255) or Color3.fromRGB(150, 160, 185)
+		end
+		if rate then rate.Text = "Place Relic Here" end
+		if bank then bank.Text = "$0" end
+		return
+	end
+
+	local def = RelicConfig.ById[item.RelicId] or RelicConfig.Relics[1]
+	local rarityColor = GameConfig.RarityColors[def.Rarity] or Color3.fromRGB(0, 235, 255)
+
+	if anchor then
+		local vis = RelicSpawnerService.BuildRelicVisual(item.RelicId, item.Mutations, false, GameConfig.RarityRank[def.Rarity] >= 4)
+		vis.Name = "DisplayedRelic"
+		vis:PivotTo(anchor.CFrame)
+		vis.Parent = ped
+	end
+	if trim then trim.Color = rarityColor end
+	if stroke then stroke.Color = rarityColor end
+	if title then
+		title.Text = def.Name .. " " .. FormatUtil.FormatMutations(item.Mutations)
+		title.TextColor3 = rarityColor
+	end
+	if prompt then
+		prompt.ActionText = "Pick Up / Steal"
+		prompt.ObjectText = def.Name .. " (" .. def.Rarity .. ")"
+	end
+end
+
+function CarryAndHatchService.RestorePlayerPedestals(player: Player)
+	local base = BaseService.GetPlayerBaseModel(player)
+	local prof = DataProfileService.GetProfile(player)
+	if not base or not prof then return end
+	for slotKey, pData in prof.Pedestals do
+		local slotNum = tonumber(slotKey)
+		if slotNum and pData and pData.Item then
+			CarryAndHatchService.RenderPedestalItem(base, slotNum, pData.Item)
+		end
+	end
+end
+
+function CarryAndHatchService.AddCarriedRelic(player: Player, entry: CarriedEntry): boolean
+	local prof = DataProfileService.GetProfile(player)
+	if not prof then return false end
+	local list = CarryAndHatchService.GetCarried(player)
+	local maxSlots = CarryAndHatchService.GetMaxCarrySlots(prof)
+	if #list >= maxSlots then
+		DataProfileService.Notify(player, string.format("Hands full (%d/%d)! Deliver to your Base or buy Dual-Carry!", #list, maxSlots), "Warning", 3)
+		return false
+	end
+
+	table.insert(list, entry)
+	CarryAndHatchService.RefreshOverheadVisuals(player)
+
+	-- Server-wide announcement if grabbing a Mythic or Secret!
+	local def = RelicConfig.ById[entry.RelicId]
+	if def and def.Rarity == "Secret" then
+		DataProfileService.Broadcast("SECRET ALERT! " .. player.DisplayName .. " grabbed " .. def.Name .. "! INTERCEPT THEM!", "Secret", 6)
+		local vfx = RS.Remotes:FindFirstChild("VFXEvent") :: RemoteEvent?
+		if vfx then vfx:FireAllClients("SecretSkyBurst", def.Name) end
+	elseif def and def.Rarity == "Mythic" then
+		DataProfileService.Broadcast("MYTHIC HEIST! " .. player.DisplayName .. " is carrying a MYTHIC relic!", "Banner", 5)
+	end
+
+	-- Advance Onboarding Step 1 -> 2
+	if prof.OnboardingStep < 2 then
+		prof.OnboardingStep = 2
+		OnboardingAnalytics.LogStep(player, 2)
+		local ob = RS.Remotes:FindFirstChild("OnboardingSync") :: RemoteEvent?
+		if ob then ob:FireClient(player, 2, BaseService.GetPlayerBaseIndex(player)) end
+	end
+
+	DataProfileService.SyncClient(player)
+	return true
+end
+
+function CarryAndHatchService.DropCarriedRelics(player: Player, reason: string, offerSaveLoot: boolean?): number
+	local list = carriedByUser[player.UserId]
+	if not list or #list == 0 then return 0 end
+
+	local char = player.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local dropOrigin = root and root.Position or Vector3.new(0, 4, -20)
+	local droppedCount = #list
+	local bestDropped: CarriedEntry? = nil
+	local bestWorldModel: Model? = nil
+
+	for idx, entry in list do
+		local spread = Vector3.new(math.cos(idx * 2.1) * 3.5, 0, math.sin(idx * 2.1) * 3.5)
+		local worldModel = RelicSpawnerService.SpawnDroppedRelic(dropOrigin + spread, entry)
+		bestDropped = entry
+		bestWorldModel = worldModel
+	end
+
+	carriedByUser[player.UserId] = {}
+	CarryAndHatchService.RefreshOverheadVisuals(player)
+
+	if offerSaveLoot and bestDropped then
+		lastDroppedItemByUser[player.UserId] = {
+			Item = bestDropped,
+			WorldModel = bestWorldModel,
+			DroppedAt = workspace:GetServerTimeNow(),
+		}
+		local saveRe = RS.Remotes:FindFirstChild("SaveLootPrompt") :: RemoteEvent?
+		local def = RelicConfig.ById[bestDropped.RelicId]
+		if saveRe and def then
+			saveRe:FireClient(player, {
+				RelicName = def.Name,
+				Rarity = def.Rarity,
+				Duration = 3.5,
+			})
+		end
+	end
+
+	DataProfileService.Notify(player, "Dropped " .. droppedCount .. " relic(s) (" .. reason .. ")!", "Warning", 3)
+	DataProfileService.SyncClient(player)
+	return droppedCount
+end
+
+-- Place a relic into the first open unlocked pedestal (helper for smooth auto-place or manual placement)
+function CarryAndHatchService.TryPlaceOnPedestal(player: Player, slotIndex: number, item: DataProfileService.RelicItem): boolean
+	local prof = DataProfileService.GetProfile(player)
+	local base = BaseService.GetPlayerBaseModel(player)
+	if not prof or not base then return false end
+
+	local unlocked = BaseService.GetUnlockedSlotCount(prof)
+	if slotIndex < 1 or slotIndex > unlocked then
+		DataProfileService.Notify(player, "Pedestal #" .. slotIndex .. " is locked! Upgrade Base or Rebirth to unlock.", "Warning", 3)
+		return false
+	end
+
+	local key = tostring(slotIndex)
+	if prof.Pedestals[key] and prof.Pedestals[key].Item then
+		DataProfileService.Notify(player, "Pedestal #" .. slotIndex .. " already has a relic!", "Warning", 2.5)
+		return false
+	end
+
+	prof.Pedestals[key] = {Item = item, StoredCash = 0}
+	CarryAndHatchService.RenderPedestalItem(base, slotIndex, item)
+	CarryAndHatchService.UnlockIndexEntry(player, item.RelicId, item.Mutations)
+
+	if prof.OnboardingStep < 4 then
+		prof.OnboardingStep = 4
+		OnboardingAnalytics.LogStep(player, 4)
+		local ob = RS.Remotes:FindFirstChild("OnboardingSync") :: RemoteEvent?
+		if ob then ob:FireClient(player, 4, BaseService.GetPlayerBaseIndex(player)) end
+	end
+
+	DataProfileService.SyncClient(player)
+	return true
+end
+
+local function performDeRustHatch(player: Player, base: Model)
+	if hatchingByUser[player.UserId] then return end
+	local prof = DataProfileService.GetProfile(player)
+	local meta = DataProfileService.GetMeta(player)
+	if not prof or not meta then return end
+
+	local list = CarryAndHatchService.GetCarried(player)
+	if #list == 0 then
+		DataProfileService.Notify(player, "Carry a relic from the Cyber Ruins first, then step here to Laser De-Rust!", "Info", 3.5)
+		return
+	end
+
+	-- Find first rust shell (or if carrying already-hatched stolen relic, bank directly to inventory!)
+	local targetIdx: number? = nil
+	for idx, entry in list do
+		if entry.IsRustShell then
+			targetIdx = idx
+			break
+		end
+	end
+
+	if not targetIdx then
+		-- All carried items are already hatched (e.g. stolen from a rival base!) -> move straight into inventory & place if slot free!
+		local entry = table.remove(list, 1) :: CarriedEntry
+		CarryAndHatchService.RefreshOverheadVisuals(player)
+		local item: DataProfileService.RelicItem = {
+			Uid = entry.Uid,
+			RelicId = entry.RelicId,
+			Mutations = entry.Mutations,
+		}
+		CarryAndHatchService.UnlockIndexEntry(player, item.RelicId, item.Mutations)
+		table.insert(prof.Inventory, item)
+		local def = RelicConfig.ById[item.RelicId]
+		DataProfileService.Notify(player, "Secured stolen " .. (def and def.Name or "Relic") .. "! Place it on a Pedestal or sell at Black Market!", "Success", 4)
+		DataProfileService.SyncClient(player)
+		return
+	end
+
+	local entry = table.remove(list, targetIdx) :: CarriedEntry
+	CarryAndHatchService.RefreshOverheadVisuals(player)
+	hatchingByUser[player.UserId] = true
+
+	local station = base:FindFirstChild("DeRustStation")
+	local pad = station and station:FindFirstChild("ScannerPad") :: BasePart?
+	local cone = station and station:FindFirstChild("LaserScanCone") :: BasePart?
+	local bb = pad and pad:FindFirstChild("StationSign")
+	local statusLbl = bb and bb:FindFirstChild("StatusText") :: TextLabel?
+
+	local rustModel = RelicSpawnerService.BuildRelicVisual(entry.RelicId, {}, true, false)
+	rustModel.Name = "HatchingPreview"
+	if pad then
+		rustModel:PivotTo(CFrame.new(pad.Position + Vector3.new(0, 3.0, 0)))
+		rustModel.Parent = station
+	end
+	if cone then cone.Transparency = 0.25 end
+
+	local vfx = RS.Remotes:FindFirstChild("VFXEvent") :: RemoteEvent?
+	if vfx and pad then
+		vfx:FireAllClients("DeRustStart", pad.Position)
+	end
+
+	-- 3.0-second dramatic countdown!
+	for step = 3, 1, -1 do
+		if statusLbl then
+			statusLbl.Text = string.format("LASER DE-RUSTING... %ds", step)
+		end
+		task.wait(GameConfig.DeRustDuration / 3)
+	end
+
+	if rustModel and rustModel.Parent then rustModel:Destroy() end
+	if cone then cone.Transparency = 0.88 end
+	if statusLbl then statusLbl.Text = "3s LASER DE-RUST" end
+
+	-- Determine final relic & mutations (First De-Rust is GUARANTEED Rare + Neon = +$15/s!)
+	local finalRelicId = entry.RelicId
+	local finalMutations = entry.Mutations
+
+	if not prof.FirstDeRustDone then
+		prof.FirstDeRustDone = true
+		finalRelicId = "r_cyber_egg"
+		finalMutations = {"Neon"}
+	else
+		-- Apply player's total Luck multiplier (Index + Lucky Scanner Pass + Active Luck Boost + Server Luck)
+		local _, idxLuck = FormatUtil.GetIndexBonuses(prof.IndexCount)
+		local luck = 1 + idxLuck
+		if prof.OwnedPasses.LuckScanner then luck *= 2.0 end
+		if os.time() < prof.LuckBoostUntil then luck *= 2.0 end
+		luck *= RelicSpawnerService.GetServerLuckMultiplier()
+		-- Bonus mutation re-roll opportunity if player has luck > 1 and got no mutations!
+		if #finalMutations == 0 and luck > 1.05 then
+			finalMutations = MutationConfig.RollMutations(entry.Zone, luck, entry.Zone == "Meteor")
+		end
+	end
+
+	local def = RelicConfig.ById[finalRelicId] or RelicConfig.Relics[7]
+	local item: DataProfileService.RelicItem = {
+		Uid = HttpService:GenerateGUID(false),
+		RelicId = finalRelicId,
+		Mutations = finalMutations,
+	}
+
+	CarryAndHatchService.UnlockIndexEntry(player, item.RelicId, item.Mutations)
+	CustomAnalytics.Log(player, "RelicDeRusted", 1, "Rarity - " .. def.Rarity, "Zone - " .. entry.Zone)
+
+	-- Auto-place into Pedestal #1 for seamless 30-second first loop, or add to inventory / place!
+	local autoPlacedSlot = 0
+	local unlocked = BaseService.GetUnlockedSlotCount(prof)
+	for s = 1, unlocked do
+		local k = tostring(s)
+		if not prof.Pedestals[k] or not prof.Pedestals[k].Item then
+			if CarryAndHatchService.TryPlaceOnPedestal(player, s, item) then
+				autoPlacedSlot = s
+				break
+			end
+		end
+	end
+	if autoPlacedSlot == 0 then
+		table.insert(prof.Inventory, item)
+	end
+
+	if vfx and pad then
+		vfx:FireClient(player, "DeRustComplete", {
+			Position = pad.Position,
+			RelicName = def.Name,
+			Rarity = def.Rarity,
+			Mutations = FormatUtil.FormatMutations(finalMutations),
+			Income = FormatUtil.GetRelicIncomePerSec(def.Id, finalMutations, prof.RebirthLevel, prof.IndexCount, meta.FriendCount, prof.OwnedPasses.DoubleCash == true, prof.OwnedPasses.VIP == true),
+			AutoPlacedSlot = autoPlacedSlot,
+		})
+	end
+
+	if def.Rarity == "Secret" then
+		DataProfileService.Broadcast("COSMIC DISCOVERY! " .. player.DisplayName .. " de-rusted a SECRET " .. def.Name .. " " .. FormatUtil.FormatMutations(finalMutations) .. "!", "Secret", 7)
+		if vfx then vfx:FireAllClients("SecretSkyBurst", def.Name) end
+	end
+
+	if prof.OnboardingStep < 3 then
+		prof.OnboardingStep = 3
+		OnboardingAnalytics.LogStep(player, 3)
+		local ob = RS.Remotes:FindFirstChild("OnboardingSync") :: RemoteEvent?
+		if ob then ob:FireClient(player, autoPlacedSlot > 0 and 4 or 3, BaseService.GetPlayerBaseIndex(player)) end
+	end
+
+	hatchingByUser[player.UserId] = false
+	DataProfileService.SyncClient(player)
+end
+
+local function parseCsv(csv: any): {string}
+	if typeof(csv) ~= "string" or csv == "" then return {} end
+	local out = {}
+	for part in string.gmatch(csv, "[^,]+") do
+		table.insert(out, part)
+	end
+	return out
+end
+
+function CarryAndHatchService.Start()
+	MovementAuthorityService.SetCarryPenaltyProvider(CarryAndHatchService.GetCarrySlowPenalty)
+
+	-- Central ProximityPrompt dispatcher for GrabRelic, DeRust, and Pedestal Place/Pick/Steal!
+	ProximityPromptService.PromptTriggered:Connect(function(prompt: ProximityPrompt, player: Player)
+		local prof = DataProfileService.GetProfile(player)
+		if not prof then return end
+
+		if prompt.Name == "GrabRelicPrompt" then
+			local safe = workspace:FindFirstChild("World") and workspace.World:FindFirstChild("SafeAvenue")
+			local lockWall = safe and safe:FindFirstChild("NightLockdownWall") :: BasePart?
+			if lockWall and lockWall.CanCollide then
+				DataProfileService.Notify(player, "NIGHTTIME LOCKDOWN! Wait for Dawn to steal restocked items!", "Info", 3)
+				return
+			end
+			local model = prompt.Parent and prompt.Parent.Parent
+			if not model or not model:IsA("Model") then return end
+			local relicId = model:GetAttribute("RelicId")
+			if typeof(relicId) ~= "string" then return end
+
+			local entry: CarriedEntry = {
+				Uid = tostring(model:GetAttribute("RelicUid") or HttpService:GenerateGUID(false)),
+				RelicId = relicId,
+				Mutations = parseCsv(model:GetAttribute("MutationsCsv")),
+				IsRustShell = model:GetAttribute("IsRustShell") == true,
+				Zone = tostring(model:GetAttribute("Zone") or "Zone1"),
+			}
+
+			if CarryAndHatchService.AddCarriedRelic(player, entry) then
+				model:Destroy()
+			end
+
+		elseif prompt.Name == "DeRustPrompt" then
+			local station = prompt.Parent and prompt.Parent.Parent
+			local base = station and station.Parent
+			if not base or not base:IsA("Model") then return end
+			if base:GetAttribute("OwnerUserId") ~= player.UserId then
+				DataProfileService.Notify(player, "Use the Laser De-Rust Station in YOUR own base!", "Warning", 3)
+				return
+			end
+			task.spawn(performDeRustHatch, player, base)
+
+		elseif prompt.Name == "PedestalPrompt" then
+			local ped = prompt.Parent and prompt.Parent.Parent
+			local pedsFolder = ped and ped.Parent
+			local base = pedsFolder and pedsFolder.Parent
+			if not ped or not base or not base:IsA("Model") then return end
+			local baseIndex = tonumber(base:GetAttribute("BaseIndex")) or 0
+			local slotIndex = tonumber(ped:GetAttribute("SlotIndex")) or 0
+			local ownerId = tonumber(base:GetAttribute("OwnerUserId")) or 0
+
+			if ownerId == player.UserId then
+				-- Owner interacting with own pedestal: pick up if occupied, else place carried or best inventory relic!
+				local key = tostring(slotIndex)
+				local pData = prof.Pedestals[key]
+				if pData and pData.Item then
+					-- Collect remaining stored cash & move to inventory
+					if pData.StoredCash > 0 then
+						prof.Coins += pData.StoredCash
+						prof.TotalEarned += pData.StoredCash
+					end
+					table.insert(prof.Inventory, pData.Item)
+					prof.Pedestals[key] = nil
+					CarryAndHatchService.RenderPedestalItem(base, slotIndex, nil)
+					DataProfileService.Notify(player, "Moved relic from Pedestal #" .. slotIndex .. " to Inventory!", "Info", 2.5)
+					DataProfileService.SyncClient(player)
+				else
+					-- Check if carrying an already-hatched relic first, else take best unplaced relic from Inventory!
+					local carried = CarryAndHatchService.GetCarried(player)
+					local placed = false
+					for idx, c in carried do
+						if not c.IsRustShell then
+							local item: DataProfileService.RelicItem = {Uid = c.Uid, RelicId = c.RelicId, Mutations = c.Mutations}
+							if CarryAndHatchService.TryPlaceOnPedestal(player, slotIndex, item) then
+								table.remove(carried, idx)
+								CarryAndHatchService.RefreshOverheadVisuals(player)
+								placed = true
+							end
+							break
+						end
+					end
+					if not placed and #prof.Inventory > 0 then
+						-- Pick highest-income relic in inventory!
+						local bestIdx = 1
+						local bestVal = -1
+						for i, invItem in prof.Inventory do
+							local v = FormatUtil.GetRelicMarketValue(invItem.RelicId, invItem.Mutations)
+							if v > bestVal then bestVal = v; bestIdx = i end
+						end
+						local item = prof.Inventory[bestIdx]
+						if CarryAndHatchService.TryPlaceOnPedestal(player, slotIndex, item) then
+							table.remove(prof.Inventory, bestIdx)
+							placed = true
+						end
+					end
+					if not placed then
+						DataProfileService.Notify(player, "No de-rusted relic ready! De-rust one at your scanner first.", "Info", 3)
+					end
+				end
+			elseif ownerId > 0 then
+				-- Rival player attempting PvP Base Raid Steal!
+				if raidStealCallback then
+					raidStealCallback(player, baseIndex, slotIndex)
+				end
+			end
+		end
+	end)
+
+	-- Client DropRelic action
+	local actionRe = RS.Remotes:WaitForChild("ActionRequest") :: RemoteEvent
+	actionRe.OnServerEvent:Connect(function(player: Player, action: string)
+		if action == "DropRelic" then
+			CarryAndHatchService.DropCarriedRelics(player, "Dropped", false)
+		end
+	end)
+
+	Players.PlayerRemoving:Connect(function(player)
+		carriedByUser[player.UserId] = nil
+		hatchingByUser[player.UserId] = nil
+		lastDroppedItemByUser[player.UserId] = nil
+	end)
+end
+
+return CarryAndHatchService

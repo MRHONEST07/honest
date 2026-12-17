@@ -18,13 +18,27 @@ A complete, global English Roblox **Steal-an-Egg / Relic Heist & Black Market Ty
 - `src/ReplicatedStorage/Config/` — Single-source configs (`RelicConfig`, `MutationConfig`, `UpgradeConfig`, `GameConfig`).
 - `src/ReplicatedStorage/Shared/` — Shared formatting and economy math (`FormatUtil`).
 - `src/ServerScriptService/GameBootstrap.server.luau` — Authoritative server bootstrap & zero-CDN instant character spawn.
-- `src/ServerScriptService/Services/` — 15 cohesive server services (`DataProfileService`, `MovementAuthorityService`, `BaseService`, `RelicSpawnerService`, `CarryAndHatchService`, `BaseIncomeService`, `UpgradeShopService`, `TreadmillService`, `PvEGuardService`, `ShieldAndRaidService`, `GadgetService`, `BlackMarketService`, `ProgressionService`, `GlobalEventService`, `DayNightService`, `MonetizationAndRewardsService`).
+- `src/ServerScriptService/Services/` — 16 cohesive server services (`DataProfileService`, `MovementAuthorityService`, `BaseService`, `RelicSpawnerService`, `CarryAndHatchService`, `BaseIncomeService`, `UpgradeShopService`, `TreadmillService`, `PvEGuardService`, `ShieldAndRaidService`, `GadgetService`, `BlackMarketService`, `ProgressionService`, `GlobalEventService`, `DayNightService`, `MonetizationAndRewardsService`).
 - `src/ServerScriptService/Analytics/` — Modular `AnalyticsService` scaffold (`Currency`, `Onboarding`, `Funnels`, `Custom`).
 - `src/StarterPlayer/StarterPlayerScripts/` — Cross-platform client (`InputController`, `VFXAndGuideController`, `HUDController`).
-- `AbyssSteal.rbxl` *(save from Roblox Studio via **File → Download a Copy...** into this folder before pushing if you want the full 3D binary place file versioned in Git)*.
+- `docs/handoff.md` — Concise PR workflow handoff state.
+- *(Source is unpacked directly in `src/` so `rojo serve default.project.json` works immediately without extracting a binary `.zip`.)*
+
+## Playability Status & PR Architecture
+| PR | Scope | Category |
+| :--- | :--- | :--- |
+| PR-01 | Unpack `src/` from archive, remove `.zip`, update docs & handoff | Repo Hygiene |
+| PR-02 | Remove dead `Funnels` module, fix `OrderedDataStore` leaderboard & cleanup | Analytics & Persistence |
+| PR-03 | Shared pedestal/header label helpers & first-scan starter egg fix | Base, Carry & Economy |
+| PR-04 | Unify `PvEGuardService` guard loops, touch wiring & solo step-7 progression | PvE AI & Hazards |
+| PR-05 | Fix `QuantumGrapple` teleport wall-clip & raid onboarding sync | Movement, Raids & Gadgets |
+| PR-06 | Deduplicate auction/forge helpers & protect unsold lots on seller leave | Black Market & Progression |
+| PR-07 | Preserve Day/Night lighting after events & unify reward payouts | Day/Night, Events & Rewards |
+| PR-08 | Bind `[5]`/`[6]` gadgets, cache base prompt scans & wire all 7 VFX events | Client Input & VFX |
+| PR-09 | Modularize 1,068-line `HUDController` into `HUD/*` modules | Client HUD |
 
 ## Opening & Syncing in Roblox Studio
-1. Open the published place (`placeId: 117241834947833`) in Roblox Studio, **or** open `AbyssSteal.rbxl`.
+1. Open the published place (`placeId: 117241834947833`) in Roblox Studio, **or** build/sync with Rojo:
 2. To sync `src/` with Rojo:
    ```bash
    rojo serve default.project.json
