@@ -53,7 +53,6 @@ local DataProfileService = {}
 local PROFILE_STORE_NAME = "AbyssSteal_Profiles_v1"
 local LB_COINS_NAME = "AbyssSteal_TopCoins_v1"
 local SESSION_ID = HttpService:GenerateGUID(false)
-local SESSION_LOCK_TIMEOUT = 180
 
 local profileStore: GlobalDataStore? = nil
 local topCoinsStore: OrderedDataStore? = nil
@@ -66,6 +65,7 @@ if game.PlaceId > 0 then
 end
 
 local profiles: {[number]: PlayerProfile} = {}
+local nameCache: {[number]: string} = {}
 local runtimeMeta: {[number]: {
 	BaseIndex: number,
 	FriendCount: number,
@@ -165,8 +165,14 @@ function DataProfileService.GetMetaByUserId(userId: number)
 	return runtimeMeta[userId]
 end
 
-function DataProfileService.GetAllProfiles()
-	return profiles
+local function setStat(ls: Instance, className: "StringValue" | "IntValue", name: string, value: any)
+	local stat = ls:FindFirstChild(name)
+	if not stat then
+		stat = Instance.new(className)
+		stat.Name = name
+		stat.Parent = ls
+	end
+	(stat :: any).Value = value
 end
 
 function DataProfileService.UpdateLeaderstats(player: Player)
@@ -179,29 +185,9 @@ function DataProfileService.UpdateLeaderstats(player: Player)
 		ls.Name = "leaderstats"
 		ls.Parent = player
 	end
-	local cashVal = ls:FindFirstChild("Cash") :: StringValue?
-	if not cashVal then
-		cashVal = Instance.new("StringValue")
-		cashVal.Name = "Cash"
-		cashVal.Parent = ls
-	end
-	cashVal.Value = FormatUtil.Cash(prof.Coins)
-
-	local incVal = ls:FindFirstChild("Income/s") :: StringValue?
-	if not incVal then
-		incVal = Instance.new("StringValue")
-		incVal.Name = "Income/s"
-		incVal.Parent = ls
-	end
-	incVal.Value = FormatUtil.Cash(meta and meta.IncomePerSec or 0) .. "/s"
-
-	local rebVal = ls:FindFirstChild("Rebirths") :: IntValue?
-	if not rebVal then
-		rebVal = Instance.new("IntValue")
-		rebVal.Name = "Rebirths"
-		rebVal.Parent = ls
-	end
-	rebVal.Value = prof.RebirthLevel
+	setStat(ls, "StringValue", "Cash", FormatUtil.Cash(prof.Coins))
+	setStat(ls, "StringValue", "Income/s", FormatUtil.Cash(meta and meta.IncomePerSec or 0) .. "/s")
+	setStat(ls, "IntValue", "Rebirths", prof.RebirthLevel)
 end
 
 function DataProfileService.SyncClient(player: Player)
@@ -300,15 +286,9 @@ function DataProfileService.LoadPlayer(player: Player): PlayerProfile
 		local ok, res = pcall(function()
 			return profileStore:UpdateAsync(key, function(oldData)
 				local data = reconcileProfile(oldData)
-				local now = os.time()
-				-- Session lock check (steal stale lock after timeout)
-				if data.SessionLock and data.SessionLock ~= SESSION_ID and data.SessionTimestamp and (now - data.SessionTimestamp) < SESSION_LOCK_TIMEOUT then
-					-- Wait/override cleanly if stale; in normal servers only one server holds lock
-					data.SessionLock = SESSION_ID
-				else
-					data.SessionLock = SESSION_ID
-				end
-				data.SessionTimestamp = now
+				-- Take over lock cleanly (handles stale locks across server crashes)
+				data.SessionLock = SESSION_ID
+				data.SessionTimestamp = os.time()
 				return data, {userId}
 			end)
 		end)
@@ -388,15 +368,50 @@ function DataProfileService.UnloadPlayer(player: Player)
 	runtimeMeta[player.UserId] = nil
 end
 
+local function resolveDisplayName(userId: number): string
+	local online = Players:GetPlayerByUserId(userId)
+	if online then
+		nameCache[userId] = online.DisplayName
+		return online.DisplayName
+	end
+	if nameCache[userId] then
+		return nameCache[userId]
+	end
+	local ok, name = pcall(function()
+		return Players:GetNameFromUserIdAsync(userId)
+	end)
+	local resolved = (ok and typeof(name) == "string" and name ~= "") and name or ("Player_" .. tostring(userId))
+	nameCache[userId] = resolved
+	return resolved
+end
+
 function DataProfileService.UpdateWorldLeaderboard()
 	local entries: {{Name: string, Score: number}} = {}
-	for _, p in Players:GetPlayers() do
-		local prof = profiles[p.UserId]
-		if prof then
-			table.insert(entries, {Name = p.DisplayName, Score = math.max(prof.Coins, prof.TotalEarned)})
+	if topCoinsStore then
+		local ok, pages = pcall(function()
+			return topCoinsStore:GetSortedAsync(false, 8)
+		end)
+		if ok and pages then
+			local top = pages:GetCurrentPage()
+			for _, row in top do
+				local uid = tonumber(row.key)
+				if uid and tonumber(row.value) then
+					table.insert(entries, {Name = resolveDisplayName(uid), Score = tonumber(row.value) :: number})
+				end
+			end
 		end
 	end
-	table.sort(entries, function(a, b) return a.Score > b.Score end)
+
+	-- Fall back to current server players when OrderedDataStore is empty or API access is disabled
+	if #entries == 0 then
+		for _, p in Players:GetPlayers() do
+			local prof = profiles[p.UserId]
+			if prof then
+				table.insert(entries, {Name = p.DisplayName, Score = math.max(prof.Coins, prof.TotalEarned)})
+			end
+		end
+		table.sort(entries, function(a, b) return a.Score > b.Score end)
+	end
 
 	local lines = {}
 	for idx = 1, math.min(8, #entries) do
