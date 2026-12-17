@@ -142,6 +142,28 @@ function MonetizationAndRewardsService.HandlePurchaseRequest(player: Player, kin
 	end
 end
 
+local function applyRewardPayload(player: Player, prof: DataProfileService.PlayerProfile, reward: any, txSource: string)
+	local now = os.time()
+	if reward.Type == "Coins" then
+		prof.Coins += reward.Amount
+		prof.TotalEarned += reward.Amount
+		CurrencyAnalytics.LogSource(player, "Coins", reward.Amount, prof.Coins, Enum.AnalyticsEconomyTransactionType.TimedReward.Name, txSource)
+	elseif reward.Type == "Scrap" then
+		prof.Scrap += reward.Amount
+		CurrencyAnalytics.LogSource(player, "AbyssScrap", reward.Amount, prof.Scrap, Enum.AnalyticsEconomyTransactionType.TimedReward.Name, txSource)
+	elseif reward.Type == "LuckBoost" then
+		prof.LuckBoostUntil = math.max(now, prof.LuckBoostUntil) + reward.Amount
+	elseif reward.Type == "Relic" and reward.RelicId then
+		local muts = reward.Mutations or {"Neon"}
+		table.insert(prof.Inventory, {
+			Uid = HttpService:GenerateGUID(false),
+			RelicId = reward.RelicId,
+			Mutations = muts,
+		})
+		CarryAndHatchService.UnlockIndexEntry(player, reward.RelicId, muts)
+	end
+end
+
 -- 7-Day Login Streak Claim
 function MonetizationAndRewardsService.HandleClaimDaily(player: Player)
 	local prof = DataProfileService.GetProfile(player)
@@ -161,23 +183,7 @@ function MonetizationAndRewardsService.HandleClaimDaily(player: Player)
 
 	local reward = GameConfig.DailyRewards[prof.DailyStreak]
 	if reward then
-		if reward.Type == "Coins" then
-			prof.Coins += reward.Amount
-			prof.TotalEarned += reward.Amount
-			CurrencyAnalytics.LogSource(player, "Coins", reward.Amount, prof.Coins, Enum.AnalyticsEconomyTransactionType.TimedReward.Name, "DailyDay" .. prof.DailyStreak)
-		elseif reward.Type == "Scrap" then
-			prof.Scrap += reward.Amount
-			CurrencyAnalytics.LogSource(player, "AbyssScrap", reward.Amount, prof.Scrap, Enum.AnalyticsEconomyTransactionType.TimedReward.Name, "DailyDay" .. prof.DailyStreak)
-		elseif reward.Type == "LuckBoost" then
-			prof.LuckBoostUntil = math.max(now, prof.LuckBoostUntil) + reward.Amount
-		elseif reward.Type == "Relic" and reward.RelicId then
-			table.insert(prof.Inventory, {
-				Uid = HttpService:GenerateGUID(false),
-				RelicId = reward.RelicId,
-				Mutations = reward.Mutations or {"Neon"},
-			})
-			CarryAndHatchService.UnlockIndexEntry(player, reward.RelicId, reward.Mutations or {"Neon"})
-		end
+		applyRewardPayload(player, prof, reward, "DailyDay" .. prof.DailyStreak)
 		DataProfileService.Notify(player, string.format("DAY %d REWARD CLAIMED: %s!", prof.DailyStreak, reward.Label), "Success", 4.5)
 	end
 
@@ -208,24 +214,7 @@ function MonetizationAndRewardsService.HandleSpinWheel(player: Player)
 		end
 	end
 
-	local now = os.time()
-	if won.Type == "Coins" then
-		prof.Coins += won.Amount
-		prof.TotalEarned += won.Amount
-		CurrencyAnalytics.LogSource(player, "Coins", won.Amount, prof.Coins, Enum.AnalyticsEconomyTransactionType.TimedReward.Name, "SpinWheel")
-	elseif won.Type == "Scrap" then
-		prof.Scrap += won.Amount
-		CurrencyAnalytics.LogSource(player, "AbyssScrap", won.Amount, prof.Scrap, Enum.AnalyticsEconomyTransactionType.TimedReward.Name, "SpinWheel")
-	elseif won.Type == "LuckBoost" then
-		prof.LuckBoostUntil = math.max(now, prof.LuckBoostUntil) + won.Amount
-	elseif won.Type == "Relic" and won.RelicId then
-		table.insert(prof.Inventory, {
-			Uid = HttpService:GenerateGUID(false),
-			RelicId = won.RelicId,
-			Mutations = won.Mutations or {"Neon"},
-		})
-		CarryAndHatchService.UnlockIndexEntry(player, won.RelicId, won.Mutations or {"Neon"})
-	end
+	applyRewardPayload(player, prof, won, "SpinWheel")
 
 	local vfx = RS.Remotes:FindFirstChild("VFXEvent") :: RemoteEvent?
 	if vfx then vfx:FireClient(player, "SpinResult", won.Label) end

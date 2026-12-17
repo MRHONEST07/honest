@@ -30,6 +30,21 @@ function DayNightService.IsNight(): boolean
 	return isNight
 end
 
+function DayNightService.ApplyCurrentLighting(duration: number?)
+	local props = isNight and {
+		ClockTime = 20.5,
+		Brightness = 1.6,
+		Ambient = Color3.fromRGB(108, 124, 178),
+		OutdoorAmbient = Color3.fromRGB(115, 132, 192),
+	} or {
+		ClockTime = 14.0,
+		Brightness = 2.6,
+		Ambient = Color3.fromRGB(145, 162, 188),
+		OutdoorAmbient = Color3.fromRGB(165, 185, 215),
+	}
+	TweenService:Create(Lighting, TweenInfo.new(duration or 2.0), props):Play()
+end
+
 function DayNightService.GetState()
 	return {
 		IsNight = isNight,
@@ -81,12 +96,7 @@ function DayNightService.SetNight(enterNight: boolean)
 			nightBanner.Enabled = true
 		end
 
-		TweenService:Create(Lighting, TweenInfo.new(2.0), {
-			ClockTime = 20.5,
-			Brightness = 1.6,
-			Ambient = Color3.fromRGB(108, 124, 178),
-			OutdoorAmbient = Color3.fromRGB(115, 132, 192),
-		}):Play()
+		DayNightService.ApplyCurrentLighting(2.0)
 
 		pushOutIfInLootZones(false)
 		DataProfileService.Broadcast("NIGHTFALL! Steal zones LOCKED for 30s — Restocking fresh eggs & treasures! Train, sell & upgrade at base!", "Banner", 6)
@@ -108,12 +118,7 @@ function DayNightService.SetNight(enterNight: boolean)
 			nightBanner.Enabled = false
 		end
 
-		TweenService:Create(Lighting, TweenInfo.new(2.0), {
-			ClockTime = 14.0,
-			Brightness = 2.6,
-			Ambient = Color3.fromRGB(145, 162, 188),
-			OutdoorAmbient = Color3.fromRGB(165, 185, 215),
-		}):Play()
+		DayNightService.ApplyCurrentLighting(2.0)
 
 		DataProfileService.Broadcast(string.format("DAY #%d DAWN! All 4 zones RESTOCKED with fresh eggs & items — GO STEAL!", dayNumber), "Success", 5.5)
 	end
