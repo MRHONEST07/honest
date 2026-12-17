@@ -43,6 +43,25 @@ function BaseService.GetPlayerBaseModel(player: Player): Model?
 	return idx and baseModels[idx] or nil
 end
 
+function BaseService.GetHeaderLabels(base: Model): (TextLabel?, TextLabel?)
+	local lintel = base:FindFirstChild("DoorLintel")
+	local sg = lintel and lintel:FindFirstChild("BaseHeaderSign")
+	local fr = sg and sg:FindFirstChildOfClass("Frame")
+	if not fr then return nil, nil end
+	return fr:FindFirstChild("OwnerLabel") :: TextLabel?, fr:FindFirstChild("ShieldLabel") :: TextLabel?
+end
+
+function BaseService.GetPedestalLabels(ped: Instance): (TextLabel?, TextLabel?, TextLabel?, UIStroke?)
+	local plinth = ped:FindFirstChild("Plinth")
+	local bb = plinth and plinth:FindFirstChild("PedestalInfo")
+	local bg = bb and bb:FindFirstChildOfClass("Frame")
+	if not bg then return nil, nil, nil, nil end
+	return bg:FindFirstChild("TitleLabel") :: TextLabel?,
+		bg:FindFirstChild("RateLabel") :: TextLabel?,
+		bg:FindFirstChild("BankLabel") :: TextLabel?,
+		bg:FindFirstChild("BorderStroke") :: UIStroke?
+end
+
 function BaseService.GetBaseOwnerUserId(baseIndex: number): number
 	return baseOwners[baseIndex] or 0
 end
@@ -133,10 +152,7 @@ function BaseService.RefreshBaseVisuals(player: Player)
 	base:SetAttribute("TurretLevel", prof.Upgrades.AutoTurret or 0)
 
 	-- Header sign
-	local lintel = base:FindFirstChild("DoorLintel")
-	local sg = lintel and lintel:FindFirstChild("BaseHeaderSign")
-	local fr = sg and sg:FindFirstChildOfClass("Frame")
-	local ownerLbl = fr and fr:FindFirstChild("OwnerLabel") :: TextLabel?
+	local ownerLbl = BaseService.GetHeaderLabels(base)
 	if ownerLbl then
 		local vipPrefix = prof.OwnedPasses.VIP and "[VIP] " or ""
 		ownerLbl.Text = string.format("BASE #%d  |  %s%s (R%d)", idx, vipPrefix, player.DisplayName, prof.RebirthLevel)
@@ -184,12 +200,8 @@ function BaseService.RefreshBaseVisuals(player: Player)
 			if ped then
 				local isUnlocked = slot <= unlockedCount
 				ped:SetAttribute("Unlocked", isUnlocked)
-				local plinth = ped:FindFirstChild("Plinth")
 				local trim = ped:FindFirstChild("PlinthTrim") :: BasePart?
-				local bb = plinth and plinth:FindFirstChild("PedestalInfo")
-				local bg = bb and bb:FindFirstChildOfClass("Frame")
-				local title = bg and bg:FindFirstChild("TitleLabel") :: TextLabel?
-				local rate = bg and bg:FindFirstChild("RateLabel") :: TextLabel?
+				local title, rate = BaseService.GetPedestalLabels(ped)
 				local data = prof.Pedestals[tostring(slot)]
 				if not data or not data.Item then
 					if trim then
@@ -281,15 +293,9 @@ function BaseService.ReleaseBase(player: Player)
 		shieldWall.CanCollide = false
 		shieldWall.Transparency = 0.92
 	end
-	local lintel = base:FindFirstChild("DoorLintel")
-	local sg = lintel and lintel:FindFirstChild("BaseHeaderSign")
-	local fr = sg and sg:FindFirstChildOfClass("Frame")
-	if fr then
-		local ol = fr:FindFirstChild("OwnerLabel") :: TextLabel?
-		local sl = fr:FindFirstChild("ShieldLabel") :: TextLabel?
-		if ol then ol.Text = "BASE #" .. idx .. "  |  AVAILABLE" end
-		if sl then sl.Text = "OPEN" end
-	end
+	local ol, sl = BaseService.GetHeaderLabels(base)
+	if ol then ol.Text = "BASE #" .. idx .. "  |  AVAILABLE" end
+	if sl then sl.Text = "OPEN" end
 
 	-- Clear displayed relic models
 	local peds = base:FindFirstChild("Pedestals")
@@ -297,18 +303,11 @@ function BaseService.ReleaseBase(player: Player)
 		for _, ped in peds:GetChildren() do
 			local disp = ped:FindFirstChild("DisplayedRelic")
 			if disp then disp:Destroy() end
-			local plinth = ped:FindFirstChild("Plinth")
-			local bb = plinth and plinth:FindFirstChild("PedestalInfo")
-			local bg = bb and bb:FindFirstChildOfClass("Frame")
-			if bg then
-				local slot = ped:GetAttribute("SlotIndex") or 1
-				local tl = bg:FindFirstChild("TitleLabel") :: TextLabel?
-				local rl = bg:FindFirstChild("RateLabel") :: TextLabel?
-				local bl = bg:FindFirstChild("BankLabel") :: TextLabel?
-				if tl then tl.Text = "SLOT #" .. tostring(slot) .. " (EMPTY)" end
-				if rl then rl.Text = "Place Relic Here" end
-				if bl then bl.Text = "$0" end
-			end
+			local tl, rl, bl = BaseService.GetPedestalLabels(ped)
+			local slot = ped:GetAttribute("SlotIndex") or 1
+			if tl then tl.Text = "SLOT #" .. tostring(slot) .. " (EMPTY)" end
+			if rl then rl.Text = "Place Relic Here" end
+			if bl then bl.Text = "$0" end
 		end
 	end
 end

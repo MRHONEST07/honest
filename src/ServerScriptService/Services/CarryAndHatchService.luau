@@ -166,12 +166,7 @@ function CarryAndHatchService.RenderPedestalItem(base: Model, slotIndex: number,
 	local trim = ped:FindFirstChild("PlinthTrim") :: BasePart?
 	local anchor = ped:FindFirstChild("DisplayAnchor") :: BasePart?
 	local prompt = plinth and plinth:FindFirstChild("PedestalPrompt") :: ProximityPrompt?
-	local bb = plinth and plinth:FindFirstChild("PedestalInfo")
-	local bg = bb and bb:FindFirstChildOfClass("Frame")
-	local stroke = bg and bg:FindFirstChild("BorderStroke") :: UIStroke?
-	local title = bg and bg:FindFirstChild("TitleLabel") :: TextLabel?
-	local rate = bg and bg:FindFirstChild("RateLabel") :: TextLabel?
-	local bank = bg and bg:FindFirstChild("BankLabel") :: TextLabel?
+	local title, rate, bank, stroke = BaseService.GetPedestalLabels(ped)
 
 	if not item then
 		if prompt then
@@ -340,7 +335,7 @@ local function performDeRustHatch(player: Player, base: Model)
 
 	local list = CarryAndHatchService.GetCarried(player)
 	if #list == 0 then
-		DataProfileService.Notify(player, "Carry a relic from the Cyber Ruins first, then step here to Laser De-Rust!", "Info", 3.5)
+		DataProfileService.Notify(player, "Carry a relic from the Starter Meadow first, then step here to Laser De-Rust!", "Info", 3.5)
 		return
 	end
 
@@ -411,7 +406,10 @@ local function performDeRustHatch(player: Player, base: Model)
 
 	if not prof.FirstDeRustDone then
 		prof.FirstDeRustDone = true
-		finalRelicId = "r_cyber_egg"
+		local grabDef = RelicConfig.ById[finalRelicId]
+		if not grabDef or (GameConfig.RarityRank[grabDef.Rarity] or 1) < 2 then
+			finalRelicId = "r_cyber_egg"
+		end
 		finalMutations = {"Neon"}
 	else
 		-- Apply player's total Luck multiplier (Index + Lucky Scanner Pass + Active Luck Boost + Server Luck)

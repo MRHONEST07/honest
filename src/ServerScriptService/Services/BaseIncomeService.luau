@@ -33,11 +33,10 @@ local function collectSlot(player: Player, base: Model, slotIndex: number, silen
 	local peds = base:FindFirstChild("Pedestals")
 	local ped = peds and peds:FindFirstChild("Pedestal_" .. slotIndex)
 	local pad = ped and ped:FindFirstChild("CollectPad") :: BasePart?
-	local plinth = ped and ped:FindFirstChild("Plinth")
-	local bb = plinth and plinth:FindFirstChild("PedestalInfo")
-	local bg = bb and bb:FindFirstChildOfClass("Frame")
-	local bankLbl = bg and bg:FindFirstChild("BankLabel") :: TextLabel?
-	if bankLbl then bankLbl.Text = "$0" end
+	if ped then
+		local _, _, bankLbl = BaseService.GetPedestalLabels(ped)
+		if bankLbl then bankLbl.Text = "$0" end
+	end
 
 	local fc = RS.Remotes:FindFirstChild("FloatingCash") :: RemoteEvent?
 	if fc and pad then
@@ -96,12 +95,8 @@ local function tickAllPedestals()
 				-- Update world billboard
 				if peds then
 					local ped = peds:FindFirstChild("Pedestal_" .. slotKey)
-					local plinth = ped and ped:FindFirstChild("Plinth")
-					local bb = plinth and plinth:FindFirstChild("PedestalInfo")
-					local bg = bb and bb:FindFirstChildOfClass("Frame")
-					if bg then
-						local rl = bg:FindFirstChild("RateLabel") :: TextLabel?
-						local bl = bg:FindFirstChild("BankLabel") :: TextLabel?
+					if ped then
+						local _, rl, bl = BaseService.GetPedestalLabels(ped)
 						if rl then rl.Text = "+" .. FormatUtil.Cash(rate) .. "/s" end
 						if bl then bl.Text = autoCollect and "AUTO-BANKED" or FormatUtil.Cash(pData.StoredCash) end
 					end
