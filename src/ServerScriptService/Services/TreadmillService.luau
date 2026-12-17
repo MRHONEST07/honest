@@ -59,7 +59,7 @@ local function awardTreadmillStep(player: Player, beltPos: Vector3)
 	if not prof then return end
 	local speedDef = UpgradeConfig.Upgrades.Speed
 	local curLv = prof.Upgrades.Speed or 0
-	if curLv >= speedDef.MaxLevel then
+	if speedDef.MaxLevel > 0 and curLv >= speedDef.MaxLevel then
 		return
 	end
 

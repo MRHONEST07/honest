@@ -51,7 +51,7 @@ function MovementAuthorityService.ComputeAuthorizedSpeed(player: Player): number
 		speed *= 0.55
 	end
 
-	return math.clamp(speed, 6, 65)
+	return math.clamp(speed, 6, 130)
 end
 
 function MovementAuthorityService.ApplyAuthorizedStats(player: Player)

@@ -22,8 +22,8 @@ UpgradeConfig.Upgrades = {
 		Id = "Speed",
 		Category = "Mobility",
 		Name = "Cyber Boots",
-		Description = "Lv.1 grants +18% speed boost & neon trail; further levels boost sprint velocity.",
-		MaxLevel = 10,
+		Description = "No level cap! Train FREE on any Treadmill or buy upgrades for ever-higher sprint velocity.",
+		MaxLevel = 0, -- 0 = unlimited (no level cap)
 		BaseCost = 120,
 		CostScale = 2.35,
 		UnitLabel = "Speed",
@@ -166,7 +166,12 @@ UpgradeConfig.OrderedIds = {
 function UpgradeConfig.GetCost(upgradeId: string, currentLevel: number): number
 	local u = UpgradeConfig.Upgrades[upgradeId]
 	if not u then return 999999999 end
-	if currentLevel >= u.MaxLevel then return 0 end
+	if u.MaxLevel > 0 and currentLevel >= u.MaxLevel then return 0 end
+	if upgradeId == "Speed" and currentLevel > 10 then
+		local lv10Cost = math.floor(u.BaseCost * (u.CostScale ^ 10))
+		local exp = math.min(currentLevel - 10, 60)
+		return math.min(1e15, math.floor(lv10Cost * (1.45 ^ exp)))
+	end
 	return math.floor(u.BaseCost * (u.CostScale ^ currentLevel))
 end
 
@@ -175,7 +180,12 @@ function UpgradeConfig.GetBaseWalkSpeed(speedLevel: number, isSprinting: boolean
 	-- Default Roblox WalkSpeed is 16; Lv.1 gives +18% (~18.9) matching GDD Section 2.1!
 	local mult = 1
 	if speedLevel >= 1 then
-		mult = 1.18 + (speedLevel - 1) * 0.085
+		if speedLevel <= 10 then
+			mult = 1.18 + (speedLevel - 1) * 0.085
+		else
+			local extra = speedLevel - 10
+			mult = 1.945 + 2.6 * (1 - math.exp(-extra / 40)) + extra * 0.004
+		end
 	end
 	local speed = 17.5 * mult
 	if isSprinting then

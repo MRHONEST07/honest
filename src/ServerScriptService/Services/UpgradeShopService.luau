@@ -23,7 +23,7 @@ function UpgradeShopService.HandleBuyUpgrade(player: Player, upgradeId: string):
 	if not def then return false end
 
 	local curLv = prof.Upgrades[upgradeId] or 0
-	if curLv >= def.MaxLevel then
+	if def.MaxLevel > 0 and curLv >= def.MaxLevel then
 		DataProfileService.Notify(player, def.Name .. " is already MAX level!", "Info", 2.5)
 		return false
 	end
