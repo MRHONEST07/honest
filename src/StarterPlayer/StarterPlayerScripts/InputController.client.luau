@@ -4,7 +4,6 @@
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
 local UIS = game:GetService("UserInputService")
-local RunService = game:GetService("RunService")
 
 local player = Players.LocalPlayer
 local Remotes = RS:WaitForChild("Remotes")
@@ -43,7 +42,6 @@ local sprintAct = exploreCtx:WaitForChild("Sprint") :: InputAction
 sprintAct.StateChanged:Connect(function()
 	local pressed = sprintAct:GetState() == true
 	ActionRequest:FireServer("SetSprint", pressed)
-	bus:Fire("SprintState", pressed)
 end)
 
 local jetpackAct = exploreCtx:WaitForChild("Jetpack") :: InputAction
@@ -81,28 +79,44 @@ local gadgetMap = {
 	Gadget2 = "TripwireTrap",
 	Gadget3 = "HoloDecoy",
 	Gadget4 = "RecallBeacon",
+	Gadget5 = "OpticalCloak",
+	Gadget6 = "QuantumGrapple",
 }
+local boundNative: {[string]: boolean} = {}
 for actName, gadgetId in gadgetMap do
-	local act = exploreCtx:WaitForChild(actName) :: InputAction
-	act.Pressed:Connect(function()
-		UseGadget:FireServer(gadgetId, getCameraLook())
-	end)
+	local act = exploreCtx:FindFirstChild(actName)
+	if act and act:IsA("InputAction") then
+		boundNative[gadgetId] = true
+		act.Pressed:Connect(function()
+			UseGadget:FireServer(gadgetId, getCameraLook())
+		end)
+	end
 end
 
-local toggleUpgAct = exploreCtx:WaitForChild("ToggleUpgrades") :: InputAction
-toggleUpgAct.Pressed:Connect(function()
-	bus:Fire("TogglePanel", "Upgrades")
+-- Fallback keybindings for [5] OpticalCloak & [6] QuantumGrapple until Gadget5/6 InputActions exist in Studio
+local keyFallback: {[Enum.KeyCode]: string} = {
+	[Enum.KeyCode.Five] = "OpticalCloak",
+	[Enum.KeyCode.Six] = "QuantumGrapple",
+}
+UIS.InputBegan:Connect(function(input, gameProcessed)
+	if gameProcessed then return end
+	local gadgetId = keyFallback[input.KeyCode]
+	if gadgetId and not boundNative[gadgetId] then
+		UseGadget:FireServer(gadgetId, getCameraLook())
+	end
 end)
 
-local toggleMarketAct = exploreCtx:WaitForChild("ToggleMarket") :: InputAction
-toggleMarketAct.Pressed:Connect(function()
-	bus:Fire("TogglePanel", "BlackMarket")
-end)
-
-local toggleIndexAct = exploreCtx:WaitForChild("ToggleIndex") :: InputAction
-toggleIndexAct.Pressed:Connect(function()
-	bus:Fire("TogglePanel", "Index")
-end)
+local panelToggles = {
+	ToggleUpgrades = "Upgrades",
+	ToggleMarket = "BlackMarket",
+	ToggleIndex = "Index",
+}
+for actName, panelId in panelToggles do
+	local act = exploreCtx:WaitForChild(actName) :: InputAction
+	act.Pressed:Connect(function()
+		bus:Fire("TogglePanel", panelId)
+	end)
+end
 
 -- Wire CarryContext InputActions (active whenever carrying >= 1 relic!)
 local dropRelicAct = carryCtx:WaitForChild("DropRelic") :: InputAction
