@@ -1,8 +1,8 @@
 ## Current State
-- Completed: PR-01 unpacked 29 Luau scripts from binary zip into `src/` + verified `rojo build`
-- Verified by: `rojo build default.project.json` + static validator (29 scripts, 0 broken requires)
-- Key contracts / files: `default.project.json`, `src/**`, `.gitignore`, `README.md`
+- Completed: PR-01..PR-09 all merged into `main` (`cc539ac`; 31 `.luau` scripts, 7,870 lines)
+- Verified by: `rojo build default.project.json` + static Luau check (0 errors)
+- Key contracts / files: `default.project.json`, `src/**`, `HUD/*` modules, `DEVELOPMENT_SUMMARY.md`
 
 ## Next Step
-- Target: PR-02..PR-09 independent subsystem streamlining & bugfix PRs (branching from PR-01)
-- Must NOT touch: `main` directly; each PR strictly scoped to 1–4 disjoint files
+- Target: Sync `main` into Roblox Studio (`placeId: 117241834947833`) via `rojo serve`, enable Studio API Services, add audio & real Pass/Product IDs, and run 2+ client Playtest
+- Must NOT touch: Break `--!native` headers (`BaseIncomeService`, `PvEGuardService`, `BlackMarketService`) or `GameConfig.GamePasses`/`DevProducts` structure
