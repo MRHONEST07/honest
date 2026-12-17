@@ -217,7 +217,7 @@ task.spawn(function()
 					else
 						local ped = pr.Parent.Parent
 						local hasRelic = ped and ped:FindFirstChild("DisplayedRelic") ~= nil
-						pr.Enabled = (ownerId > 0) and (not isProtected) and hasRelic
+						pr.Enabled = (ownerId ~= 0) and (not isProtected) and hasRelic
 					end
 				end
 			end

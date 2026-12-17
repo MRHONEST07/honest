@@ -227,7 +227,7 @@ local function findInventoryIndex(prof: DataProfileService.PlayerProfile, itemUi
 end
 
 local function refundHumanBidder(lot: AuctionLot, notice: string)
-	if lot.HighBidderUserId <= 0 then return end
+	if lot.HighBidderUserId == 0 then return end
 	local prevProf = DataProfileService.GetProfileByUserId(lot.HighBidderUserId)
 	local prevPlr = Players:GetPlayerByUserId(lot.HighBidderUserId)
 	if prevProf then
@@ -381,7 +381,7 @@ function BlackMarketService.HandlePlaceBid(player: Player, bidAmount: number?): 
 	prof.Coins -= finalBid
 	activeAuction.CurrentBid = finalBid
 	activeAuction.HighBidderUserId = player.UserId
-	activeAuction.HighBidderAlias = "Anon Bidder #" .. tostring((player.UserId % 899) + 100)
+	activeAuction.HighBidderAlias = "Anon Bidder #" .. tostring((math.abs(player.UserId) % 899) + 100)
 
 	DataProfileService.Notify(player, "Bid placed: " .. FormatUtil.Cash(finalBid) .. "!", "Success", 2.5)
 	DataProfileService.SyncClient(player)
@@ -426,7 +426,7 @@ local function settleAuction(lot: AuctionLot)
 			end
 		end
 
-		if lot.HighBidderUserId > 0 then
+		if lot.HighBidderUserId ~= 0 then
 			pairCooldowns[lot.SellerUserId .. "_" .. lot.HighBidderUserId] = now + GameConfig.BlackMarket.PairCooldownSeconds
 			local buyer = Players:GetPlayerByUserId(lot.HighBidderUserId)
 			local buyerProf = DataProfileService.GetProfileByUserId(lot.HighBidderUserId)
@@ -487,7 +487,7 @@ function BlackMarketService.Start()
 				if nowServer >= lot.NextAIBidAt and nowServer < lot.EndsAt - 3 then
 					lot.NextAIBidAt = nowServer + math.random(7, 13)
 					local nextBid = lot.HighBidderAlias == "Opening Reserve" and lot.CurrentBid or math.floor(lot.CurrentBid * 1.09 + 1)
-					if nextBid <= lot.AITargetPrice and (lot.HighBidderUserId > 0 or lot.HighBidderAlias == "Opening Reserve") then
+					if nextBid <= lot.AITargetPrice and (lot.HighBidderUserId ~= 0 or lot.HighBidderAlias == "Opening Reserve") then
 						-- Refund previous human bidder if AI outbids them
 						refundHumanBidder(lot, "An anonymous Black Market broker outbid you! Cash refunded.")
 						lot.CurrentBid = nextBid
