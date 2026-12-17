@@ -1,12 +1,12 @@
 --!strict
--- 10-Minute Server Global Events: Meteor Secret Drop, Black Market 2x Frenzy, Neon Blackout + MessagingService Sync
+-- 10-Minute Server Global Events: Meteor Secret Drop, Black Market 2x Frenzy, Neon Blackout
 
-local MessagingService = game:GetService("MessagingService")
 local Lighting = game:GetService("Lighting")
 local RS = game:GetService("ReplicatedStorage")
 
 local GameConfig = require(RS.Config.GameConfig)
 local DataProfileService = require(script.Parent.DataProfileService)
+local DayNightService = require(script.Parent.DayNightService)
 local RelicSpawnerService = require(script.Parent.RelicSpawnerService)
 local BlackMarketService = require(script.Parent.BlackMarketService)
 local ShieldAndRaidService = require(script.Parent.ShieldAndRaidService)
@@ -19,10 +19,6 @@ local cycleIndex = 0
 local activeEventId: string? = nil
 local activeEventEndsAt = 0
 local nextEventAt = 0
-
-local DEFAULT_AMBIENT = Color3.fromRGB(145, 162, 188)
-local DEFAULT_OUTDOOR = Color3.fromRGB(165, 185, 215)
-local DEFAULT_CLOCK = 14.0
 
 local function broadcastEventState()
 	local re = RS.Remotes:FindFirstChild("GlobalEventSync") :: RemoteEvent?
@@ -38,12 +34,6 @@ local function broadcastEventState()
 	})
 end
 
-local function restoreNormalLighting()
-	Lighting.ClockTime = DEFAULT_CLOCK
-	Lighting.Ambient = DEFAULT_AMBIENT
-	Lighting.OutdoorAmbient = DEFAULT_OUTDOOR
-end
-
 local function endCurrentEvent()
 	if not activeEventId then return end
 	local ended = activeEventId
@@ -55,7 +45,7 @@ local function endCurrentEvent()
 	elseif ended == "NeonBlackout" then
 		MovementAuthorityService.SetBlackoutAura(false)
 	end
-	restoreNormalLighting()
+	DayNightService.ApplyCurrentLighting(1.5)
 	broadcastEventState()
 end
 
@@ -97,19 +87,6 @@ end
 
 function GlobalEventService.Start()
 	nextEventAt = workspace:GetServerTimeNow() + GameConfig.GlobalEvents.FirstEventDelay
-
-	-- Cross-server MessagingService subscription (active on published places)
-	if game.PlaceId > 0 then
-		task.spawn(function()
-			pcall(function()
-				MessagingService:SubscribeAsync("AbyssGlobalEvents_v1", function(msg)
-					if typeof(msg.Data) == "table" and msg.Data.Notice then
-						DataProfileService.Broadcast("[GLOBAL] " .. tostring(msg.Data.Notice), "Secret", 6)
-					end
-				end)
-			end)
-		end)
-	end
 
 	task.spawn(function()
 		while true do
