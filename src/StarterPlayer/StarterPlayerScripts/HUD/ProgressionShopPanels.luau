@@ -49,12 +49,16 @@ function ProgressionShopPanels.RenderUpgrades(ctx: any)
 		local def = UpgradeConfig.Upgrades[upgId]
 		if not def or def.Category ~= activeCategory then continue end
 		local lv = (state.Upgrades and state.Upgrades[upgId]) or 0
-		local isMax = lv >= def.MaxLevel
+		local isUnlimited = def.MaxLevel <= 0
+		local isMax = (not isUnlimited) and (lv >= def.MaxLevel)
 		local cost = UpgradeConfig.GetCost(upgId, lv)
 		local canAfford = (not isMax) and ((state.Coins or 0) >= cost)
 
 		local row = UIKit.MakeRowCard(ctx.ModalBody, nextOrder, 76, canAfford and C.EMERALD or C.CYAN)
-		UIKit.MakeLabel(row, string.format("%s  (Lv.%d / %d)", def.Name, lv, def.MaxLevel), UDim2.new(0.68, 0, 0.42, 0), UDim2.new(0.02, 0, 0.08, 0), C.CYAN, {AlignLeft = true, ZIndex = 13})
+		local lvText = isUnlimited
+			and string.format("%s  (Lv.%d • UNLIMITED)", def.Name, lv)
+			or string.format("%s  (Lv.%d / %d)", def.Name, lv, def.MaxLevel)
+		UIKit.MakeLabel(row, lvText, UDim2.new(0.68, 0, 0.42, 0), UDim2.new(0.02, 0, 0.08, 0), C.CYAN, {AlignLeft = true, ZIndex = 13})
 		UIKit.MakeLabel(row, def.Description, UDim2.new(0.68, 0, 0.42, 0), UDim2.new(0.02, 0, 0.52, 0), C.WHITE, {AlignLeft = true, Bold = false, ZIndex = 13})
 
 		local btnText = isMax and "MAXED" or ("BUY " .. FormatUtil.Cash(cost))
