@@ -355,9 +355,9 @@ function DataProfileService.SavePlayer(player: Player, releaseLock: boolean?)
 		end)
 	end
 
-	if topCoinsStore and prof.TotalEarned > 0 then
+	if topCoinsStore and userId > 0 and prof.TotalEarned > 0 then
 		pcall(function()
-			topCoinsStore:SetAsync(tostring(userId), math.floor(prof.TotalEarned), {userId})
+			topCoinsStore:SetAsync(tostring(userId), math.floor(prof.TotalEarned))
 		end)
 	end
 end
