@@ -82,29 +82,14 @@ local gadgetMap = {
 	Gadget5 = "OpticalCloak",
 	Gadget6 = "QuantumGrapple",
 }
-local boundNative: {[string]: boolean} = {}
 for actName, gadgetId in gadgetMap do
 	local act = exploreCtx:FindFirstChild(actName)
 	if act and act:IsA("InputAction") then
-		boundNative[gadgetId] = true
 		act.Pressed:Connect(function()
 			UseGadget:FireServer(gadgetId, getCameraLook())
 		end)
 	end
 end
-
--- Fallback keybindings for [5] OpticalCloak & [6] QuantumGrapple until Gadget5/6 InputActions exist in Studio
-local keyFallback: {[Enum.KeyCode]: string} = {
-	[Enum.KeyCode.Five] = "OpticalCloak",
-	[Enum.KeyCode.Six] = "QuantumGrapple",
-}
-UIS.InputBegan:Connect(function(input, gameProcessed)
-	if gameProcessed then return end
-	local gadgetId = keyFallback[input.KeyCode]
-	if gadgetId and not boundNative[gadgetId] then
-		UseGadget:FireServer(gadgetId, getCameraLook())
-	end
-end)
 
 local panelToggles = {
 	ToggleUpgrades = "Upgrades",
