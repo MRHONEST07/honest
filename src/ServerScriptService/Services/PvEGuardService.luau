@@ -1,6 +1,6 @@
 --!native
 --!strict
--- PvE Patrol Guards (8 Rookie + 11 Canyon + 6 Bridge + 7 Crater), 2 Bosses & Escalating Zone 1-4 Hazards
+-- PvE Patrol Guards (8 Rookie + 11 Canyon + 4 Bridge + 7 Crater), 2 Bosses & Escalating Zone 1-4 Hazards
 -- Zone 1-2 lasers/spinners knockback; NPC/Boss contact & Zone 3-4 pulse/sweeper/rotator/geyser hazards eliminate + drop loot with 25% Scrap Insurance!
 
 local Players = game:GetService("Players")
@@ -114,6 +114,7 @@ type GuardAgent = {
 	HoverY: number,
 	VerticalTolerance: number?,
 	UseWaddle: boolean,
+	NoChase: boolean?,
 	IdleLabel: string,
 	ChaseLabel: string,
 	ZoneLabel: string,
@@ -235,6 +236,7 @@ local function addGuard(template: Instance, name: string, wps: {Vector3}, cfg: {
 	HoverY: number,
 	VerticalTolerance: number?,
 	UseWaddle: boolean,
+	NoChase: boolean?,
 	IdleLabel: string,
 	ChaseLabel: string,
 	ZoneLabel: string,
@@ -268,6 +270,7 @@ local function addGuard(template: Instance, name: string, wps: {Vector3}, cfg: {
 		HoverY = cfg.HoverY,
 		VerticalTolerance = cfg.VerticalTolerance,
 		UseWaddle = cfg.UseWaddle,
+		NoChase = cfg.NoChase,
 		IdleLabel = cfg.IdleLabel,
 		ChaseLabel = cfg.ChaseLabel,
 		ZoneLabel = cfg.ZoneLabel,
@@ -329,20 +332,18 @@ local function spawnEnemies()
 		})
 	end
 
-	-- ZONE 3 (Dual Elevated Bridges Y=+14): 6 Bridge Mech Guards
+	-- ZONE 3 (Dual Elevated Bridges Y=+14): 4 Lateral-Patrol Bridge Sentries (No homing chase — clear straight-line lanes!)
 	local z3Specs = {
-		{Wps = {Vector3.new(-110, 17.5, -650), Vector3.new(-110, 17.5, -740)}, MinX = -124, MaxX = -96, MinZ = -744, MaxZ = -645},
-		{Wps = {Vector3.new(-110, 17.5, -738), Vector3.new(-118, 17.5, -695), Vector3.new(-102, 17.5, -652)}, MinX = -124, MaxX = -96, MinZ = -744, MaxZ = -645},
-		{Wps = {Vector3.new(-110, 17.5, -798), Vector3.new(-110, 17.5, -892)}, MinX = -124, MaxX = -96, MinZ = -895, MaxZ = -795},
-		{Wps = {Vector3.new(110, 17.5, -650), Vector3.new(110, 17.5, -740)}, MinX = 96, MaxX = 124, MinZ = -744, MaxZ = -645},
-		{Wps = {Vector3.new(110, 17.5, -798), Vector3.new(110, 17.5, -892)}, MinX = 96, MaxX = 124, MinZ = -895, MaxZ = -795},
-		{Wps = {Vector3.new(118, 17.5, -888), Vector3.new(102, 17.5, -845), Vector3.new(110, 17.5, -800)}, MinX = 96, MaxX = 124, MinZ = -895, MaxZ = -795},
+		{Wps = {Vector3.new(-123.5, 17.5, -672), Vector3.new(-96.5, 17.5, -672)}, MinX = -124, MaxX = -96, MinZ = -744, MaxZ = -645},
+		{Wps = {Vector3.new(-96.5, 17.5, -822), Vector3.new(-123.5, 17.5, -822)}, MinX = -124, MaxX = -96, MinZ = -895, MaxZ = -795},
+		{Wps = {Vector3.new(96.5, 17.5, -672), Vector3.new(123.5, 17.5, -672)}, MinX = 96, MaxX = 124, MinZ = -744, MaxZ = -645},
+		{Wps = {Vector3.new(123.5, 17.5, -822), Vector3.new(96.5, 17.5, -822)}, MinX = 96, MaxX = 124, MinZ = -895, MaxZ = -795},
 	}
 	for i, sp in z3Specs do
 		addGuard(guardTpl, "BridgeGuard_" .. i, sp.Wps, {
-			Speed = 22.0, ChaseSpeed = 26.5, DetectRadius = 82, ContactRadius = 7.2,
-			MinX = sp.MinX, MaxX = sp.MaxX, MinZ = sp.MinZ, MaxZ = sp.MaxZ, HoverY = 17.5, VerticalTolerance = 14,
-			UseWaddle = false, IdleLabel = "BRIDGE GUARD", ChaseLabel = "TARGET LOCKED!", ZoneLabel = "BRIDGE GUARD",
+			Speed = 12.5, ChaseSpeed = 12.5, DetectRadius = 0, ContactRadius = 3.4,
+			MinX = sp.MinX, MaxX = sp.MaxX, MinZ = sp.MinZ, MaxZ = sp.MaxZ, HoverY = 17.5, VerticalTolerance = 8,
+			UseWaddle = false, NoChase = true, IdleLabel = "BRIDGE SENTRY", ChaseLabel = "BRIDGE SENTRY", ZoneLabel = "BRIDGE GUARD",
 		})
 	end
 
@@ -555,7 +556,7 @@ function PvEGuardService.Start()
 			end
 		end
 
-		-- Unified Patrol/Chase Loop for all 32 Zone Guards (8 Rookie + 11 Canyon + 6 Bridge + 7 Crater)
+		-- Unified Patrol/Chase Loop for all 30 Zone Guards (8 Rookie + 11 Canyon + 4 Bridge + 7 Crater)
 		for i = 1, #guards do
 			local g = guards[i]
 			local prim = g.Model.PrimaryPart
@@ -565,6 +566,8 @@ function PvEGuardService.Start()
 			local chasePlayer: Player? = nil
 			local chaseRoot: BasePart? = nil
 			local bestDist = g.DetectRadius
+			local contactPlayer: Player? = nil
+			local bestContactDist = g.ContactRadius
 			for pIdx = 1, #players do
 				local player = players[pIdx]
 				local char = player.Character
@@ -576,11 +579,20 @@ function PvEGuardService.Start()
 				if pPos.X < g.MinX or pPos.X > g.MaxX or pPos.Z < g.MinZ or pPos.Z > g.MaxZ then continue end
 				if g.VerticalTolerance and math.abs(pPos.Y - g.HoverY) > g.VerticalTolerance then continue end
 				local d = Vector3.new(pPos.X - cur.X, 0, pPos.Z - cur.Z).Magnitude
-				if d < bestDist then
+				if d <= bestContactDist then
+					bestContactDist = d
+					contactPlayer = player
+				end
+				if not g.NoChase and d < bestDist then
 					bestDist = d
 					chasePlayer = player
 					chaseRoot = root
 				end
+			end
+
+			if contactPlayer and now >= g.AttackCooldownUntil then
+				g.AttackCooldownUntil = now + 1.8
+				killPlayerByNpc(contactPlayer, cur, g.ZoneLabel)
 			end
 
 			local targetPos: Vector3
@@ -595,10 +607,6 @@ function PvEGuardService.Start()
 				if g.StatusLabel then
 					g.StatusLabel.Text = g.ChaseLabel
 					g.StatusLabel.TextColor3 = Color3.fromRGB(235, 58, 72)
-				end
-				if bestDist <= g.ContactRadius and now >= g.AttackCooldownUntil then
-					g.AttackCooldownUntil = now + 1.8
-					killPlayerByNpc(chasePlayer, cur, g.ZoneLabel)
 				end
 			else
 				targetPos = g.Waypoints[g.CurrentIdx]
@@ -615,15 +623,17 @@ function PvEGuardService.Start()
 			local delta = Vector3.new(targetPos.X - cur.X, 0, targetPos.Z - cur.Z)
 			local dist = delta.Magnitude
 			if dist > 0.4 then
-				local stepPos = cur + delta.Unit * math.min(dist, moveSpeed * dt)
+				local stepPos = cur + delta.Unit * math.min(dist, moveSpeed * math.min(dt, 0.1))
+				local lookDir = Vector3.new(targetPos.X - stepPos.X, 0, targetPos.Z - stepPos.Z)
+				local lookPt = lookDir.Magnitude > 0.05 and targetPos or (stepPos + delta.Unit)
 				if g.UseWaddle then
 					local freq = chasePlayer and 9.5 or 5.5
 					local waddleY = g.HoverY + math.abs(math.sin(now * freq + i)) * 0.45
 					local waddleRoll = math.sin(now * freq + i) * math.rad(7)
-					g.Model:PivotTo(CFrame.lookAt(Vector3.new(stepPos.X, waddleY, stepPos.Z), Vector3.new(targetPos.X, waddleY, targetPos.Z)) * CFrame.Angles(0, 0, waddleRoll))
+					g.Model:PivotTo(CFrame.lookAt(Vector3.new(stepPos.X, waddleY, stepPos.Z), Vector3.new(lookPt.X, waddleY, lookPt.Z)) * CFrame.Angles(0, 0, waddleRoll))
 				else
 					local bobY = g.HoverY + math.sin(now * 3.5 + i) * 0.7
-					g.Model:PivotTo(CFrame.lookAt(Vector3.new(stepPos.X, bobY, stepPos.Z), Vector3.new(targetPos.X, bobY, targetPos.Z)))
+					g.Model:PivotTo(CFrame.lookAt(Vector3.new(stepPos.X, bobY, stepPos.Z), Vector3.new(lookPt.X, bobY, lookPt.Z)))
 				end
 			end
 		end
