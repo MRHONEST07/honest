@@ -585,7 +585,7 @@ function CarryAndHatchService.Start()
 						DataProfileService.Notify(player, "No de-rusted relic ready! De-rust one at your scanner first.", "Info", 3)
 					end
 				end
-			elseif ownerId > 0 then
+			elseif ownerId ~= 0 then
 				-- Rival player attempting PvP Base Raid Steal!
 				if raidStealCallback then
 					raidStealCallback(player, baseIndex, slotIndex)
