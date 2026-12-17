@@ -197,7 +197,6 @@ function BlackMarketService.GetSnapshot()
 			MinBid = activeAuction.MinBid,
 			MaxBid = activeAuction.MaxBid,
 			HighBidderAlias = activeAuction.HighBidderAlias,
-			IsSellerYou = false,
 			SellerUserId = activeAuction.SellerUserId,
 			HighBidderUserId = activeAuction.HighBidderUserId,
 			Remaining = math.max(0, activeAuction.EndsAt - nowServer),
@@ -218,18 +217,34 @@ function BlackMarketService.BroadcastMarketState()
 	end
 end
 
+local function findInventoryIndex(prof: DataProfileService.PlayerProfile, itemUid: string): number?
+	for i, item in prof.Inventory do
+		if item.Uid == itemUid then
+			return i
+		end
+	end
+	return nil
+end
+
+local function refundHumanBidder(lot: AuctionLot, notice: string)
+	if lot.HighBidderUserId <= 0 then return end
+	local prevProf = DataProfileService.GetProfileByUserId(lot.HighBidderUserId)
+	local prevPlr = Players:GetPlayerByUserId(lot.HighBidderUserId)
+	if prevProf then
+		prevProf.Coins += lot.CurrentBid
+		if prevPlr then
+			DataProfileService.Notify(prevPlr, notice, "Info", 3)
+			DataProfileService.SyncClient(prevPlr)
+		end
+	end
+end
+
 -- Instant sell a relic from Inventory
 function BlackMarketService.HandleInstantSell(player: Player, itemUid: string): boolean
 	local prof = DataProfileService.GetProfile(player)
 	if not prof then return false end
 
-	local foundIdx: number? = nil
-	for i, item in prof.Inventory do
-		if item.Uid == itemUid then
-			foundIdx = i
-			break
-		end
-	end
+	local foundIdx = findInventoryIndex(prof, itemUid)
 	if not foundIdx then
 		DataProfileService.Notify(player, "Relic not found in Inventory (pick it up from pedestal first)!", "Warning", 3)
 		return false
@@ -265,13 +280,7 @@ function BlackMarketService.HandleListAuction(player: Player, itemUid: string, a
 		return false
 	end
 
-	local foundIdx: number? = nil
-	for i, item in prof.Inventory do
-		if item.Uid == itemUid then
-			foundIdx = i
-			break
-		end
-	end
+	local foundIdx = findInventoryIndex(prof, itemUid)
 	if not foundIdx then
 		DataProfileService.Notify(player, "Relic must be in Inventory to list for auction!", "Warning", 3)
 		return false
@@ -366,17 +375,7 @@ function BlackMarketService.HandlePlaceBid(player: Player, bidAmount: number?): 
 	end
 
 	-- Refund previous human high bidder if any
-	if activeAuction.HighBidderUserId > 0 then
-		local prevProf = DataProfileService.GetProfileByUserId(activeAuction.HighBidderUserId)
-		local prevPlr = Players:GetPlayerByUserId(activeAuction.HighBidderUserId)
-		if prevProf then
-			prevProf.Coins += activeAuction.CurrentBid
-			if prevPlr then
-				DataProfileService.Notify(prevPlr, "You were outbid on the Black Market! Cash refunded.", "Info", 3)
-				DataProfileService.SyncClient(prevPlr)
-			end
-		end
-	end
+	refundHumanBidder(activeAuction, "You were outbid on the Black Market! Cash refunded.")
 
 	-- Escrow new bid
 	prof.Coins -= finalBid
@@ -408,6 +407,8 @@ local function settleAuction(lot: AuctionLot)
 				DataProfileService.Notify(seller, "Auction ended with no bids — " .. relicName .. " returned to Inventory.", "Info", 4)
 				DataProfileService.SyncClient(seller)
 			end
+		else
+			warn(string.format("[BlackMarket] Seller %d disconnected before unsold lot %s (%s) could be returned", lot.SellerUserId, lot.LotId, relicName))
 		end
 	else
 		local gross = lot.CurrentBid
@@ -457,6 +458,18 @@ function BlackMarketService.Start()
 		end
 	end)
 
+	Players.PlayerRemoving:Connect(function(player)
+		if activeAuction and activeAuction.SellerUserId == player.UserId and activeAuction.HighBidderAlias == "Opening Reserve" then
+			local prof = DataProfileService.GetProfile(player)
+			if prof then
+				table.insert(prof.Inventory, activeAuction.Item)
+			end
+			activeAuction = nil
+			BlackMarketService.UpdateWorldBoards()
+			BlackMarketService.BroadcastMarketState()
+		end
+	end)
+
 	-- Auction & Hot List Tick Loop
 	task.spawn(function()
 		while true do
@@ -476,17 +489,7 @@ function BlackMarketService.Start()
 					local nextBid = lot.HighBidderAlias == "Opening Reserve" and lot.CurrentBid or math.floor(lot.CurrentBid * 1.09 + 1)
 					if nextBid <= lot.AITargetPrice and (lot.HighBidderUserId > 0 or lot.HighBidderAlias == "Opening Reserve") then
 						-- Refund previous human bidder if AI outbids them
-						if lot.HighBidderUserId > 0 then
-							local prevProf = DataProfileService.GetProfileByUserId(lot.HighBidderUserId)
-							local prevPlr = Players:GetPlayerByUserId(lot.HighBidderUserId)
-							if prevProf then
-								prevProf.Coins += lot.CurrentBid
-								if prevPlr then
-									DataProfileService.Notify(prevPlr, "An anonymous Black Market broker outbid you! Cash refunded.", "Info", 3)
-									DataProfileService.SyncClient(prevPlr)
-								end
-							end
-						end
+						refundHumanBidder(lot, "An anonymous Black Market broker outbid you! Cash refunded.")
 						lot.CurrentBid = nextBid
 						lot.HighBidderUserId = 0
 						lot.HighBidderAlias = AI_ALIASES[math.random(1, #AI_ALIASES)]

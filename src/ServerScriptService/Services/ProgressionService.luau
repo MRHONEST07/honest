@@ -20,6 +20,35 @@ local CustomAnalytics = require(SSS.Analytics.Custom)
 
 local ProgressionService = {}
 
+local function grantForgedRelic(player: Player, prof: DataProfileService.PlayerProfile, def: RelicConfig.RelicDef, muts: {string}): DataProfileService.RelicItem
+	local newItem: DataProfileService.RelicItem = {
+		Uid = HttpService:GenerateGUID(false),
+		RelicId = def.Id,
+		Mutations = muts,
+	}
+	table.insert(prof.Inventory, newItem)
+	CarryAndHatchService.UnlockIndexEntry(player, newItem.RelicId, newItem.Mutations)
+	return newItem
+end
+
+local function hasRequiredRarity(prof: DataProfileService.PlayerProfile, reqRank: number): boolean
+	for _, pData in prof.Pedestals do
+		if pData and pData.Item then
+			local d = RelicConfig.ById[pData.Item.RelicId]
+			if d and (GameConfig.RarityRank[d.Rarity] or 0) >= reqRank then
+				return true
+			end
+		end
+	end
+	for _, item in prof.Inventory do
+		local d = RelicConfig.ById[item.RelicId]
+		if d and (GameConfig.RarityRank[d.Rarity] or 0) >= reqRank then
+			return true
+		end
+	end
+	return false
+end
+
 -- Toggle Vault Lock on an Inventory relic (locked relics survive Rebirth and cannot be sold/fused accidentally!)
 function ProgressionService.HandleToggleLock(player: Player, itemUid: string)
 	local prof = DataProfileService.GetProfile(player)
@@ -91,13 +120,7 @@ function ProgressionService.HandleFuseRelics(player: Player, targetRarity: strin
 	local _, idxLuck = FormatUtil.GetIndexBonuses(prof.IndexCount)
 	local muts = MutationConfig.RollMutations("Zone4", 1.3 + idxLuck, hitPity)
 
-	local newItem: DataProfileService.RelicItem = {
-		Uid = HttpService:GenerateGUID(false),
-		RelicId = def.Id,
-		Mutations = muts,
-	}
-	table.insert(prof.Inventory, newItem)
-	CarryAndHatchService.UnlockIndexEntry(player, newItem.RelicId, newItem.Mutations)
+	grantForgedRelic(player, prof, def, muts)
 
 	CustomAnalytics.Log(player, "FusionCompleted", 1, "OutRarity - " .. outRarity, hitPity and "Pity - True" or "Pity - False")
 
@@ -141,13 +164,7 @@ function ProgressionService.HandleScrapCraft(player: Player): boolean
 	local muts = MutationConfig.RollMutations("Zone3", 1.5, false)
 	if #muts == 0 then table.insert(muts, "Neon") end
 
-	local newItem: DataProfileService.RelicItem = {
-		Uid = HttpService:GenerateGUID(false),
-		RelicId = def.Id,
-		Mutations = muts,
-	}
-	table.insert(prof.Inventory, newItem)
-	CarryAndHatchService.UnlockIndexEntry(player, newItem.RelicId, newItem.Mutations)
+	grantForgedRelic(player, prof, def, muts)
 
 	DataProfileService.Notify(player, string.format("SCRAP FORGED: %s (%s) %s!", def.Name, def.Rarity, FormatUtil.FormatMutations(muts)), "Success", 4)
 	DataProfileService.SyncClient(player)
@@ -174,27 +191,7 @@ function ProgressionService.HandleRebirth(player: Player): boolean
 
 	-- Verify required milestone rarity relic exists on pedestals OR in inventory
 	local reqRank = GameConfig.RarityRank[tier.RequiredRarity] or 3
-	local hasMilestone = false
-	for _, pData in prof.Pedestals do
-		if pData and pData.Item then
-			local d = RelicConfig.ById[pData.Item.RelicId]
-			if d and (GameConfig.RarityRank[d.Rarity] or 0) >= reqRank then
-				hasMilestone = true
-				break
-			end
-		end
-	end
-	if not hasMilestone then
-		for _, item in prof.Inventory do
-			local d = RelicConfig.ById[item.RelicId]
-			if d and (GameConfig.RarityRank[d.Rarity] or 0) >= reqRank then
-				hasMilestone = true
-				break
-			end
-		end
-	end
-
-	if not hasMilestone then
+	if not hasRequiredRarity(prof, reqRank) then
 		DataProfileService.Notify(player, "Need at least 1 " .. tier.RequiredRarity .. "+ relic (placed or in inventory) to Rebirth!", "Warning", 4)
 		return false
 	end
