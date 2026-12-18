@@ -44,6 +44,8 @@ export type PlayerProfile = {
 	SessionPlaySeconds: number,
 	ClaimedWheelMilestones: {[string]: boolean},
 	FreeSpins: number,
+	Receipts: {[string]: boolean},
+	ReceiptOrder: {string},
 	SessionLock: string?,
 	SessionTimestamp: number?,
 }
@@ -53,6 +55,9 @@ local DataProfileService = {}
 local PROFILE_STORE_NAME = "AbyssSteal_Profiles_v1"
 local LB_COINS_NAME = "AbyssSteal_TopCoins_v1"
 local SESSION_ID = HttpService:GenerateGUID(false)
+local MAX_LOAD_RETRIES = 4
+local SESSION_LOCK_STALE_SECONDS = 180
+local MAX_RECEIPT_HISTORY = 200
 
 local profileStore: GlobalDataStore? = nil
 local topCoinsStore: OrderedDataStore? = nil
@@ -66,6 +71,7 @@ end
 
 local profiles: {[number]: PlayerProfile} = {}
 local nameCache: {[number]: string} = {}
+local activeSaves = 0
 local runtimeMeta: {[number]: {
 	BaseIndex: number,
 	FriendCount: number,
@@ -73,6 +79,10 @@ local runtimeMeta: {[number]: {
 	NewbieEndTime: number,
 	ShieldManualOff: boolean,
 	ShieldBreakImmunityUntil: number,
+	ShieldCooldownUntil: number,
+	ShieldToggleCooldownUntil: number,
+	Unsaved: boolean,
+	Unloading: boolean,
 	PolicyRestrictedRandom: boolean,
 	IncomePerSec: number,
 	LoadedAt: number,
@@ -82,6 +92,17 @@ local runtimeMeta: {[number]: {
 	SlowedUntil: number,
 	CloakedUntil: number,
 }} = {}
+
+local function deepClone(v: any): any
+	if typeof(v) ~= "table" then
+		return v
+	end
+	local out: {[any]: any} = {}
+	for k, val in v do
+		out[k] = deepClone(val)
+	end
+	return out
+end
 
 local function createDefaultProfile(): PlayerProfile
 	local upgrades: {[string]: number} = {}
@@ -112,6 +133,8 @@ local function createDefaultProfile(): PlayerProfile
 		SessionPlaySeconds = 0,
 		ClaimedWheelMilestones = {},
 		FreeSpins = 1,
+		Receipts = {},
+		ReceiptOrder = {},
 		SessionLock = SESSION_ID,
 		SessionTimestamp = os.time(),
 	}
@@ -138,6 +161,8 @@ local function reconcileProfile(raw: any): PlayerProfile
 	if typeof(raw.Index) ~= "table" then raw.Index = {} end
 	if typeof(raw.OwnedPasses) ~= "table" then raw.OwnedPasses = {} end
 	if typeof(raw.ClaimedWheelMilestones) ~= "table" then raw.ClaimedWheelMilestones = {} end
+	if typeof(raw.Receipts) ~= "table" then raw.Receipts = {} end
+	if typeof(raw.ReceiptOrder) ~= "table" then raw.ReceiptOrder = {} end
 	local cnt = 0
 	for _ in raw.Index do cnt += 1 end
 	raw.IndexCount = cnt
@@ -163,6 +188,29 @@ end
 
 function DataProfileService.GetMetaByUserId(userId: number)
 	return runtimeMeta[userId]
+end
+
+function DataProfileService.IsUnsaved(player: Player): boolean
+	local meta = runtimeMeta[player.UserId]
+	return not meta or meta.Unsaved == true
+end
+
+function DataProfileService.HasReceipt(player: Player, purchaseId: string): boolean
+	local prof = profiles[player.UserId]
+	return prof ~= nil and prof.Receipts[purchaseId] == true
+end
+
+function DataProfileService.RecordReceipt(player: Player, purchaseId: string)
+	local prof = profiles[player.UserId]
+	if not prof or prof.Receipts[purchaseId] then return end
+	prof.Receipts[purchaseId] = true
+	table.insert(prof.ReceiptOrder, purchaseId)
+	while #prof.ReceiptOrder > MAX_RECEIPT_HISTORY do
+		local oldId = table.remove(prof.ReceiptOrder, 1)
+		if oldId then
+			prof.Receipts[oldId] = nil
+		end
+	end
 end
 
 local function setStat(ls: Instance, className: "StringValue" | "IntValue", name: string, value: any)
@@ -277,37 +325,101 @@ function DataProfileService.RefreshAllFriendCounts()
 	end
 end
 
-function DataProfileService.LoadPlayer(player: Player): PlayerProfile
+function DataProfileService.LoadPlayer(player: Player): PlayerProfile?
 	local userId = player.UserId
 	local key = DataProfileService.GetKey(userId)
 	local loaded: PlayerProfile? = nil
+	local lockConflict = false
+	local lastErr: any = nil
 
 	if profileStore then
-		local ok, res = pcall(function()
-			return profileStore:UpdateAsync(key, function(oldData)
-				local data = reconcileProfile(oldData)
-				-- Take over lock cleanly (handles stale locks across server crashes)
-				data.SessionLock = SESSION_ID
-				data.SessionTimestamp = os.time()
-				return data, {userId}
+		for attempt = 1, MAX_LOAD_RETRIES do
+			if not player.Parent then
+				return nil
+			end
+			local ok, res = pcall(function()
+				return profileStore:UpdateAsync(key, function(oldData)
+					lockConflict = false
+					local now = os.time()
+					if typeof(oldData) == "table"
+						and typeof(oldData.SessionLock) == "string"
+						and oldData.SessionLock ~= ""
+						and oldData.SessionLock ~= SESSION_ID
+						and (now - (tonumber(oldData.SessionTimestamp) or 0)) < SESSION_LOCK_STALE_SECONDS
+					then
+						lockConflict = true
+						return nil
+					end
+					local data = reconcileProfile(oldData)
+					data.SessionLock = SESSION_ID
+					data.SessionTimestamp = now
+					return data, {userId}
+				end)
 			end)
-		end)
-		if ok and res then
-			loaded = reconcileProfile(res)
+			if ok and res ~= nil and not lockConflict then
+				loaded = reconcileProfile(res)
+				break
+			end
+			lastErr = res
+			if attempt < MAX_LOAD_RETRIES and player.Parent then
+				task.wait(0.75 * (2 ^ (attempt - 1)))
+			end
 		end
 	end
 
+	-- Guard against player leaving mid-UpdateAsync so profiles[userId] never leaks
+	if not player.Parent then
+		if loaded ~= nil and profileStore ~= nil then
+			task.spawn(function()
+				pcall(function()
+					profileStore:UpdateAsync(key, function(oldData)
+						if typeof(oldData) == "table" and oldData.SessionLock == SESSION_ID then
+							oldData.SessionLock = nil
+							oldData.SessionTimestamp = os.time()
+							return oldData, {userId}
+						end
+						return nil
+					end)
+				end)
+			end)
+		end
+		return nil
+	end
+
+	local unsaved = false
+	if profileStore ~= nil and loaded == nil then
+		if not RunService:IsStudio() then
+			warn(string.format("[DataProfileService] LoadPlayer failed for %d (lockConflict=%s, err=%s)", userId, tostring(lockConflict), tostring(lastErr)))
+			player:Kick(
+				lockConflict
+					and "Your save data is still syncing from another server. Please rejoin in a few seconds."
+					or "Unable to load your save data right now. Please rejoin shortly."
+			)
+			return nil
+		end
+		warn(string.format("[DataProfileService] Studio DataStore load failed for %d (%s); starting Unsaved fallback session.", userId, tostring(lastErr)))
+		loaded = createDefaultProfile()
+		unsaved = true
+	end
+
 	local prof = loaded or createDefaultProfile()
+	-- Reset per-session online spin wheel timer & claimed milestones on every join
+	prof.SessionPlaySeconds = 0
+	prof.ClaimedWheelMilestones = {}
 	profiles[userId] = prof
 
 	local nowServer = workspace:GetServerTimeNow()
 	runtimeMeta[userId] = {
 		BaseIndex = 0,
-		FriendCount = DataProfileService.ComputeFriendCount(player),
+		FriendCount = 0,
 		ShieldEndTime = 0,
 		NewbieEndTime = prof.FirstDeRustDone and 0 or (nowServer + GameConfig.NewbieShieldSeconds),
 		ShieldManualOff = false,
 		ShieldBreakImmunityUntil = 0,
+		ShieldCooldownUntil = 0,
+		ShieldToggleCooldownUntil = 0,
+		Unsaved = unsaved,
+		Unloading = false,
 		PolicyRestrictedRandom = false,
 		IncomePerSec = 0,
 		LoadedAt = nowServer,
@@ -317,6 +429,10 @@ function DataProfileService.LoadPlayer(player: Player): PlayerProfile
 		SlowedUntil = 0,
 		CloakedUntil = 0,
 	}
+
+	if unsaved then
+		DataProfileService.Notify(player, "Studio offline/DataStore unavailable — running UNSAVED test session.", "Warning", 5)
+	end
 
 	-- Check PolicyService compliance for Paid Random Items
 	task.spawn(function()
@@ -334,16 +450,32 @@ function DataProfileService.LoadPlayer(player: Player): PlayerProfile
 	return prof
 end
 
-function DataProfileService.SavePlayer(player: Player, releaseLock: boolean?)
+function DataProfileService.SavePlayer(player: Player, releaseLock: boolean?): boolean
 	local userId = player.UserId
 	local prof = profiles[userId]
-	if not prof then return end
+	local meta = runtimeMeta[userId]
+	if not prof or not meta or meta.Unsaved then
+		return false
+	end
 
+	local saveOk = true
 	if profileStore then
 		local key = DataProfileService.GetKey(userId)
-		pcall(function()
-			profileStore:UpdateAsync(key, function()
-				local copy = table.clone(prof)
+		local snapshot = deepClone(prof)
+		local lockLost = false
+		activeSaves += 1
+		local ok, err = pcall(function()
+			profileStore:UpdateAsync(key, function(oldData)
+				lockLost = false
+				if typeof(oldData) == "table"
+					and typeof(oldData.SessionLock) == "string"
+					and oldData.SessionLock ~= ""
+					and oldData.SessionLock ~= SESSION_ID
+				then
+					lockLost = true
+					return nil
+				end
+				local copy = deepClone(snapshot)
 				copy.SessionTimestamp = os.time()
 				if releaseLock then
 					copy.SessionLock = nil
@@ -353,19 +485,37 @@ function DataProfileService.SavePlayer(player: Player, releaseLock: boolean?)
 				return copy, {userId}
 			end)
 		end)
+		activeSaves -= 1
+		if lockLost then
+			meta.Unsaved = true
+			warn(string.format("[DataProfileService] SessionLock lost while saving user %d; marking session Unsaved.", userId))
+			saveOk = false
+		elseif not ok then
+			warn(string.format("[DataProfileService] SavePlayer failed for user %d: %s", userId, tostring(err)))
+			saveOk = false
+		end
 	end
 
-	if topCoinsStore and userId > 0 and prof.TotalEarned > 0 then
+	if saveOk and topCoinsStore and userId > 0 and prof.TotalEarned > 0 then
 		pcall(function()
 			topCoinsStore:SetAsync(tostring(userId), math.floor(prof.TotalEarned))
 		end)
 	end
+
+	return saveOk
 end
 
 function DataProfileService.UnloadPlayer(player: Player)
+	local userId = player.UserId
+	if not profiles[userId] then return end
+	local meta = runtimeMeta[userId]
+	if meta and meta.Unloading then return end
+	if meta then
+		meta.Unloading = true
+	end
 	DataProfileService.SavePlayer(player, true)
-	profiles[player.UserId] = nil
-	runtimeMeta[player.UserId] = nil
+	profiles[userId] = nil
+	runtimeMeta[userId] = nil
 end
 
 local function resolveDisplayName(userId: number): string
@@ -442,9 +592,12 @@ function DataProfileService.Start()
 	local rf = RS.Remotes:WaitForChild("GetInitialState") :: RemoteFunction
 	rf.OnServerInvoke = function(player: Player)
 		local tries = 0
-		while not profiles[player.UserId] and tries < 50 do
+		while not profiles[player.UserId] and player.Parent and tries < 80 do
 			task.wait(0.1)
 			tries += 1
+		end
+		if not player.Parent or not profiles[player.UserId] then
+			return false
 		end
 		DataProfileService.SyncClient(player)
 		return true
@@ -484,8 +637,24 @@ function DataProfileService.Start()
 	end)
 
 	game:BindToClose(function()
+		local pending = 0
 		for _, p in Players:GetPlayers() do
-			DataProfileService.SavePlayer(p, true)
+			local uid = p.UserId
+			local meta = runtimeMeta[uid]
+			if profiles[uid] and meta and not meta.Unsaved and not meta.Unloading then
+				meta.Unloading = true
+				pending += 1
+				task.spawn(function()
+					DataProfileService.SavePlayer(p, true)
+					profiles[uid] = nil
+					runtimeMeta[uid] = nil
+					pending -= 1
+				end)
+			end
+		end
+		local deadline = os.clock() + 25
+		while (pending > 0 or activeSaves > 0) and os.clock() < deadline do
+			task.wait(0.1)
 		end
 	end)
 end

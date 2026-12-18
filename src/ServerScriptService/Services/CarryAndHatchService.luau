@@ -33,6 +33,7 @@ local CarryAndHatchService = {}
 
 local carriedByUser: {[number]: {CarriedEntry}} = {}
 local hatchingByUser: {[number]: boolean} = {}
+local pendingHatchByUser: {[number]: CarriedEntry} = {}
 local lastDroppedItemByUser: {[number]: {Item: CarriedEntry, WorldModel: Model?, DroppedAt: number}} = {}
 local raidStealCallback: ((thief: Player, baseIndex: number, slotIndex: number) -> boolean)? = nil
 
@@ -73,10 +74,14 @@ end
 
 function CarryAndHatchService.GetLastDroppedForRescue(player: Player)
 	local rec = lastDroppedItemByUser[player.UserId]
-	if rec and (workspace:GetServerTimeNow() - rec.DroppedAt) <= 10 then
-		return rec
+	if not rec then
+		return nil
 	end
-	return nil
+	if not rec.WorldModel or not rec.WorldModel.Parent or (workspace:GetServerTimeNow() - rec.DroppedAt) > 15 then
+		lastDroppedItemByUser[player.UserId] = nil
+		return nil
+	end
+	return rec
 end
 
 function CarryAndHatchService.ClearLastDroppedForRescue(player: Player)
@@ -258,6 +263,9 @@ function CarryAndHatchService.DropCarriedRelics(player: Player, reason: string, 
 	local char = player.Character
 	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
 	local dropOrigin = root and root.Position or Vector3.new(0, 4, -20)
+	if dropOrigin.Y < -25 then
+		dropOrigin = Vector3.new(math.clamp(dropOrigin.X, -280, 280), 4, math.clamp(dropOrigin.Z, -1150, -25))
+	end
 	local droppedCount = #list
 	local bestDropped: CarriedEntry? = nil
 	local bestWorldModel: Model? = nil
@@ -327,8 +335,84 @@ function CarryAndHatchService.TryPlaceOnPedestal(player: Player, slotIndex: numb
 	return true
 end
 
+local function resolveAndCommitHatchedRelic(
+	player: Player,
+	prof: DataProfileService.PlayerProfile,
+	entry: CarriedEntry,
+	allowAutoPlace: boolean
+): (DataProfileService.RelicItem, any, number)
+	-- Determine final relic & mutations (First De-Rust is GUARANTEED Rare + Neon = +$15/s!)
+	local finalRelicId = entry.RelicId
+	local finalMutations = entry.Mutations
+
+	if not prof.FirstDeRustDone then
+		prof.FirstDeRustDone = true
+		local grabDef = RelicConfig.ById[finalRelicId]
+		if not grabDef or (GameConfig.RarityRank[grabDef.Rarity] or 1) < 2 then
+			finalRelicId = "r_cyber_egg"
+		end
+		finalMutations = {"Neon"}
+	else
+		-- Apply player's total Luck multiplier (Index + Lucky Scanner Pass + Active Luck Boost + Server Luck)
+		local _, idxLuck = FormatUtil.GetIndexBonuses(prof.IndexCount)
+		local luck = 1 + idxLuck
+		if prof.OwnedPasses.LuckScanner then luck *= 2.0 end
+		if os.time() < prof.LuckBoostUntil then luck *= 2.0 end
+		luck *= RelicSpawnerService.GetServerLuckMultiplier()
+		-- Bonus mutation re-roll opportunity if player has luck > 1 and got no mutations!
+		if #finalMutations == 0 and luck > 1.05 then
+			finalMutations = MutationConfig.RollMutations(entry.Zone, luck, entry.Zone == "Meteor")
+		end
+	end
+
+	local def = RelicConfig.ById[finalRelicId] or RelicConfig.Relics[7]
+	local item: DataProfileService.RelicItem = {
+		Uid = HttpService:GenerateGUID(false),
+		RelicId = finalRelicId,
+		Mutations = finalMutations,
+	}
+
+	CarryAndHatchService.UnlockIndexEntry(player, item.RelicId, item.Mutations)
+	CustomAnalytics.Log(player, "RelicDeRusted", 1, "Rarity - " .. def.Rarity, "Zone - " .. entry.Zone)
+
+	local autoPlacedSlot = 0
+	if allowAutoPlace then
+		local unlocked = BaseService.GetUnlockedSlotCount(prof)
+		for s = 1, unlocked do
+			local k = tostring(s)
+			if not prof.Pedestals[k] or not prof.Pedestals[k].Item then
+				if CarryAndHatchService.TryPlaceOnPedestal(player, s, item) then
+					autoPlacedSlot = s
+					break
+				end
+			end
+		end
+	end
+	if autoPlacedSlot == 0 then
+		table.insert(prof.Inventory, item)
+	end
+
+	return item, def, autoPlacedSlot
+end
+
+function CarryAndHatchService.FlushPendingHatchOnLeave(player: Player): boolean
+	local uid = player.UserId
+	local entry = pendingHatchByUser[uid]
+	if not entry then return false end
+	pendingHatchByUser[uid] = nil
+	local prof = DataProfileService.GetProfile(player)
+	if not prof then return false end
+	local ok, err = pcall(resolveAndCommitHatchedRelic, player, prof, entry, false)
+	if not ok then
+		warn("[CarryAndHatch] Failed to flush pending hatch on leave: " .. tostring(err))
+		return false
+	end
+	return true
+end
+
 local function performDeRustHatch(player: Player, base: Model)
-	if hatchingByUser[player.UserId] then return end
+	local uid = player.UserId
+	if hatchingByUser[uid] then return end
 	local prof = DataProfileService.GetProfile(player)
 	local meta = DataProfileService.GetMeta(player)
 	if not prof or not meta then return end
@@ -366,115 +450,100 @@ local function performDeRustHatch(player: Player, base: Model)
 	end
 
 	local entry = table.remove(list, targetIdx) :: CarriedEntry
+	hatchingByUser[uid] = true
+	pendingHatchByUser[uid] = entry
 	CarryAndHatchService.RefreshOverheadVisuals(player)
-	hatchingByUser[player.UserId] = true
 
 	local station = base:FindFirstChild("DeRustStation")
 	local pad = station and station:FindFirstChild("ScannerPad") :: BasePart?
 	local cone = station and station:FindFirstChild("LaserScanCone") :: BasePart?
 	local bb = pad and pad:FindFirstChild("StationSign")
 	local statusLbl = bb and bb:FindFirstChild("StatusText") :: TextLabel?
+	local rustModel: Model? = nil
 
-	local rustModel = RelicSpawnerService.BuildRelicVisual(entry.RelicId, {}, true, false)
-	rustModel.Name = "HatchingPreview"
-	if pad then
-		rustModel:PivotTo(CFrame.new(pad.Position + Vector3.new(0, 3.0, 0)))
-		rustModel.Parent = station
-	end
-	if cone then cone.Transparency = 0.25 end
-
-	local vfx = RS.Remotes:FindFirstChild("VFXEvent") :: RemoteEvent?
-	if vfx and pad then
-		vfx:FireAllClients("DeRustStart", pad.Position)
-	end
-
-	-- 3.0-second dramatic countdown!
-	for step = 3, 1, -1 do
-		if statusLbl then
-			statusLbl.Text = string.format("LASER DE-RUSTING... %ds", step)
+	local ok, err = pcall(function()
+		rustModel = RelicSpawnerService.BuildRelicVisual(entry.RelicId, {}, true, false)
+		if rustModel then
+			rustModel.Name = "HatchingPreview"
+			if pad then
+				rustModel:PivotTo(CFrame.new(pad.Position + Vector3.new(0, 3.0, 0)))
+				rustModel.Parent = station
+			end
 		end
-		task.wait(GameConfig.DeRustDuration / 3)
-	end
+		if cone then cone.Transparency = 0.25 end
 
-	if rustModel and rustModel.Parent then rustModel:Destroy() end
+		local vfx = RS.Remotes:FindFirstChild("VFXEvent") :: RemoteEvent?
+		if vfx and pad then
+			vfx:FireAllClients("DeRustStart", pad.Position)
+		end
+
+		-- 3.0-second dramatic countdown!
+		for step = 3, 1, -1 do
+			if statusLbl then
+				statusLbl.Text = string.format("LASER DE-RUSTING... %ds", step)
+			end
+			task.wait(GameConfig.DeRustDuration / 3)
+			if not player.Parent or pendingHatchByUser[uid] ~= entry then
+				return
+			end
+		end
+
+		local curProf = DataProfileService.GetProfile(player)
+		local curMeta = DataProfileService.GetMeta(player)
+		if not player.Parent or not curProf or not curMeta or pendingHatchByUser[uid] ~= entry then
+			return
+		end
+
+		-- Atomically claim before committing so FlushPendingHatchOnLeave cannot duplicate
+		pendingHatchByUser[uid] = nil
+		local item, def, autoPlacedSlot = resolveAndCommitHatchedRelic(player, curProf, entry, true)
+
+		if vfx and pad then
+			vfx:FireClient(player, "DeRustComplete", {
+				Position = pad.Position,
+				RelicName = def.Name,
+				Rarity = def.Rarity,
+				Mutations = FormatUtil.FormatMutations(item.Mutations),
+				Income = FormatUtil.GetRelicIncomePerSec(def.Id, item.Mutations, curProf.RebirthLevel, curProf.IndexCount, curMeta.FriendCount, curProf.OwnedPasses.DoubleCash == true, curProf.OwnedPasses.VIP == true),
+				AutoPlacedSlot = autoPlacedSlot,
+			})
+		end
+
+		if def.Rarity == "Secret" then
+			DataProfileService.Broadcast("COSMIC DISCOVERY! " .. player.DisplayName .. " de-rusted a SECRET " .. def.Name .. " " .. FormatUtil.FormatMutations(item.Mutations) .. "!", "Secret", 7)
+			if vfx then vfx:FireAllClients("SecretSkyBurst", def.Name) end
+		end
+
+		if curProf.OnboardingStep < 3 then
+			curProf.OnboardingStep = 3
+			OnboardingAnalytics.LogStep(player, 3)
+			local ob = RS.Remotes:FindFirstChild("OnboardingSync") :: RemoteEvent?
+			if ob then ob:FireClient(player, autoPlacedSlot > 0 and 4 or 3, BaseService.GetPlayerBaseIndex(player)) end
+		end
+
+		DataProfileService.SyncClient(player)
+	end)
+
+	-- Always clean up preview & scanner lock even if pcall errored or player disconnected!
+	if rustModel and rustModel.Parent then
+		rustModel:Destroy()
+	end
 	if cone then cone.Transparency = 0.88 end
 	if statusLbl then statusLbl.Text = "3s LASER DE-RUST" end
+	hatchingByUser[uid] = nil
 
-	-- Determine final relic & mutations (First De-Rust is GUARANTEED Rare + Neon = +$15/s!)
-	local finalRelicId = entry.RelicId
-	local finalMutations = entry.Mutations
-
-	if not prof.FirstDeRustDone then
-		prof.FirstDeRustDone = true
-		local grabDef = RelicConfig.ById[finalRelicId]
-		if not grabDef or (GameConfig.RarityRank[grabDef.Rarity] or 1) < 2 then
-			finalRelicId = "r_cyber_egg"
-		end
-		finalMutations = {"Neon"}
-	else
-		-- Apply player's total Luck multiplier (Index + Lucky Scanner Pass + Active Luck Boost + Server Luck)
-		local _, idxLuck = FormatUtil.GetIndexBonuses(prof.IndexCount)
-		local luck = 1 + idxLuck
-		if prof.OwnedPasses.LuckScanner then luck *= 2.0 end
-		if os.time() < prof.LuckBoostUntil then luck *= 2.0 end
-		luck *= RelicSpawnerService.GetServerLuckMultiplier()
-		-- Bonus mutation re-roll opportunity if player has luck > 1 and got no mutations!
-		if #finalMutations == 0 and luck > 1.05 then
-			finalMutations = MutationConfig.RollMutations(entry.Zone, luck, entry.Zone == "Meteor")
-		end
-	end
-
-	local def = RelicConfig.ById[finalRelicId] or RelicConfig.Relics[7]
-	local item: DataProfileService.RelicItem = {
-		Uid = HttpService:GenerateGUID(false),
-		RelicId = finalRelicId,
-		Mutations = finalMutations,
-	}
-
-	CarryAndHatchService.UnlockIndexEntry(player, item.RelicId, item.Mutations)
-	CustomAnalytics.Log(player, "RelicDeRusted", 1, "Rarity - " .. def.Rarity, "Zone - " .. entry.Zone)
-
-	-- Auto-place into Pedestal #1 for seamless 30-second first loop, or add to inventory / place!
-	local autoPlacedSlot = 0
-	local unlocked = BaseService.GetUnlockedSlotCount(prof)
-	for s = 1, unlocked do
-		local k = tostring(s)
-		if not prof.Pedestals[k] or not prof.Pedestals[k].Item then
-			if CarryAndHatchService.TryPlaceOnPedestal(player, s, item) then
-				autoPlacedSlot = s
-				break
+	if not ok then
+		warn(string.format("[CarryAndHatch] De-Rust hatch error for user %d: %s", uid, tostring(err)))
+		if pendingHatchByUser[uid] == entry then
+			pendingHatchByUser[uid] = nil
+			if player.Parent and DataProfileService.GetProfile(player) then
+				table.insert(CarryAndHatchService.GetCarried(player), entry)
+				CarryAndHatchService.RefreshOverheadVisuals(player)
+				DataProfileService.Notify(player, "Scanner hiccup! Your relic was safely returned to your hands.", "Warning", 3.5)
+				DataProfileService.SyncClient(player)
 			end
 		end
 	end
-	if autoPlacedSlot == 0 then
-		table.insert(prof.Inventory, item)
-	end
-
-	if vfx and pad then
-		vfx:FireClient(player, "DeRustComplete", {
-			Position = pad.Position,
-			RelicName = def.Name,
-			Rarity = def.Rarity,
-			Mutations = FormatUtil.FormatMutations(finalMutations),
-			Income = FormatUtil.GetRelicIncomePerSec(def.Id, finalMutations, prof.RebirthLevel, prof.IndexCount, meta.FriendCount, prof.OwnedPasses.DoubleCash == true, prof.OwnedPasses.VIP == true),
-			AutoPlacedSlot = autoPlacedSlot,
-		})
-	end
-
-	if def.Rarity == "Secret" then
-		DataProfileService.Broadcast("COSMIC DISCOVERY! " .. player.DisplayName .. " de-rusted a SECRET " .. def.Name .. " " .. FormatUtil.FormatMutations(finalMutations) .. "!", "Secret", 7)
-		if vfx then vfx:FireAllClients("SecretSkyBurst", def.Name) end
-	end
-
-	if prof.OnboardingStep < 3 then
-		prof.OnboardingStep = 3
-		OnboardingAnalytics.LogStep(player, 3)
-		local ob = RS.Remotes:FindFirstChild("OnboardingSync") :: RemoteEvent?
-		if ob then ob:FireClient(player, autoPlacedSlot > 0 and 4 or 3, BaseService.GetPlayerBaseIndex(player)) end
-	end
-
-	hatchingByUser[player.UserId] = false
-	DataProfileService.SyncClient(player)
 end
 
 local function parseCsv(csv: any): {string}
@@ -603,8 +672,10 @@ function CarryAndHatchService.Start()
 	end)
 
 	Players.PlayerRemoving:Connect(function(player)
+		CarryAndHatchService.FlushPendingHatchOnLeave(player)
 		carriedByUser[player.UserId] = nil
 		hatchingByUser[player.UserId] = nil
+		pendingHatchByUser[player.UserId] = nil
 		lastDroppedItemByUser[player.UserId] = nil
 	end)
 end

@@ -112,7 +112,7 @@ GameConfig.DailyRewards = {
 }
 
 -- 10 / 20 / 30 Minute Online Spin Wheel (Exact % Odds summing to 100%!)
-GameConfig.OnlineWheelMilestones = {600, 1200, 1800} -- 10m, 20m, 30m (plus 1st free welcome spin at 180s!)
+GameConfig.OnlineWheelMilestones = {600, 1200, 1800} -- 10m, 20m, 30m per session (new players also start with 1 welcome FreeSpin)
 GameConfig.SpinWheelPrizes = {
 	{Id = "coins_s", Label = "$1,200 Cash", Type = "Coins", Amount = 1200, Weight = 30, Percent = 30},
 	{Id = "scrap_s", Label = "120 Abyss Scrap", Type = "Scrap", Amount = 120, Weight = 25, Percent = 25},
