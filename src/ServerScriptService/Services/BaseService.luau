@@ -1,5 +1,5 @@
 --!strict
--- Manages 12 Expandable 3-Floor Bases, Owner Collision Groups, Pedestal Unlocking, VIP/Rebirth Visuals & Auto Pulse Turret
+-- Manages 12 Expandable 3-Floor Bases, Owner Collision Groups, Pedestal Unlocking & VIP/Rebirth Visuals
 
 local Players = game:GetService("Players")
 local PhysicsService = game:GetService("PhysicsService")
@@ -14,6 +14,8 @@ local BaseService = {}
 local baseOwners: {[number]: number} = {} -- BaseIndex -> UserId
 local userToBase: {[number]: number} = {} -- UserId -> BaseIndex
 local baseModels: {[number]: Model} = {}
+local defaultLintelColors: {[number]: Color3} = {}
+local defaultOwnerLabelColors: {[number]: Color3} = {}
 
 local function setupCollisionGroups()
 	for i = 1, 12 do
@@ -109,7 +111,7 @@ function BaseService.UpdateCharacterTitle(player: Player)
 	if prof.RebirthLevel > 0 then
 		local tier = GameConfig.RebirthTiers[math.min(prof.RebirthLevel, #GameConfig.RebirthTiers)]
 		if tier then
-			titleText = string.format("[%s • R%d]", tier.Title, prof.RebirthLevel)
+			titleText = string.format("[%s | R%d]", tier.Title, prof.RebirthLevel)
 			titleColor = tier.TitleColor
 		end
 	end
@@ -149,7 +151,6 @@ function BaseService.RefreshBaseVisuals(player: Player)
 	base:SetAttribute("OwnerUserId", player.UserId)
 	base:SetAttribute("OwnerName", player.DisplayName)
 	base:SetAttribute("RebirthLevel", prof.RebirthLevel)
-	base:SetAttribute("TurretLevel", prof.Upgrades.AutoTurret or 0)
 
 	-- Header sign
 	local ownerLbl = BaseService.GetHeaderLabels(base)
@@ -158,13 +159,19 @@ function BaseService.RefreshBaseVisuals(player: Player)
 		ownerLbl.Text = string.format("BASE #%d  |  %s%s (R%d)", idx, vipPrefix, player.DisplayName, prof.RebirthLevel)
 		if prof.OwnedPasses.VIP then
 			ownerLbl.TextColor3 = Color3.fromRGB(255, 215, 65)
+		elseif defaultOwnerLabelColors[idx] then
+			ownerLbl.TextColor3 = defaultOwnerLabelColors[idx]
 		end
 	end
 
 	-- VIP Gold Trim
-	if prof.OwnedPasses.VIP then
-		local ltrim = base:FindFirstChild("LintelTrim") :: BasePart?
-		if ltrim then ltrim.Color = Color3.fromRGB(255, 210, 50) end
+	local ltrim = base:FindFirstChild("LintelTrim") :: BasePart?
+	if ltrim then
+		if prof.OwnedPasses.VIP then
+			ltrim.Color = Color3.fromRGB(255, 210, 50)
+		elseif defaultLintelColors[idx] then
+			ltrim.Color = defaultLintelColors[idx]
+		end
 	end
 
 	-- Floor 2 & 3 Rebirth Expansion Gates
@@ -181,14 +188,6 @@ function BaseService.RefreshBaseVisuals(player: Player)
 		local unlocked = prof.RebirthLevel >= 2
 		f3Gate.CanCollide = not unlocked
 		f3Gate.Transparency = unlocked and 1 or 0.45
-	end
-
-	-- Auto Pulse Turret visibility
-	local turret = base:FindFirstChild("AutoSlowTurret") :: BasePart?
-	if turret then
-		local tLv = prof.Upgrades.AutoTurret or 0
-		turret.Transparency = tLv >= 1 and 0.05 or 0.85
-		turret.Color = tLv >= 3 and Color3.fromRGB(255, 215, 50) or (tLv >= 2 and Color3.fromRGB(210, 65, 255) or Color3.fromRGB(255, 55, 90))
 	end
 
 	-- Unlocked Pedestals
@@ -285,16 +284,26 @@ function BaseService.ReleaseBase(player: Player)
 	if not base then return end
 	base:SetAttribute("OwnerUserId", 0)
 	base:SetAttribute("OwnerName", "")
+	base:SetAttribute("RebirthLevel", 0)
 	base:SetAttribute("ShieldEndTime", 0)
 	base:SetAttribute("NewbieEndTime", 0)
 
+	local ltrim = base:FindFirstChild("LintelTrim") :: BasePart?
+	if ltrim and defaultLintelColors[idx] then
+		ltrim.Color = defaultLintelColors[idx]
+	end
 	local shieldWall = base:FindFirstChild("ShieldWall") :: BasePart?
 	if shieldWall then
 		shieldWall.CanCollide = false
 		shieldWall.Transparency = 0.92
 	end
 	local ol, sl = BaseService.GetHeaderLabels(base)
-	if ol then ol.Text = "BASE #" .. idx .. "  |  AVAILABLE" end
+	if ol then
+		ol.Text = "BASE #" .. idx .. "  |  AVAILABLE"
+		if defaultOwnerLabelColors[idx] then
+			ol.TextColor3 = defaultOwnerLabelColors[idx]
+		end
+	end
 	if sl then sl.Text = "OPEN" end
 
 	-- Clear displayed relic models
@@ -333,48 +342,16 @@ function BaseService.Start()
 			if wall then
 				wall.CollisionGroup = "BaseShield_" .. i
 			end
-		end
-	end
-
-	-- Auto Pulse Turret Defense Loop (slows & marks raiders inside bases with AutoTurret >= 1!)
-	local turretLastAlert: {[number]: number} = {}
-	task.spawn(function()
-		local beamRe = RS.Remotes:WaitForChild("BaseTurretBeam") :: RemoteEvent
-		while true do
-			task.wait(0.8)
-			local now = workspace:GetServerTimeNow()
-			for idx = 1, 12 do
-				local ownerId = baseOwners[idx]
-				if not ownerId or ownerId == 0 then continue end
-				local owner = Players:GetPlayerByUserId(ownerId)
-				local ownerProf = owner and DataProfileService.GetProfile(owner)
-				local turretLv = ownerProf and (ownerProf.Upgrades.AutoTurret or 0) or 0
-				if turretLv < 1 then continue end
-
-				local base = baseModels[idx]
-				local turret = base and base:FindFirstChild("AutoSlowTurret") :: BasePart?
-				if not turret then continue end
-
-				for _, intruder in Players:GetPlayers() do
-					if intruder.UserId == ownerId then continue end
-					local char = intruder.Character
-					local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
-					if not root then continue end
-					if BaseService.IsPointInsideBase(idx, root.Position) then
-						local iMeta = DataProfileService.GetMeta(intruder)
-						if iMeta then
-							iMeta.SlowedUntil = math.max(iMeta.SlowedUntil, now + 1.5 + turretLv * 0.6)
-							beamRe:FireAllClients(turret.Position, root.Position, turret.Color)
-							if owner and (now - (turretLastAlert[ownerId] or 0)) > 6 then
-								turretLastAlert[ownerId] = now
-								DataProfileService.Notify(owner, "ALERT! " .. intruder.DisplayName .. " is inside your base! Turret slowing them!", "Warning", 4)
-							end
-						end
-					end
-				end
+			local ltrim = b:FindFirstChild("LintelTrim") :: BasePart?
+			if ltrim then
+				defaultLintelColors[i] = ltrim.Color
+			end
+			local ol = BaseService.GetHeaderLabels(b)
+			if ol then
+				defaultOwnerLabelColors[i] = ol.TextColor3
 			end
 		end
-	end)
+	end
 end
 
 return BaseService

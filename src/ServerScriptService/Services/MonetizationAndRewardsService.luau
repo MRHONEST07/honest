@@ -18,8 +18,7 @@ local CarryAndHatchService = require(script.Parent.CarryAndHatchService)
 local ShieldAndRaidService = require(script.Parent.ShieldAndRaidService)
 local RelicSpawnerService = require(script.Parent.RelicSpawnerService)
 local GlobalEventService = require(script.Parent.GlobalEventService)
-local CurrencyAnalytics = require(SSS.Analytics.Currency)
-local CustomAnalytics = require(SSS.Analytics.Custom)
+local Analytics = require(SSS:WaitForChild("Analytics"))
 
 local MonetizationAndRewardsService = {}
 
@@ -40,7 +39,7 @@ local function grantGamePassPerk(player: Player, passKey: string)
 			RelicId = "r_plasma_cube",
 			Mutations = {"Neon"},
 		})
-		CurrencyAnalytics.LogSource(player, "Coins", 1500, prof.Coins, Enum.AnalyticsEconomyTransactionType.IAP.Name, "StarterPack")
+		Analytics.LogSource(player, "Coins", 1500, prof.Coins, Enum.AnalyticsEconomyTransactionType.IAP.Name, "StarterPack")
 	elseif passKey == "VIP" then
 		prof.FreeSpins += 1
 	end
@@ -79,6 +78,7 @@ local function fulfillDevProduct(player: Player, productKey: string): boolean
 
 	elseif productKey == "ServerLuck2x" then
 		RelicSpawnerService.SetServerLuck(2.0, 900)
+		GlobalEventService.BroadcastState()
 		DataProfileService.Broadcast("THANK YOU " .. player.DisplayName .. "! SERVER 2x LUCK ACTIVE FOR 15 MINUTES!", "Secret", 6)
 		return true
 
@@ -155,10 +155,7 @@ local function applyRewardPayload(player: Player, prof: DataProfileService.Playe
 	if reward.Type == "Coins" then
 		prof.Coins += reward.Amount
 		prof.TotalEarned += reward.Amount
-		CurrencyAnalytics.LogSource(player, "Coins", reward.Amount, prof.Coins, Enum.AnalyticsEconomyTransactionType.TimedReward.Name, txSource)
-	elseif reward.Type == "Scrap" then
-		prof.Scrap += reward.Amount
-		CurrencyAnalytics.LogSource(player, "AbyssScrap", reward.Amount, prof.Scrap, Enum.AnalyticsEconomyTransactionType.TimedReward.Name, txSource)
+		Analytics.LogSource(player, "Coins", reward.Amount, prof.Coins, Enum.AnalyticsEconomyTransactionType.TimedReward.Name, txSource)
 	elseif reward.Type == "LuckBoost" then
 		prof.LuckBoostUntil = math.max(now, prof.LuckBoostUntil) + reward.Amount
 	elseif reward.Type == "Relic" and reward.RelicId then
@@ -195,7 +192,7 @@ function MonetizationAndRewardsService.HandleClaimDaily(player: Player)
 		DataProfileService.Notify(player, string.format("DAY %d REWARD CLAIMED: %s!", prof.DailyStreak, reward.Label), "Success", 4.5)
 	end
 
-	CustomAnalytics.Log(player, "DailyLoginClaimed", prof.DailyStreak)
+	Analytics.LogCustom(player, "DailyLoginClaimed", prof.DailyStreak)
 	DataProfileService.SyncClient(player)
 end
 
@@ -278,7 +275,7 @@ function MonetizationAndRewardsService.HandleProcessReceipt(receiptInfo: any): E
 			processingReceipts[purchaseId] = nil
 			if saved then
 				unpersistedReceipts[purchaseId] = nil
-				CustomAnalytics.Log(player, "DevProductPurchased", def.PriceRobux, "Product - " .. prodKey)
+				Analytics.LogCustom(player, "DevProductPurchased", def.PriceRobux, "Product - " .. prodKey)
 				return Enum.ProductPurchaseDecision.PurchaseGranted
 			end
 

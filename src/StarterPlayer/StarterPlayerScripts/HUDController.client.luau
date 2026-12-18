@@ -40,20 +40,21 @@ end
 local clientBus = existingBus :: BindableEvent
 
 local state: any = {
-	Coins = 0, Scrap = 0, IncomePerSec = 0, RebirthLevel = 0, FusionPity = 0,
+	Coins = 0, IncomePerSec = 0, RebirthLevel = 0,
 	SpeedTrainXP = 0, SpeedTrainRequired = 10,
 	OnboardingStep = 1, Upgrades = {}, Pedestals = {}, Inventory = {}, Index = {}, IndexCount = 0,
 	OwnedPasses = {}, LuckBoostRemaining = 0, DailyStreak = 0, CanClaimDaily = true,
 	SessionPlaySeconds = 0, FreeSpins = 1, BaseIndex = 0, FriendCount = 0,
 	ShieldRemaining = 0, NewbieRemaining = 300, PolicyRestrictedRandom = false, IsStudio = false,
 }
-local marketState: any = {HotList = {}, RefreshRemaining = 900, Frenzy2x = false, Auction = nil}
-local eventState: any = {ActiveId = nil, ActiveName = nil, ActiveRemaining = 0, NextIn = 240, ServerLuck = 1}
+local marketState: any = {HotList = {}, RefreshAt = 0, RefreshRemaining = 900}
+local eventState: any = {ActiveId = nil, ActiveName = nil, EndsAt = 0, NextEventAt = 0, ServerLuck = 1}
 local dayNightState: any = {IsNight = false, DayNumber = 1, Remaining = 120}
 local preferredInputMode = "Keyboard"
 local activePanelName: string? = nil
 local activeUpgradeCategory = "Mobility"
 local gadgetCooldownUntil: {[string]: number} = {}
+local isCarryingStolen = false
 
 local oldGui = playerGui:FindFirstChild("AbyssStealHUD")
 if oldGui then oldGui:Destroy() end
@@ -75,16 +76,15 @@ topBar.BackgroundTransparency = 1
 topBar.Parent = gui
 
 local currencyPill = Instance.new("Frame")
-currencyPill.Size = UDim2.new(0, 360, 1, 0)
+currencyPill.Size = UDim2.new(0, 290, 1, 0)
 currencyPill.BackgroundColor3 = C.DARK_BG
 currencyPill.BackgroundTransparency = 0.04
 currencyPill.Parent = topBar
 UIKit.StyleCard(currencyPill, C.OUTLINE, 16)
 
-local cashLbl = UIKit.MakeLabel(currencyPill, "$0", UDim2.new(0.38, 0, 0.56, 0), UDim2.new(0.03, 0, 0.06, 0), C.EMERALD, {AlignLeft = true})
-local incomeLbl = UIKit.MakeLabel(currencyPill, "+$0/s", UDim2.new(0.38, 0, 0.36, 0), UDim2.new(0.03, 0, 0.60, 0), C.CYAN, {AlignLeft = true, Bold = false})
-local scrapLbl = UIKit.MakeLabel(currencyPill, "SCRAP: 0", UDim2.new(0.32, 0, 0.54, 0), UDim2.new(0.42, 0, 0.22, 0), C.MAGENTA)
-local friendLbl = UIKit.MakeLabel(currencyPill, "SPD 0 • R0", UDim2.new(0.24, 0, 0.54, 0), UDim2.new(0.75, 0, 0.22, 0), C.GOLD)
+local cashLbl = UIKit.MakeLabel(currencyPill, "$0", UDim2.new(0.58, 0, 0.56, 0), UDim2.new(0.04, 0, 0.06, 0), C.EMERALD, {AlignLeft = true})
+local incomeLbl = UIKit.MakeLabel(currencyPill, "+$0/s", UDim2.new(0.58, 0, 0.36, 0), UDim2.new(0.04, 0, 0.60, 0), C.CYAN, {AlignLeft = true, Bold = false})
+local friendLbl = UIKit.MakeLabel(currencyPill, "SPD 0 | R0", UDim2.new(0.36, 0, 0.54, 0), UDim2.new(0.62, 0, 0.22, 0), C.GOLD)
 
 local centerPill = Instance.new("Frame")
 centerPill.AnchorPoint = Vector2.new(0.5, 0)
@@ -240,7 +240,7 @@ end
 local bottomBar = Instance.new("Frame")
 bottomBar.Name = "BottomHotbar"
 bottomBar.AnchorPoint = Vector2.new(0.5, 1)
-bottomBar.Size = UDim2.new(0, 680, 0, 74)
+bottomBar.Size = UDim2.new(0, 430, 0, 74)
 bottomBar.Position = UDim2.new(0.5, 0, 1, -12)
 bottomBar.BackgroundTransparency = 1
 bottomBar.Parent = gui
@@ -254,11 +254,8 @@ hotLayout.Parent = bottomBar
 
 local HOTBAR_GADGETS = {
 	{Id = "StunBaton", Key = "1", Label = "STUN", Color = C.CYAN},
-	{Id = "TripwireTrap", Key = "2", Label = "TRAP", Color = C.MAGENTA},
-	{Id = "HoloDecoy", Key = "3", Label = "DECOY", Color = Color3.fromRGB(115, 225, 255)},
-	{Id = "RecallBeacon", Key = "4", Label = "RECALL", Color = C.EMERALD},
-	{Id = "OpticalCloak", Key = "5", Label = "CLOAK", Color = Color3.fromRGB(185, 120, 255)},
-	{Id = "QuantumGrapple", Key = "6", Label = "GRAPPLE", Color = C.GOLD},
+	{Id = "OpticalCloak", Key = "2", Label = "CLOAK", Color = Color3.fromRGB(185, 120, 255)},
+	{Id = "QuantumGrapple", Key = "3", Label = "GRAPPLE", Color = C.GOLD},
 }
 
 local gadgetCards: {[string]: {Btn: TextButton, Sub: TextLabel, KeyBadge: TextLabel}} = {}
@@ -273,7 +270,7 @@ for _, g in HOTBAR_GADGETS do
 		local cam = workspace.CurrentCamera
 		UseGadget:FireServer(g.Id, cam and cam.CFrame.LookVector or Vector3.new(0, 0, -1))
 		local lv = (state.Upgrades and state.Upgrades[g.Id]) or 0
-		if lv >= 1 and os.clock() >= (gadgetCooldownUntil[g.Id] or 0) then
+		if not isCarryingStolen and lv >= 1 and os.clock() >= (gadgetCooldownUntil[g.Id] or 0) then
 			gadgetCooldownUntil[g.Id] = os.clock() + UpgradeConfig.GetGadgetCooldown(g.Id, lv)
 		end
 	end)
@@ -360,7 +357,7 @@ UIKit.StyleCard(revealCard, C.GOLD, 18)
 
 UIKit.MakeLabel(revealCard, "DE-RUST COMPLETE!", UDim2.new(0.92, 0, 0.22, 0), UDim2.new(0.04, 0, 0.06, 0), C.CYAN, {ZIndex = 31})
 local revName = UIKit.MakeLabel(revealCard, "Cyber Pulse Egg", UDim2.new(0.92, 0, 0.30, 0), UDim2.new(0.04, 0, 0.28, 0), C.GOLD, {ZIndex = 31})
-local revMut = UIKit.MakeLabel(revealCard, "[Neon]  •  +$15/s", UDim2.new(0.92, 0, 0.22, 0), UDim2.new(0.04, 0, 0.58, 0), C.EMERALD, {ZIndex = 31})
+local revMut = UIKit.MakeLabel(revealCard, "[Neon]  |  +$15/s", UDim2.new(0.92, 0, 0.22, 0), UDim2.new(0.04, 0, 0.58, 0), C.EMERALD, {ZIndex = 31})
 local revFooter = UIKit.MakeLabel(revealCard, "Auto-placed on Pedestal #1! Step on the green pad!", UDim2.new(0.92, 0, 0.16, 0), UDim2.new(0.04, 0, 0.80, 0), C.WHITE, {Bold = false, ZIndex = 31})
 
 local rescueCard = Instance.new("Frame")
@@ -410,9 +407,8 @@ local STEP_HINTS = {
 local function refreshHUD()
 	cashLbl.Text = FormatUtil.Cash(state.Coins or 0)
 	incomeLbl.Text = "+" .. FormatUtil.Cash(state.IncomePerSec or 0) .. "/s"
-	scrapLbl.Text = "SCRAP: " .. FormatUtil.Number(state.Scrap or 0)
 	local spdLv = (state.Upgrades and state.Upgrades.Speed) or 0
-	friendLbl.Text = string.format("SPD %d • R%d", spdLv, state.RebirthLevel or 0)
+	friendLbl.Text = string.format("SPD %d | R%d", spdLv, state.RebirthLevel or 0)
 
 	if (state.NewbieRemaining or 0) > 0 then
 		shieldStatusLbl.Text = "NEWBIE: " .. FormatUtil.Time(state.NewbieRemaining)
@@ -429,14 +425,19 @@ local function refreshHUD()
 		local card = gadgetCards[g.Id]
 		if card then
 			local lv = (state.Upgrades and state.Upgrades[g.Id]) or 0
-			card.Sub.Text = lv >= 1 and ("LV." .. lv .. " READY") or "LOCKED"
-			card.Sub.TextColor3 = lv >= 1 and C.EMERALD or Color3.fromRGB(150, 160, 185)
+			if isCarryingStolen then
+				card.Sub.Text = "HEIST LOCK"
+				card.Sub.TextColor3 = C.CRIMSON
+			else
+				card.Sub.Text = lv >= 1 and ("LV." .. lv .. " READY") or "LOCKED"
+				card.Sub.TextColor3 = lv >= 1 and C.EMERALD or Color3.fromRGB(150, 160, 185)
+			end
 			card.KeyBadge.Text = preferredInputMode == "Touch" and "TAP" or ("[" .. g.Key .. "]")
 		end
 	end
 
 	fuelFrame.Visible = ((state.Upgrades and state.Upgrades.Jetpack) or 0) >= 1
-	guideSubLbl.Text = STEP_HINTS[state.OnboardingStep or 1] or "RAID, AUCTION, FUSE & ASCEND!"
+	guideSubLbl.Text = STEP_HINTS[state.OnboardingStep or 1] or "RAID, FUSE, SELL HOT & ASCEND!"
 	renderActiveModal()
 end
 
@@ -457,8 +458,9 @@ MarketSync.OnClientEvent:Connect(function(snap: any)
 end)
 
 local function refreshTopCenterBanner()
-	if eventState.ActiveName then
-		eventTitleLbl.Text = string.format("%s - %s", eventState.ActiveName, FormatUtil.Time(eventState.ActiveRemaining or 0))
+	local meteorRem = math.max(0, (eventState.EndsAt or 0) - workspace:GetServerTimeNow())
+	if eventState.ActiveName and meteorRem > 0 then
+		eventTitleLbl.Text = string.format("%s (COSMIC/DM BOOST!) - %s", eventState.ActiveName, FormatUtil.Time(meteorRem))
 		eventTitleLbl.TextColor3 = C.MAGENTA
 	elseif dayNightState.IsNight then
 		eventTitleLbl.Text = string.format("NIGHT LOCKDOWN (RESTOCKING) - %s", FormatUtil.Time(dayNightState.Remaining or 0))
@@ -469,6 +471,15 @@ local function refreshTopCenterBanner()
 		eventTitleLbl.TextColor3 = C.GOLD
 	end
 end
+
+task.spawn(function()
+	while true do
+		task.wait(1)
+		if eventState.ActiveName and (eventState.EndsAt or 0) > workspace:GetServerTimeNow() then
+			refreshTopCenterBanner()
+		end
+	end
+end)
 
 GlobalEventSync.OnClientEvent:Connect(function(ev: any)
 	if typeof(ev) ~= "table" then return end
@@ -487,6 +498,9 @@ clientBus.Event:Connect(function(cmd: string, a: any)
 		if typeof(a) == "string" then openPanel(a) end
 	elseif cmd == "CarriedCountChanged" then
 		dropQuickBtn.Visible = (tonumber(a) or 0) > 0
+	elseif cmd == "CarryingStolenChanged" then
+		isCarryingStolen = (a == true)
+		refreshHUD()
 	elseif cmd == "PreferredInputChanged" then
 		preferredInputMode = tostring(a)
 		refreshHUD()
@@ -498,7 +512,7 @@ clientBus.Event:Connect(function(cmd: string, a: any)
 		local rCol = GameConfig.RarityColors[a.Rarity] or C.CYAN
 		revName.Text = tostring(a.RelicName) .. " (" .. tostring(a.Rarity) .. ")"
 		revName.TextColor3 = rCol
-		revMut.Text = string.format("%s  •  +%s/s", tostring(a.Mutations or ""), FormatUtil.Cash(tonumber(a.Income) or 0))
+		revMut.Text = string.format("%s  |  +%s/s", tostring(a.Mutations or ""), FormatUtil.Cash(tonumber(a.Income) or 0))
 		revFooter.Text = (tonumber(a.AutoPlacedSlot) or 0) > 0
 			and ("Auto-placed on Pedestal #" .. tostring(a.AutoPlacedSlot) .. "! Step on the green pad!")
 			or "Added to Inventory! Open Black Market or place on a Pedestal!"
@@ -515,13 +529,20 @@ RunService.RenderStepped:Connect(function()
 		local card = gadgetCards[g.Id]
 		local lv = (state.Upgrades and state.Upgrades[g.Id]) or 0
 		if card and lv >= 1 then
-			local rem = (gadgetCooldownUntil[g.Id] or 0) - now
-			if rem > 0.05 then
-				card.Sub.Text = string.format("CD %.1fs", rem)
-				card.Sub.TextColor3 = C.GOLD
-			elseif card.Sub.Text ~= ("LV." .. lv .. " READY") then
-				card.Sub.Text = "LV." .. lv .. " READY"
-				card.Sub.TextColor3 = C.EMERALD
+			if isCarryingStolen then
+				if card.Sub.Text ~= "HEIST LOCK" then
+					card.Sub.Text = "HEIST LOCK"
+					card.Sub.TextColor3 = C.CRIMSON
+				end
+			else
+				local rem = (gadgetCooldownUntil[g.Id] or 0) - now
+				if rem > 0.05 then
+					card.Sub.Text = string.format("CD %.1fs", rem)
+					card.Sub.TextColor3 = C.GOLD
+				elseif card.Sub.Text ~= ("LV." .. lv .. " READY") then
+					card.Sub.Text = "LV." .. lv .. " READY"
+					card.Sub.TextColor3 = C.EMERALD
+				end
 			end
 		end
 	end

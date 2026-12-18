@@ -18,7 +18,7 @@ local RelicConfig = {}
 RelicConfig.SeriesList = {"Cyber", "Plasma", "Mecha", "Void", "Astral"}
 
 RelicConfig.Relics = {
-	-- COMMON (10) — WeightSlow 5%
+	-- COMMON (10) - WeightSlow 5%
 	{Id="c_neon_cell", Name="Sky Candy Egg", Rarity="Common", Series="Cyber", BaseIncome=4, BaseValue=45, WeightSlow=0.05, ModelKey="CyberEgg", Color=Color3.fromRGB(115, 200, 255)},
 	{Id="c_spotted_dino", Name="Spotted Dino Egg", Rarity="Common", Series="Mecha", BaseIncome=5, BaseValue=52, WeightSlow=0.05, ModelKey="SpottedDinoEgg", Color=Color3.fromRGB(78, 212, 118)},
 	{Id="c_pastel_bunny", Name="Pastel Bunny Egg", Rarity="Common", Series="Astral", BaseIncome=5, BaseValue=58, WeightSlow=0.05, ModelKey="BunnyEgg", Color=Color3.fromRGB(255, 172, 212)},
@@ -30,7 +30,7 @@ RelicConfig.Relics = {
 	{Id="c_holo_prism", Name="Mint Crystal Blade", Rarity="Common", Series="Cyber", BaseIncome=8, BaseValue=85, WeightSlow=0.05, ModelKey="CrystalSword", Color=Color3.fromRGB(82, 224, 182)},
 	{Id="c_void_pebble", Name="Lilac Idol Figurine", Rarity="Common", Series="Void", BaseIncome=8, BaseValue=95, WeightSlow=0.05, ModelKey="VoidIdol", Color=Color3.fromRGB(178, 146, 242)},
 
-	-- RARE (10) — WeightSlow 8% (Starter guaranteed Rare + Neon = 10 * 1.5 = +15/s!)
+	-- RARE (10) - WeightSlow 8% (Starter guaranteed Rare + Neon = 10 * 1.5 = +15/s!)
 	{Id="r_cyber_egg", Name="Sky Pulse Egg", Rarity="Rare", Series="Cyber", BaseIncome=10, BaseValue=150, WeightSlow=0.08, ModelKey="CyberEgg", Color=Color3.fromRGB(62, 188, 255)},
 	{Id="r_sky_bunny", Name="Cloud Bunny Egg", Rarity="Rare", Series="Astral", BaseIncome=12, BaseValue=185, WeightSlow=0.08, ModelKey="BunnyEgg", Color=Color3.fromRGB(98, 212, 255)},
 	{Id="r_plasma_cube", Name="Cryo Toy Cube", Rarity="Rare", Series="Plasma", BaseIncome=14, BaseValue=210, WeightSlow=0.08, ModelKey="QuantumCube", Color=Color3.fromRGB(62, 228, 184)},
@@ -42,7 +42,7 @@ RelicConfig.Relics = {
 	{Id="r_neon_tiara", Name="Candy Spark Crown", Rarity="Rare", Series="Cyber", BaseIncome=28, BaseValue=395, WeightSlow=0.08, ModelKey="PlasmaCrown", Color=Color3.fromRGB(76, 198, 255)},
 	{Id="r_rift_spark", Name="Berry Dino Egg", Rarity="Rare", Series="Void", BaseIncome=32, BaseValue=460, WeightSlow=0.08, ModelKey="SpottedDinoEgg", Color=Color3.fromRGB(168, 118, 255)},
 
-	-- EPIC (10) — WeightSlow 12% (Eligible for Black Market Auction!)
+	-- EPIC (10) - WeightSlow 12%
 	{Id="e_synth_crown", Name="Royal Bubble Crown", Rarity="Epic", Series="Cyber", BaseIncome=65, BaseValue=1100, WeightSlow=0.12, ModelKey="PlasmaCrown", Color=Color3.fromRGB(185, 92, 255)},
 	{Id="e_diamond_cup", Name="Diamond Victory Cup", Rarity="Epic", Series="Astral", BaseIncome=78, BaseValue=1320, WeightSlow=0.12, ModelKey="DiamondTrophy", Color=Color3.fromRGB(82, 206, 255)},
 	{Id="e_rad_reactor", Name="Solar Gyro Core", Rarity="Epic", Series="Plasma", BaseIncome=90, BaseValue=1550, WeightSlow=0.12, ModelKey="StarReactor", Color=Color3.fromRGB(165, 108, 255)},
@@ -54,7 +54,7 @@ RelicConfig.Relics = {
 	{Id="e_nebula_egg", Name="Magic Bunny Egg", Rarity="Epic", Series="Astral", BaseIncome=190, BaseValue=3250, WeightSlow=0.12, ModelKey="BunnyEgg", Color=Color3.fromRGB(228, 102, 255)},
 	{Id="e_hyper_crest", Name="Winged Hyper Egg", Rarity="Epic", Series="Cyber", BaseIncome=220, BaseValue=3800, WeightSlow=0.12, ModelKey="AbyssDragonCore", Color=Color3.fromRGB(202, 82, 255)},
 
-	-- LEGENDARY (8) — WeightSlow 16%
+	-- LEGENDARY (8) - WeightSlow 16%
 	{Id="l_solar_crown", Name="Solaris Gold Crown", Rarity="Legendary", Series="Astral", BaseIncome=420, BaseValue=8500, WeightSlow=0.16, ModelKey="PlasmaCrown", Color=Color3.fromRGB(255, 200, 48)},
 	{Id="l_dragon_dino", Name="Golden Dino Egg", Rarity="Legendary", Series="Plasma", BaseIncome=500, BaseValue=10200, WeightSlow=0.16, ModelKey="SpottedDinoEgg", Color=Color3.fromRGB(255, 178, 42)},
 	{Id="l_omega_core", Name="Omega Sun Egg", Rarity="Legendary", Series="Plasma", BaseIncome=580, BaseValue=11800, WeightSlow=0.16, ModelKey="CyberEgg", Color=Color3.fromRGB(255, 168, 38)},
@@ -64,7 +64,7 @@ RelicConfig.Relics = {
 	{Id="l_chrono_ring", Name="Chrono Astrolabe", Rarity="Legendary", Series="Astral", BaseIncome=980, BaseValue=20500, WeightSlow=0.16, ModelKey="StarReactor", Color=Color3.fromRGB(255, 184, 48)},
 	{Id="l_void_cube", Name="Singularity Chest", Rarity="Legendary", Series="Void", BaseIncome=1180, BaseValue=25000, WeightSlow=0.16, ModelKey="TreasureChest", Color=Color3.fromRGB(255, 152, 42)},
 
-	-- MYTHIC (7) — WeightSlow 20% (Server-wide Banner!)
+	-- MYTHIC (7) - WeightSlow 20% (Server-wide Banner!)
 	{Id="m_abyss_wyrm", Name="Dragon Wing Egg", Rarity="Mythic", Series="Void", BaseIncome=2400, BaseValue=55000, WeightSlow=0.20, ModelKey="AbyssDragonCore", Color=Color3.fromRGB(255, 82, 112)},
 	{Id="m_rainbow_star", Name="Rainbow Star Egg", Rarity="Mythic", Series="Astral", BaseIncome=2900, BaseValue=68000, WeightSlow=0.20, ModelKey="RainbowStarEgg", Color=Color3.fromRGB(255, 208, 64)},
 	{Id="m_nova_crown", Name="Supernova Diadem", Rarity="Mythic", Series="Astral", BaseIncome=3400, BaseValue=79000, WeightSlow=0.20, ModelKey="PlasmaCrown", Color=Color3.fromRGB(255, 96, 78)},
@@ -73,7 +73,7 @@ RelicConfig.Relics = {
 	{Id="m_emperor_chest", Name="Emperor Gold Vault", Rarity="Mythic", Series="Mecha", BaseIncome=5100, BaseValue=120000, WeightSlow=0.20, ModelKey="TreasureChest", Color=Color3.fromRGB(255, 92, 68)},
 	{Id="m_crimson_egg", Name="Crimson Hero Blade", Rarity="Mythic", Series="Plasma", BaseIncome=5800, BaseValue=138000, WeightSlow=0.20, ModelKey="CrystalSword", Color=Color3.fromRGB(255, 72, 92)},
 
-	-- SECRET (5) — WeightSlow 25% (Global Celebration Sky + Server Announcement!)
+	-- SECRET (5) - WeightSlow 25% (Global Celebration Sky + Server Announcement!)
 	{Id="s_celestial_dragon", Name="Celestial Dragon Sovereign", Rarity="Secret", Series="Astral", BaseIncome=12500, BaseValue=320000, WeightSlow=0.25, ModelKey="AbyssDragonCore", Color=Color3.fromRGB(62, 236, 214)},
 	{Id="s_omega_duck", Name="Omega Rainbow Duck Egg", Rarity="Secret", Series="Plasma", BaseIncome=15500, BaseValue=400000, WeightSlow=0.25, ModelKey="GoldenDuckEgg", Color=Color3.fromRGB(255, 224, 68)},
 	{Id="s_infinity_crown", Name="Infinity Toy Crown", Rarity="Secret", Series="Cyber", BaseIncome=18500, BaseValue=490000, WeightSlow=0.25, ModelKey="PlasmaCrown", Color=Color3.fromRGB(255, 108, 236)},

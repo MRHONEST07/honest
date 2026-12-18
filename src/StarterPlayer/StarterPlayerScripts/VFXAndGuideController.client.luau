@@ -13,7 +13,6 @@ local Remotes = RS:WaitForChild("Remotes")
 local VFXEvent = Remotes:WaitForChild("VFXEvent") :: RemoteEvent
 local FloatingCash = Remotes:WaitForChild("FloatingCash") :: RemoteEvent
 local OnboardingSync = Remotes:WaitForChild("OnboardingSync") :: RemoteEvent
-local BaseTurretBeam = Remotes:WaitForChild("BaseTurretBeam") :: RemoteEvent
 
 local existingBus = player:FindFirstChild("ClientBus")
 if not existingBus then
@@ -303,10 +302,6 @@ local function spawnQuickBeam(p1: Vector3, p2: Vector3, color: Color3, duration:
 	Debris:AddItem(part, duration + 0.05)
 end
 
-BaseTurretBeam.OnClientEvent:Connect(function(fromPos: Vector3, toPos: Vector3, color: Color3)
-	spawnQuickBeam(fromPos, toPos, color, 0.35, 0.5)
-end)
-
 -- === SHOCKWAVE RING HELPER ===
 local function spawnBurstRing(center: Vector3, maxRadius: number, color: Color3, dur: number)
 	local ring = Instance.new("Part")
@@ -378,6 +373,69 @@ local function getPlayerPos(): Vector3?
 	return root and root.Position or nil
 end
 
+local function showRaidTrackerOnThief(thiefUserId: number)
+	local thief = Players:GetPlayerByUserId(thiefUserId)
+	local myRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local tChar = thief and thief.Character
+	local tRoot = tChar and tChar:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if not tChar or not tRoot then return end
+
+	local oldHl = tChar:FindFirstChild("RaidAlertHighlight")
+	if oldHl then oldHl:Destroy() end
+	local hl = Instance.new("Highlight")
+	hl.Name = "RaidAlertHighlight"
+	hl.FillColor = Color3.fromRGB(255, 45, 75)
+	hl.FillTransparency = 0.45
+	hl.OutlineColor = Color3.fromRGB(255, 220, 60)
+	hl.OutlineTransparency = 0
+	hl.Parent = tChar
+
+	local beam: Beam? = nil
+	local a0: Attachment? = nil
+	local a1: Attachment? = nil
+	if myRoot then
+		a0 = Instance.new("Attachment")
+		a0.Name = "RaidTrackStart"
+		a0.Parent = myRoot
+		a1 = Instance.new("Attachment")
+		a1.Name = "RaidTrackEnd"
+		a1.Parent = tRoot
+		beam = Instance.new("Beam")
+		beam.Name = "RaidAlertBeam"
+		beam.Attachment0 = a0
+		beam.Attachment1 = a1
+		beam.Width0 = 0.75
+		beam.Width1 = 1.1
+		beam.FaceCamera = true
+		beam.TextureSpeed = 3.0
+		beam.Color = ColorSequence.new(Color3.fromRGB(255, 55, 85), Color3.fromRGB(255, 215, 65))
+		beam.Parent = tChar
+	end
+
+	local cleaned = false
+	local function cleanup()
+		if cleaned then return end
+		cleaned = true
+		if hl.Parent then hl:Destroy() end
+		if beam and beam.Parent then beam:Destroy() end
+		if a0 and a0.Parent then a0:Destroy() end
+		if a1 and a1.Parent then a1:Destroy() end
+	end
+
+	local attrConn: RBXScriptConnection?
+	attrConn = tRoot:GetAttributeChangedSignal("CarryingStolen"):Connect(function()
+		if tRoot:GetAttribute("CarryingStolen") ~= true then
+			if attrConn then attrConn:Disconnect() end
+			cleanup()
+		end
+	end)
+
+	task.delay(15, function()
+		if attrConn and attrConn.Connected then attrConn:Disconnect() end
+		cleanup()
+	end)
+end
+
 -- === VFX EVENT DISPATCHER ===
 VFXEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any)
 	if kind == "OpenPanel" and clientBus then
@@ -406,19 +464,14 @@ VFXEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any)
 	elseif kind == "StunHit" and typeof(arg1) == "Vector3" then
 		spawnBurstRing(arg1, 12, Color3.fromRGB(255, 235, 60), 0.5)
 		spawnFloatingText(arg1 + Vector3.new(0, 4, 0), "ZAPPED!", Color3.fromRGB(0, 245, 255))
-	elseif kind == "TrapSprung" and typeof(arg1) == "Vector3" then
-		spawnBurstRing(arg1, 14, Color3.fromRGB(255, 55, 175), 0.65)
-		spawnFloatingText(arg1 + Vector3.new(0, 4, 0), "BOING!", Color3.fromRGB(255, 70, 190))
 	elseif kind == "GrappleZip" and typeof(arg1) == "Vector3" and typeof(arg2) == "Vector3" then
 		spawnQuickBeam(arg1, arg2, Color3.fromRGB(0, 255, 235), 0.45, 0.45)
-	elseif kind == "RecallChannel" and typeof(arg1) == "Vector3" then
-		spawnBurstRing(arg1, 10, Color3.fromRGB(0, 245, 255), 2.4)
-	elseif kind == "RecallComplete" then
-		local pos = getPlayerPos()
-		if pos then spawnBurstRing(pos, 14, Color3.fromRGB(0, 245, 255), 0.7) end
-	elseif kind == "RecallInterrupted" then
-		local pos = getPlayerPos()
-		if pos then spawnFloatingText(pos + Vector3.new(0, 4, 0), "INTERRUPTED!", Color3.fromRGB(255, 75, 85)) end
+	elseif kind == "RaidAlert" and typeof(arg1) == "number" then
+		showRaidTrackerOnThief(arg1)
+	elseif kind == "StolenRelicReturned" and typeof(arg1) == "Vector3" and typeof(arg2) == "Vector3" then
+		spawnQuickBeam(arg1, arg2, Color3.fromRGB(255, 215, 65), 0.7, 0.9)
+		spawnBurstRing(arg2 + Vector3.new(0, 1.5, 0), 14, Color3.fromRGB(60, 255, 145), 0.7)
+		spawnFloatingText(arg1 + Vector3.new(0, 4.5, 0), "LOOT RETURNED!", Color3.fromRGB(255, 215, 65))
 	elseif kind == "ShieldLocked" and typeof(arg1) == "Vector3" then
 		spawnBurstRing(arg1, 14, Color3.fromRGB(45, 255, 145), 0.6)
 	elseif kind == "JumpPadBoost" and typeof(arg1) == "Vector3" then

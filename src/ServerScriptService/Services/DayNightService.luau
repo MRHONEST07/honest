@@ -74,7 +74,7 @@ local function pushOutIfInLootZones(notify: boolean)
 			root.AssemblyLinearVelocity = Vector3.zero
 			if notify and (now - (lastBounceWarn[p.UserId] or 0)) > 2.5 then
 				lastBounceWarn[p.UserId] = now
-				DataProfileService.Notify(p, "NIGHTTIME LOCKDOWN! Cannot enter steal zones — zones are restocking!", "Info", 3.5)
+				DataProfileService.Notify(p, "NIGHTTIME LOCKDOWN! Cannot enter steal zones - zones are restocking!", "Info", 3.5)
 			end
 		end
 	end
@@ -99,7 +99,7 @@ function DayNightService.SetNight(enterNight: boolean)
 		DayNightService.ApplyCurrentLighting(1.5)
 
 		pushOutIfInLootZones(false)
-		DataProfileService.Broadcast(string.format("NIGHTFALL! Steal zones LOCKED for %ds — Restocking fresh eggs & treasures! Train, sell & upgrade at base!", NIGHT_DURATION), "Banner", 4.5)
+		DataProfileService.Broadcast(string.format("NIGHTFALL! Steal zones LOCKED for %ds - Restocking fresh eggs & treasures! Train, sell & upgrade at base!", NIGHT_DURATION), "Banner", 4.5)
 
 		task.delay(2.0, function()
 			if isNight then
@@ -120,7 +120,7 @@ function DayNightService.SetNight(enterNight: boolean)
 
 		DayNightService.ApplyCurrentLighting(1.5)
 
-		DataProfileService.Broadcast(string.format("DAY #%d DAWN! All 4 zones RESTOCKED with fresh eggs & items — GO STEAL!", dayNumber), "Success", 5.5)
+		DataProfileService.Broadcast(string.format("DAY #%d DAWN! All 4 zones RESTOCKED with fresh eggs & items - GO STEAL!", dayNumber), "Success", 5.5)
 	end
 
 	broadcastState()

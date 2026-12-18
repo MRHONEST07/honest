@@ -92,17 +92,15 @@ AudioConfig.VFXToCue = {
 	HazardHit = "ImpactHit",
 	StunSwing = "SwishAction",
 	StunHit = "ImpactHit",
-	TrapSprung = "SpringBoing",
 	GrappleZip = "SwishAction",
-	RecallChannel = "SwishAction",
-	RecallComplete = "RewardChime",
-	RecallInterrupted = "ImpactHit",
 	ShieldLocked = "RewardChime",
 	JumpPadBoost = "SpringBoing",
 	UpgradeBought = "UpgradeBought",
 	FusionComplete = "DeRustComplete",
 	SpinResult = "RewardChime",
 	RebirthBurst = "EpicFanfare",
+	RaidAlert = "ImpactHit",
+	StolenRelicReturned = "RewardChime",
 } :: {[string]: string}
 
 return AudioConfig

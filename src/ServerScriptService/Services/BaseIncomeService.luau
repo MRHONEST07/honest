@@ -9,12 +9,11 @@ local SSS = game:GetService("ServerScriptService")
 local FormatUtil = require(RS.Shared.FormatUtil)
 local DataProfileService = require(script.Parent.DataProfileService)
 local BaseService = require(script.Parent.BaseService)
-local CurrencyAnalytics = require(SSS.Analytics.Currency)
-local OnboardingAnalytics = require(SSS.Analytics.Onboarding)
+local Analytics = require(SSS:WaitForChild("Analytics"))
 
 local BaseIncomeService = {}
 
-local padCooldown: {[string]: number} = {}
+local padCooldown: {[number]: {[number]: number}} = {}
 
 local function collectSlot(player: Player, base: Model, slotIndex: number, silentIfZero: boolean?)
 	local prof = DataProfileService.GetProfile(player)
@@ -43,11 +42,11 @@ local function collectSlot(player: Player, base: Model, slotIndex: number, silen
 		fc:FireClient(player, pad.Position + Vector3.new(0, 2.5, 0), "+" .. FormatUtil.Cash(amount))
 	end
 
-	CurrencyAnalytics.LogSource(player, "Coins", amount, prof.Coins, Enum.AnalyticsEconomyTransactionType.Gameplay.Name, "PedestalCollect")
+	Analytics.LogSource(player, "Coins", amount, prof.Coins, Enum.AnalyticsEconomyTransactionType.Gameplay.Name, "PedestalCollect")
 
 	if prof.OnboardingStep < 5 then
 		prof.OnboardingStep = 5
-		OnboardingAnalytics.LogStep(player, 5)
+		Analytics.LogOnboardingStep(player, 5)
 		local ob = RS.Remotes:FindFirstChild("OnboardingSync") :: RemoteEvent?
 		if ob then ob:FireClient(player, 5, BaseService.GetPlayerBaseIndex(player)) end
 	end
@@ -129,16 +128,24 @@ function BaseIncomeService.Start()
 						local player = char and Players:GetPlayerFromCharacter(char)
 						if not player then return end
 						if base:GetAttribute("OwnerUserId") ~= player.UserId then return end
-						local cdKey = player.UserId .. "_" .. slot
+						local userCooldowns = padCooldown[player.UserId]
+						if not userCooldowns then
+							userCooldowns = {}
+							padCooldown[player.UserId] = userCooldowns
+						end
 						local now = workspace:GetServerTimeNow()
-						if (now - (padCooldown[cdKey] or 0)) < 0.45 then return end
-						padCooldown[cdKey] = now
+						if (now - (userCooldowns[slot] or 0)) < 0.45 then return end
+						userCooldowns[slot] = now
 						collectSlot(player, base :: Model, slot, true)
 					end)
 				end
 			end
 		end
 	end
+
+	Players.PlayerRemoving:Connect(function(player)
+		padCooldown[player.UserId] = nil
+	end)
 
 	-- 1 Hz Native Income Loop + periodic client sync
 	task.spawn(function()

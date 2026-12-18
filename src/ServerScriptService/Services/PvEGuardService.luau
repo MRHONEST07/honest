@@ -1,7 +1,7 @@
 --!native
 --!strict
 -- PvE Patrol Guards (8 Rookie + 11 Canyon + 4 Bridge + 7 Crater), 2 Bosses & Escalating Zone 1-4 Hazards
--- Zone 1-2 lasers/spinners knockback; NPC/Boss contact & Zone 3-4 pulse/sweeper/rotator/geyser hazards eliminate + drop loot with 25% Scrap Insurance!
+-- Zone 1-2 lasers/spinners knockback; NPC/Boss contact & Zone 3-4 pulse/sweeper/rotator/geyser hazards eliminate + drop loot with 25% Cash Insurance!
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -15,42 +15,38 @@ local FormatUtil = require(RS.Shared.FormatUtil)
 local DataProfileService = require(script.Parent.DataProfileService)
 local BaseService = require(script.Parent.BaseService)
 local CarryAndHatchService = require(script.Parent.CarryAndHatchService)
-local CurrencyAnalytics = require(SSS.Analytics.Currency)
-local OnboardingAnalytics = require(SSS.Analytics.Onboarding)
+local Analytics = require(SSS:WaitForChild("Analytics"))
 
 local PvEGuardService = {}
 
 local hitCooldown: {[number]: number} = {}
-local recallInterruptCallback: ((Player) -> ())? = nil
 
-function PvEGuardService.SetRecallInterruptHandler(fn: (Player) -> ())
-	recallInterruptCallback = fn
-end
-
-local function grantScrapCompensation(player: Player)
+local function grantCashInsurance(player: Player)
 	local prof = DataProfileService.GetProfile(player)
 	if not prof then return end
 	local carried = CarryAndHatchService.GetCarried(player)
-	local scrapGain = 0
+	local cashGain = 0
 	for _, entry in carried do
+		if entry.StolenFromUserId ~= nil or entry.InsurancePaid then
+			continue
+		end
+		entry.InsurancePaid = true
 		local val = FormatUtil.GetRelicMarketValue(entry.RelicId, entry.Mutations)
-		scrapGain += math.max(8, math.floor(val * GameConfig.ScrapCompensationRate))
+		cashGain += math.max(15, math.floor(val * GameConfig.CashInsuranceRate))
 	end
-	if scrapGain > 0 then
-		prof.Scrap += scrapGain
-		CurrencyAnalytics.LogSource(player, "AbyssScrap", scrapGain, prof.Scrap, Enum.AnalyticsEconomyTransactionType.Gameplay.Name, "PvECompensation")
-		DataProfileService.Notify(player, string.format("25%% Scrap Insurance! +%d Abyss Scrap credited!", scrapGain), "Info", 4)
+	if cashGain > 0 then
+		prof.Coins += cashGain
+		prof.TotalEarned += cashGain
+		Analytics.LogSource(player, "Coins", cashGain, prof.Coins, Enum.AnalyticsEconomyTransactionType.Gameplay.Name, "PvECashInsurance")
+		DataProfileService.Notify(player, string.format("25%% Cash Insurance! +%s credited!", FormatUtil.Cash(cashGain)), "Info", 4)
 	end
 end
 
-local function handleRelicDropAndInterrupt(player: Player, origin: Vector3, dropReason: string?)
-	if recallInterruptCallback then
-		recallInterruptCallback(player)
-	end
+local function handleRelicDrop(player: Player, origin: Vector3, dropReason: string?)
 	if dropReason then
 		local carried = CarryAndHatchService.GetCarried(player)
 		if #carried > 0 then
-			grantScrapCompensation(player)
+			grantCashInsurance(player)
 			CarryAndHatchService.DropCarriedRelics(player, dropReason, true)
 		end
 	end
@@ -70,7 +66,7 @@ local function killPlayerByNpc(player: Player, origin: Vector3, npcName: string)
 	if not root or not hum or hum.Health <= 0 then return end
 	hitCooldown[player.UserId] = now
 
-	handleRelicDropAndInterrupt(player, origin, "Eliminated by " .. npcName)
+	handleRelicDrop(player, origin, "Eliminated by " .. npcName)
 	DataProfileService.Notify(player, "CAUGHT by " .. npcName .. "! Train Speed on the Treadmill to outrun them!", "Warning", 3.5)
 	hum.Health = 0
 end
@@ -93,7 +89,7 @@ local function hitPlayerNonLethal(player: Player, origin: Vector3, pushForce: nu
 	-- Newbie 5-min protection shields players from dropping relics in Zone 1
 	local isNewbieProtected = now < meta.NewbieEndTime and root.Position.Z > -245
 	local shouldDrop = canDropRelic and not isNewbieProtected and #CarryAndHatchService.GetCarried(player) > 0
-	handleRelicDropAndInterrupt(player, origin, shouldDrop and reason or nil)
+	handleRelicDrop(player, origin, shouldDrop and reason or nil)
 	if not shouldDrop then
 		DataProfileService.Notify(player, "Knocked back by " .. reason .. "!", "Warning", 2.2)
 	end
@@ -332,7 +328,7 @@ local function spawnEnemies()
 		})
 	end
 
-	-- ZONE 3 (Dual Elevated Bridges Y=+14): 4 Lateral-Patrol Bridge Sentries (No homing chase — clear straight-line lanes!)
+	-- ZONE 3 (Dual Elevated Bridges Y=+14): 4 Lateral-Patrol Bridge Sentries (No homing chase - clear straight-line lanes!)
 	local z3Specs = {
 		{Wps = {Vector3.new(-123.5, 17.5, -672), Vector3.new(-96.5, 17.5, -672)}, MinX = -124, MaxX = -96, MinZ = -744, MaxZ = -645},
 		{Wps = {Vector3.new(-96.5, 17.5, -822), Vector3.new(-123.5, 17.5, -822)}, MinX = -124, MaxX = -96, MinZ = -895, MaxZ = -795},
@@ -478,7 +474,7 @@ function PvEGuardService.Start()
 				local root = p.Character and p.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
 				if root and root.Position.Z < -245 then
 					prof.OnboardingStep = 7
-					OnboardingAnalytics.LogStep(p, 7)
+					Analytics.LogOnboardingStep(p, 7)
 					local ob = RS.Remotes:FindFirstChild("OnboardingSync") :: RemoteEvent?
 					if ob then ob:FireClient(p, 7, BaseService.GetPlayerBaseIndex(p)) end
 					DataProfileService.SyncClient(p)

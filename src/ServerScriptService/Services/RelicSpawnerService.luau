@@ -16,6 +16,7 @@ local runtimeRelics: Folder
 local relicTemplates: Folder
 local serverLuckMultiplier = 1.0
 local serverLuckUntil = 0
+local meteorBoostUntil = 0
 
 function RelicSpawnerService.SetServerLuck(mult: number, durationSec: number)
 	serverLuckMultiplier = math.max(1, mult)
@@ -27,6 +28,18 @@ function RelicSpawnerService.GetServerLuckMultiplier(): number
 		return serverLuckMultiplier
 	end
 	return 1.0
+end
+
+function RelicSpawnerService.SetMeteorBoost(enabled: boolean, durationSec: number?)
+	if enabled then
+		meteorBoostUntil = workspace:GetServerTimeNow() + (durationSec or 120)
+	else
+		meteorBoostUntil = 0
+	end
+end
+
+function RelicSpawnerService.IsMeteorBoostActive(): boolean
+	return workspace:GetServerTimeNow() < meteorBoostUntil
 end
 
 local function pickWeightedRarity(zone: string, luck: number): string
@@ -64,7 +77,7 @@ function RelicSpawnerService.RollRelicForZone(zone: string, luckMultiplier: numb
 		pool = RelicConfig.ByRarity.Common
 	end
 	local def = pool[math.random(1, #pool)]
-	local muts = MutationConfig.RollMutations(zone, totalLuck, guaranteedHighMut)
+	local muts = MutationConfig.RollMutations(zone, totalLuck, guaranteedHighMut, RelicSpawnerService.IsMeteorBoostActive())
 	return def, muts
 end
 
@@ -82,7 +95,7 @@ function RelicSpawnerService.BuildRelicVisual(relicId: string, mutations: {strin
 		pcall(function() model:ScaleTo(scale) end)
 	end
 
-	-- Tint Accent parts to Relic/Rarity color (clean cartoon SmoothPlastic — no dizzying neon!)
+	-- Tint Accent parts to Relic/Rarity color (clean cartoon SmoothPlastic - no dizzying neon!)
 	for _, d in model:GetDescendants() do
 		if d:IsA("BasePart") then
 			d.Anchored = true
@@ -241,6 +254,7 @@ function RelicSpawnerService.SpawnWorldRelic(zone: string, pos: Vector3, opts: {
 	ForcedMutations: {string}?,
 	AlreadyHatched: boolean?,
 	DespawnSeconds: number?,
+	InsurancePaid: boolean?,
 }?): Model
 	local o = opts or {}
 	local def: RelicConfig.RelicDef
@@ -268,6 +282,7 @@ function RelicSpawnerService.SpawnWorldRelic(zone: string, pos: Vector3, opts: {
 	model:SetAttribute("MutationsCsv", table.concat(muts, ","))
 	model:SetAttribute("IsRustShell", isRust)
 	model:SetAttribute("IsStarter", o.IsStarter == true)
+	model:SetAttribute("InsurancePaid", o.InsurancePaid == true)
 	if o.StarterPadIndex then
 		model:SetAttribute("StarterPadIndex", o.StarterPadIndex)
 	end
@@ -282,13 +297,14 @@ function RelicSpawnerService.SpawnWorldRelic(zone: string, pos: Vector3, opts: {
 	return model
 end
 
-function RelicSpawnerService.SpawnDroppedRelic(pos: Vector3, item: {Uid: string, RelicId: string, Mutations: {string}, IsRustShell: boolean?, Zone: string?}): Model
+function RelicSpawnerService.SpawnDroppedRelic(pos: Vector3, item: {Uid: string, RelicId: string, Mutations: {string}, IsRustShell: boolean?, Zone: string?, InsurancePaid: boolean?}): Model
 	local def = RelicConfig.ById[item.RelicId] or RelicConfig.Relics[1]
 	return RelicSpawnerService.SpawnWorldRelic(item.Zone or "Zone1", pos, {
 		ForcedDef = def,
 		ForcedMutations = item.Mutations,
 		AlreadyHatched = not item.IsRustShell,
 		DespawnSeconds = 45,
+		InsurancePaid = item.InsurancePaid,
 	})
 end
 

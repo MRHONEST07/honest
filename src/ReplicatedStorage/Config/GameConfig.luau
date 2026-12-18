@@ -6,7 +6,7 @@ local GameConfig = {}
 GameConfig.GameTitle = "ABYSS STEAL: NEON BLACK MARKET"
 GameConfig.NewbieShieldSeconds = 300 -- 5 minutes absolute protection
 GameConfig.DeRustDuration = 3.0 -- 3-second laser de-rust hatch
-GameConfig.ScrapCompensationRate = 0.25 -- 25% Abyss Scrap guaranteed compensation on loss/raid
+GameConfig.CashInsuranceRate = 0.25 -- 25% Cash guaranteed insurance on PvE loss / completed raid steal
 GameConfig.FriendBonusPerFriend = 0.10 -- +10% per friend in server
 
 GameConfig.RarityOrder = {"Common", "Rare", "Epic", "Legendary", "Mythic", "Secret"}
@@ -39,37 +39,19 @@ GameConfig.IndexMilestones = {
 	{Count = 100, IncomeBonus = 0.50, LuckBonus = 0.85, Label = "Grand Master Indexer"},
 }
 
--- Abyss Fusion Forge Rules (3-to-1 + 10-Pity Bar!)
+-- Abyss Fusion Forge Rules (3-to-1 Synthesis)
 GameConfig.Fusion = {
 	RequiredCount = 3,
-	PityThreshold = 10, -- Every 10th fusion guarantees DarkMatter / Glitch / Cosmic!
-	MythicSecretPityChance = 0.35, -- When fusing 3 Mythics at pity, 35% Secret roll!
-	ScrapCostPerFusion = 0, -- Free with 3 relics, OR craft random Epic+ using Abyss Scrap!
-	ScrapCraftCost = 250, -- 250 Abyss Scrap -> Guaranteed Rare/Epic+ Mutated Relic!
+	MythicSecretChance = 0.15,
 }
 
--- Black Market & Anonymous Auction House Anti-Exploit Economy Controls (GDD Section 2.3)
+-- Black Market Deterministic 15-Min Hot Demand List + Instant Sell
 GameConfig.BlackMarket = {
 	HotListRefreshSeconds = 900, -- 15 minutes
 	HotListCount = 3,
 	MinHotMult = 1.2,
 	MaxHotMult = 2.5,
-	AuctionDuration = 60, -- 60s fast anonymous auction
-	MinPriceRatio = 0.80, -- 80% of reference value floor
-	MaxPriceRatio = 2.00, -- 200% ceiling
-	MinAuctionRarityRank = 3, -- Epic and above
-	PairCooldownSeconds = 600, -- 10-minute cooldown between same pair / same item
-	AIFloorMinRatio = 0.85,
-	AIFloorMaxRatio = 1.15,
 }
-
-function GameConfig.GetAuctionTaxRate(amount: number): number
-	-- Tiered 5% - 12% tax scaling with sale price
-	if amount < 5000 then return 0.05 end
-	if amount < 25000 then return 0.07 end
-	if amount < 100000 then return 0.09 end
-	return 0.12
-end
 
 -- 10-Minute Global Server Events (First event fires at 240s so new sessions experience excitement early!)
 GameConfig.GlobalEvents = {
@@ -81,21 +63,7 @@ GameConfig.GlobalEvents = {
 			Name = "METEOR SECRET DROP",
 			Duration = 120,
 			BannerColor = Color3.fromRGB(255, 80, 210),
-			Description = "A blazing meteor struck the Abyss Crater! 2 Mythic/Secret high-mutation relics spawned!",
-		},
-		MarketFrenzy = {
-			Id = "MarketFrenzy",
-			Name = "BLACK MARKET 2x FRENZY",
-			Duration = 120,
-			BannerColor = Color3.fromRGB(255, 200, 45),
-			Description = "All Black Market instant sales pay 2x CASH for 120 seconds! Cash out now!",
-		},
-		NeonBlackout = {
-			Id = "NeonBlackout",
-			Name = "NEON BLACKOUT HEIST",
-			Duration = 90,
-			BannerColor = Color3.fromRGB(255, 45, 75),
-			Description = "Emergency red power! All base shields cut by 60s & map-wide +22% Speed Aura active!",
+			Description = "Meteor shower! 2 Mythic/Secret relics landed in Zone 4 AND all scanner hatches gain boosted Cosmic/DarkMatter mutation odds for 120s!",
 		},
 	},
 }
@@ -103,10 +71,10 @@ GameConfig.GlobalEvents = {
 -- 7-Day Login Streak Rewards (Creator Rewards retention driver!)
 GameConfig.DailyRewards = {
 	{Day = 1, Type = "Coins", Amount = 500, Label = "$500 Cash"},
-	{Day = 2, Type = "Scrap", Amount = 100, Label = "100 Abyss Scrap"},
+	{Day = 2, Type = "Coins", Amount = 1200, Label = "$1.2K Cash"},
 	{Day = 3, Type = "Coins", Amount = 2500, Label = "$2.5K Cash"},
 	{Day = 4, Type = "LuckBoost", Amount = 300, Label = "5m 2x Luck"},
-	{Day = 5, Type = "Scrap", Amount = 350, Label = "350 Abyss Scrap"},
+	{Day = 5, Type = "Coins", Amount = 6000, Label = "$6K Cash"},
 	{Day = 6, Type = "Coins", Amount = 15000, Label = "$15K Cash"},
 	{Day = 7, Type = "Relic", RelicId = "m_abyss_wyrm", Mutations = {"Neon"}, Label = "Neon Mythic Relic!"},
 }
@@ -115,7 +83,7 @@ GameConfig.DailyRewards = {
 GameConfig.OnlineWheelMilestones = {600, 1200, 1800} -- 10m, 20m, 30m per session (new players also start with 1 welcome FreeSpin)
 GameConfig.SpinWheelPrizes = {
 	{Id = "coins_s", Label = "$1,200 Cash", Type = "Coins", Amount = 1200, Weight = 30, Percent = 30},
-	{Id = "scrap_s", Label = "120 Abyss Scrap", Type = "Scrap", Amount = 120, Weight = 25, Percent = 25},
+	{Id = "coins_m", Label = "$3,000 Cash", Type = "Coins", Amount = 3000, Weight = 25, Percent = 25},
 	{Id = "luck_5m", Label = "5m 2x Luck Boost", Type = "LuckBoost", Amount = 300, Weight = 20, Percent = 20},
 	{Id = "coins_l", Label = "$8,000 Cash", Type = "Coins", Amount = 8000, Weight = 15, Percent = 15},
 	{Id = "epic_neon", Label = "Neon Epic Relic", Type = "Relic", RelicId = "e_synth_crown", Mutations = {"Neon"}, Weight = 8, Percent = 8},
@@ -126,7 +94,7 @@ GameConfig.SpinWheelPrizes = {
 -- Studio Sandbox Mode allows safe testing of every perk when ID == 0 in RunService:IsStudio()!
 GameConfig.GamePasses = {
 	StarterPack = {Id = 0, Key = "StarterPack", Name = "Starter Boost Pack", PriceRobux = 49, IsRandomItem = false, Description = "+$1,500 Cash, +15% Permanent Speed & Starter Neon Relic!"},
-	AutoCollect = {Id = 0, Key = "AutoCollect", Name = "Auto-Collect Base", PriceRobux = 99, IsRandomItem = false, Description = "Automatically banks pedestal cash every second — no pad stepping needed!"},
+	AutoCollect = {Id = 0, Key = "AutoCollect", Name = "Auto-Collect Base", PriceRobux = 99, IsRandomItem = false, Description = "Automatically banks pedestal cash every second - no pad stepping needed!"},
 	ExtraCarry = {Id = 0, Key = "ExtraCarry", Name = "+1 Extra Carry Slot", PriceRobux = 149, IsRandomItem = false, Description = "Carry an extra relic at once (stacks with Dual-Carry Rig up to 3!)."},
 	LuckScanner = {Id = 0, Key = "LuckScanner", Name = "Lucky Laser Scanner", PriceRobux = 199, IsRandomItem = true, Description = "Permanent 2x higher chance of rare & mutated relics during 3s De-Rust!"},
 	DoubleCash = {Id = 0, Key = "DoubleCash", Name = "2x Pedestal Income", PriceRobux = 349, IsRandomItem = false, Description = "Permanent 2x multiplier on ALL base pedestal cash generation!"},
@@ -137,7 +105,7 @@ GameConfig.DevProducts = {
 	SaveMyLoot = {Id = 0, Key = "SaveMyLoot", Name = "Save My Loot!", PriceRobux = 29, IsRandomItem = false, Description = "Instantly rescue your dropped relic & teleport safely back to your base!"},
 	ShieldExtend = {Id = 0, Key = "ShieldExtend", Name = "Mega Shield (+180s)", PriceRobux = 39, IsRandomItem = false, Description = "Instantly lock & extend your base laser shield by +3 minutes!"},
 	ServerLuck2x = {Id = 0, Key = "ServerLuck2x", Name = "Server 2x Luck (15m)", PriceRobux = 99, IsRandomItem = true, Description = "Boosts Luck 2x for EVERY player in the server for 15 minutes with global shoutout!"},
-	SummonMeteor = {Id = 0, Key = "SummonMeteor", Name = "Summon Meteor Event", PriceRobux = 199, IsRandomItem = true, Description = "Immediately triggers a Meteor Secret Drop in the Abyss Crater for the whole server!"},
+	SummonMeteor = {Id = 0, Key = "SummonMeteor", Name = "Summon Meteor Event", PriceRobux = 199, IsRandomItem = true, Description = "Immediately triggers a Meteor Shower: 2 Crater Mythic/Secret drops + server-wide Cosmic/DarkMatter scan boost!"},
 	ShieldBreaker = {Id = 0, Key = "ShieldBreaker", Name = "Tactical Shield Pulse", PriceRobux = 59, IsRandomItem = false, Description = "Disables nearest non-newbie rival shield (15m target immunity enforced for fairness!)."},
 }
 

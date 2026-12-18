@@ -11,7 +11,6 @@ local player = Players.LocalPlayer
 local Remotes = RS:WaitForChild("Remotes")
 local VFXEvent = Remotes:WaitForChild("VFXEvent") :: RemoteEvent
 local FloatingCash = Remotes:WaitForChild("FloatingCash") :: RemoteEvent
-local BaseTurretBeam = Remotes:WaitForChild("BaseTurretBeam") :: RemoteEvent
 local Notify = Remotes:WaitForChild("Notify") :: RemoteEvent
 local DayNightSync = Remotes:WaitForChild("DayNightSync") :: RemoteEvent
 
@@ -72,7 +71,6 @@ end
 local isMuted = false
 local isNight = false
 local lastCashAt = 0
-local lastTurretAt = 0
 local lastVfxSfxAt = 0
 
 local function getTargetVolume(cueName: string): number
@@ -138,13 +136,6 @@ VFXEvent.OnClientEvent:Connect(function(kind: string)
 		lastVfxSfxAt = os.clock()
 		playCue(cue)
 	end
-end)
-
-BaseTurretBeam.OnClientEvent:Connect(function()
-	local now = os.clock()
-	if (now - lastTurretAt) < 0.15 then return end
-	lastTurretAt = now
-	playCue("SwishAction")
 end)
 
 Notify.OnClientEvent:Connect(function(payload: any)

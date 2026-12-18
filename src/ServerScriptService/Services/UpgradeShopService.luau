@@ -11,8 +11,7 @@ local FormatUtil = require(RS.Shared.FormatUtil)
 local DataProfileService = require(script.Parent.DataProfileService)
 local BaseService = require(script.Parent.BaseService)
 local MovementAuthorityService = require(script.Parent.MovementAuthorityService)
-local CurrencyAnalytics = require(SSS.Analytics.Currency)
-local OnboardingAnalytics = require(SSS.Analytics.Onboarding)
+local Analytics = require(SSS:WaitForChild("Analytics"))
 
 local UpgradeShopService = {}
 
@@ -37,7 +36,7 @@ function UpgradeShopService.HandleBuyUpgrade(player: Player, upgradeId: string):
 	prof.Coins -= cost
 	prof.Upgrades[upgradeId] = curLv + 1
 
-	CurrencyAnalytics.LogSink(player, "Coins", cost, prof.Coins, Enum.AnalyticsEconomyTransactionType.Shop.Name, "Upgrade_" .. upgradeId)
+	Analytics.LogSink(player, "Coins", cost, prof.Coins, Enum.AnalyticsEconomyTransactionType.Shop.Name, "Upgrade_" .. upgradeId)
 
 	BaseService.RefreshBaseVisuals(player)
 	MovementAuthorityService.ApplyAuthorizedStats(player)
@@ -45,7 +44,7 @@ function UpgradeShopService.HandleBuyUpgrade(player: Player, upgradeId: string):
 	-- First Speed Lv.1 upgrade completes the 30-90s core onboarding climax!
 	if upgradeId == "Speed" and prof.Upgrades.Speed >= 1 and prof.OnboardingStep < 6 then
 		prof.OnboardingStep = 6
-		OnboardingAnalytics.LogStep(player, 6)
+		Analytics.LogOnboardingStep(player, 6)
 		local ob = RS.Remotes:FindFirstChild("OnboardingSync") :: RemoteEvent?
 		if ob then ob:FireClient(player, 6, BaseService.GetPlayerBaseIndex(player)) end
 		DataProfileService.Notify(player, "SPEED BOOSTED (+18%)! Head deep into the Desert Canyon or Raid Rivals!", "Success", 5)

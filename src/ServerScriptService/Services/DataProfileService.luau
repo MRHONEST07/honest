@@ -25,10 +25,8 @@ export type PedestalData = {
 
 export type PlayerProfile = {
 	Coins: number,
-	Scrap: number,
 	TotalEarned: number,
 	RebirthLevel: number,
-	FusionPity: number,
 	SpeedTrainXP: number,
 	FirstDeRustDone: boolean,
 	OnboardingStep: number,
@@ -114,10 +112,8 @@ local function createDefaultProfile(): PlayerProfile
 
 	return {
 		Coins = 0,
-		Scrap = 0,
 		TotalEarned = 0,
 		RebirthLevel = 0,
-		FusionPity = 0,
 		SpeedTrainXP = 0,
 		FirstDeRustDone = false,
 		OnboardingStep = 1,
@@ -145,12 +141,20 @@ local function reconcileProfile(raw: any): PlayerProfile
 	if typeof(raw) ~= "table" then
 		return def
 	end
+	if typeof(raw.Scrap) == "number" and raw.Scrap > 0 then
+		raw.Coins = (tonumber(raw.Coins) or 0) + math.floor(raw.Scrap * 4)
+	end
+	raw.Scrap = nil
+	raw.FusionPity = nil
 	for k, v in def do
 		if raw[k] == nil then
 			raw[k] = v
 		end
 	end
 	if typeof(raw.Upgrades) ~= "table" then raw.Upgrades = def.Upgrades end
+	for _, oldId in {"AutoTurret", "TripwireTrap", "HoloDecoy", "RecallBeacon"} do
+		raw.Upgrades[oldId] = nil
+	end
 	for _, id in UpgradeConfig.OrderedIds do
 		if raw.Upgrades[id] == nil then
 			raw.Upgrades[id] = (id == "StunBaton") and 1 or 0
@@ -248,10 +252,8 @@ function DataProfileService.SyncClient(player: Player)
 		local now = os.time()
 		re:FireClient(player, {
 			Coins = prof.Coins,
-			Scrap = prof.Scrap,
 			TotalEarned = prof.TotalEarned,
 			RebirthLevel = prof.RebirthLevel,
-			FusionPity = prof.FusionPity,
 			SpeedTrainXP = prof.SpeedTrainXP or 0,
 			SpeedTrainRequired = 10 + (prof.Upgrades.Speed or 0) * 8,
 			FirstDeRustDone = prof.FirstDeRustDone,
@@ -431,7 +433,7 @@ function DataProfileService.LoadPlayer(player: Player): PlayerProfile?
 	}
 
 	if unsaved then
-		DataProfileService.Notify(player, "Studio offline/DataStore unavailable — running UNSAVED test session.", "Warning", 5)
+		DataProfileService.Notify(player, "Studio offline/DataStore unavailable - running UNSAVED test session.", "Warning", 5)
 	end
 
 	-- Check PolicyService compliance for Paid Random Items
@@ -566,7 +568,7 @@ function DataProfileService.UpdateWorldLeaderboard()
 	local lines = {}
 	for idx = 1, math.min(8, #entries) do
 		local e = entries[idx]
-		table.insert(lines, string.format("#%d  %s  —  %s", idx, e.Name, FormatUtil.Cash(e.Score)))
+		table.insert(lines, string.format("#%d  %s  -  %s", idx, e.Name, FormatUtil.Cash(e.Score)))
 	end
 	if #lines == 0 then
 		lines = {"No raiders online yet!"}

@@ -76,11 +76,8 @@ end)
 
 local gadgetMap = {
 	Gadget1 = "StunBaton",
-	Gadget2 = "TripwireTrap",
-	Gadget3 = "HoloDecoy",
-	Gadget4 = "RecallBeacon",
-	Gadget5 = "OpticalCloak",
-	Gadget6 = "QuantumGrapple",
+	Gadget2 = "OpticalCloak",
+	Gadget3 = "QuantumGrapple",
 }
 for actName, gadgetId in gadgetMap do
 	local act = exploreCtx:FindFirstChild(actName)
@@ -97,28 +94,29 @@ local panelToggles = {
 	ToggleIndex = "Index",
 }
 for actName, panelId in panelToggles do
-	local act = exploreCtx:WaitForChild(actName) :: InputAction
-	act.Pressed:Connect(function()
-		bus:Fire("TogglePanel", panelId)
-	end)
+	local act = exploreCtx:FindFirstChild(actName)
+	if act and act:IsA("InputAction") then
+		act.Pressed:Connect(function()
+			bus:Fire("TogglePanel", panelId)
+		end)
+	end
 end
 
 -- Wire CarryContext InputActions (active whenever carrying >= 1 relic!)
-local dropRelicAct = carryCtx:WaitForChild("DropRelic") :: InputAction
-dropRelicAct.Pressed:Connect(function()
-	ActionRequest:FireServer("DropRelic")
-end)
-
-local recallAct = carryCtx:WaitForChild("RecallBeacon") :: InputAction
-recallAct.Pressed:Connect(function()
-	UseGadget:FireServer("RecallBeacon", getCameraLook())
-end)
+local dropRelicAct = carryCtx:WaitForChild("DropRelic", 5)
+if dropRelicAct and dropRelicAct:IsA("InputAction") then
+	dropRelicAct.Pressed:Connect(function()
+		ActionRequest:FireServer("DropRelic")
+	end)
+end
 
 -- Wire BaseContext InputActions
-local quickLockAct = baseCtx:WaitForChild("QuickLockShield") :: InputAction
-quickLockAct.Pressed:Connect(function()
-	ActionRequest:FireServer("LockShield")
-end)
+local quickLockAct = baseCtx:WaitForChild("QuickLockShield", 5)
+if quickLockAct and quickLockAct:IsA("InputAction") then
+	quickLockAct.Pressed:Connect(function()
+		ActionRequest:FireServer("LockShield")
+	end)
+end
 
 -- Reset Double Jump on landing & sync CarryContext automatically
 local function bindCharacter(char: Model)
@@ -141,8 +139,13 @@ local function bindCharacter(char: Model)
 			carryCtx.Enabled = count > 0
 			bus:Fire("CarriedCountChanged", count)
 		end
+		local function updateStolenCarry()
+			bus:Fire("CarryingStolenChanged", root:GetAttribute("CarryingStolen") == true)
+		end
 		root:GetAttributeChangedSignal("CarriedCount"):Connect(updateCarryContext)
+		root:GetAttributeChangedSignal("CarryingStolen"):Connect(updateStolenCarry)
 		updateCarryContext()
+		updateStolenCarry()
 	end
 end
 

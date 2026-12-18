@@ -17,7 +17,7 @@
         "$path": "src/ServerScriptService/GameBootstrap.server.luau"
       },
       "Analytics": {
-        "$path": "src/ServerScriptService/Analytics"
+        "$path": "src/ServerScriptService/Analytics.luau"
       },
       "Services": {
         "$path": "src/ServerScriptService/Services"
