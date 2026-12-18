@@ -4,12 +4,12 @@
 > **代码规模：** `src/` 共 **32 个 Luau 脚本、7,695 行代码、16 个后台 Service**  
 > **核心目标：** 打造**简单易上手、30 秒建立爽感、极具上瘾感**的 Roblox 偷蛋/收集游戏，同时将代码精简 **~25–35%**、消除上线级漏洞并稳定运行。  
 > **已敲定方向：**
-> 1. 巡逻怪从 30 只精简至 **12 只（无追踪、可读时间函数路线）+ 2 个 Boss**；
-> 2. 地图保持**直线长廊**，但强化四个分区的地形与玩法性格；
+> 1. **6 大分区、总长 `3,400` 格直线长廊（方案 B 纯净长廊，不加能量潮与凹槽）** + **240s 白天 / 10s 夜晚补货**；扩图后总计 **18 只纯时间函数守卫 + 3 个 Boss + 3 类静态/动态机关**（PR-19 已先行在当前 4 区落实 12 只守卫 + 2 Boss + 20Hz 重叠判定框架，PR-20..PR-22 逐段扩建至 6 区）；
+> 2. 地图保持**直线长廊**，强化六大分区各自独立的地形与玩法性格，并配合 `StreamingEnabled (TargetRadius=1024)` 与 `Z=-3380` 越界钳制；
 > 3. **道具已锁定保留 3 个**：`[1] Stun Baton` + `[2] Optical Cloak` + `[3] Quantum Grapple`；
-> 4. **陨石事件已锁定升级**：Zone 4 保留 2 颗顶级蛋 + 全图扫描高概率附带 `Cosmic`/`DarkMatter` 变异；
+> 4. **陨石事件已锁定升级**：扩图后迁移至 Zone 6 奇点神殿（`Z = -3120`）保留 2 颗顶级蛋 + 全图扫描高概率附带 `Cosmic`/`DarkMatter` 变异；
 > 5. **系统裁减已确认**：砍掉黑市拍卖、Scrap 货币/熔炉保底、基地自动炮台、其余 3 个道具与 2 个杂项事件，均已完整归档至 [PARKED_FEATURES.md](PARKED_FEATURES.md) 备查；
-> 6. **长廊方案已锁定方案 B**：采用纯净 **12 只无追踪巡逻怪 + 2 个 Boss + 3 类静态机关**（不加能量潮与凹槽），概念图见 [option_b_clean_patrol_corridor.jpg](concepts/option_b_clean_patrol_corridor.jpg)；所有前期设计决策已全部敲定，按 PR-17..PR-23 逐个推进。
+> 6. **长廊方案已锁定方案 B**：概念图见 [option_b_clean_patrol_corridor.jpg](concepts/option_b_clean_patrol_corridor.jpg)；设计决策与 6 区扩图路线图已全部敲定，按 PR-20..PR-24 逐个推进。
 
 ---
 
@@ -79,44 +79,42 @@
 
 ---
 
-## 四、已定案的 12 巡逻怪 + 2 Boss + 四区性格鲜明长廊蓝图
+## 四、已定案的 6 区 3,400 格纯净长廊蓝图（18 守卫 + 3 Boss + 240s 白天）
 
-### 1. 巡逻怪精简规格（总计 12 只 + 2 Boss）
-- **运动机制：** 全部改用纯时间函数 `pos = A:Lerp(B, pingpong(now * speed / len + phase))`，彻底删除追踪状态机（`ChaseSpeed`、`DetectRadius`、`StatusLabel` 等），20Hz 更新，支持折返前 `0.5s` 变红闪烁预警。
-- **分区配置：**
-  - **Zone 1 起跑公园（2 只）：** 2 只宽幅横向慢速新手守卫（`Z = -92`、`Z = -175`），新手 5 分钟保护期内免伤或仅轻微击退，路线清晰如公园跨栏。
-  - **Zone 2 石柱峡谷（4 只 + Valkyrie Sentinel Boss）：** 2 条纵道高速穿梭巡卫 + 2 条横向巡卫；Boss 守在峡谷中后段宽直道定期释放大型红圈预警冲击波。
-  - **Zone 3 天空双桥（2 只）：** 西桥南段 1 只 + 东桥北段 1 只（横向哨兵），保留脉冲激光与桥下水道，去掉冗余扫杆，桥面更宽阔、节奏清晰。
-  - **Zone 4 同心环陨石坑（4 只 + Abyss Colossus Boss）：** 外环/内环 4 条固定对角与切线巡逻路线 + 旋转臂 + 预警喷泉 + 中心 Boss 大环冲击波。
+### 1. 巡逻怪与机制规范（PR-19 落地 12+2 框架，PR-20..22 扩至 18+3）
+- **运动与判定机制（PR-19 已验收）：** 全部改用纯时间函数 `pos = PointA:Lerp(PointB, pingpong(now / LegTime + Phase))`，彻底删除追踪状态机（`ChaseSpeed`、`DetectRadius`、`StatusLabel` 等），`20Hz` 节流更新，支持折返前 `0.5s` 变红/琥珀色闪烁预警（`TurnWarning`）；8 类机关合并为 **Pulse / Sweeper / Rotator** 3 类本地空间重叠判定（静止站立亦可触发）。
+- **昼夜与 Streaming 基建：** 白天延长至 **240s**（4 分钟），保留 **10s** 夜晚封锁补货（跳过 `Dropped=true` 地上掉落物）；依赖已开启的 `StreamingEnabled (TargetRadius = 1024)`，代码中越界/掉蛋 Z 钳制同步扩至 `-3380`。
 
-### 2. 四区直线长廊地形与玩法性格
-- **Zone 1 起跑公园（`Z = 0..-240`）：** 三条彩色地面引导线直通 Zone 2 三个入口；12 个新手蛋垫被取走后 10s 单点补货，保证任何时候进服都有第一口爽感。
-- **Zone 2 石柱峡谷（`Z = -240..-600`）：** **“双路线博弈”**——正中是宽阔但受 Boss 冲击波覆盖的高速直道；两侧是带掩体岩柱的迂回小径（柱后藏安全点与更高概率变异蛋，外加 2 个跳台捷径）。
-- **Zone 3 天空双桥（`Z = -600..-940`）：** **“上下分层逃生”**——桥面做“快车道 / 稳健道”选择；桥下水道与现有斜坡连成完整下层通道，水面上增加 2–3 个带宝藏的浮岛，被追或躲潮时可随时跳水走下层撤离。
-- **Zone 4 同心环陨石坑（`Z = -940..-1200`）：** **“越往中心越贪婪”**——三层同心台阶向下逐层收窄，外环稳拿 Epic、中环抢 Legendary、内环 Boss 脚下刷 Mythic/Secret 与天降陨石。
-- **全长廊通用节点：** 每个分区交界处设微型**“安全驿站 / 躲潮凹槽”**（免疫能量潮或短暂喘息），并在客户端明确提示所在区域与下一区域预期收益。
+### 2. 六大分区坐标、稀有度梯度与玩法性格（总长 3,400 格）
+- **Zone 1 起跑公园 `Zone1_OuterRuins`（`Z = 0 .. -380`，380 格）：** 掉落权重 **Common 72 / Rare 24 / Epic 4**（+ 入口 12 个新手垫 10s 单点补货 Neon Rare）；3 条彩色地面引导线直通 Zone 2；**2 只新手守卫 + 3 门警戒激光**（5 分钟保护期内仅轻击退）。
+- **Zone 2 石柱峡谷 `Zone2_MidWreck`（`Z = -380 .. -960`，580 格）：** 掉落权重 **Common 46 / Rare 34 / Epic 16 / Legendary 4**；**“双路线博弈”**——正中为受冲击波覆盖的高速直道，两侧为带岩柱掩体与 2 个跳台捷径的迂回小径；**4 只峡谷守卫 + Boss 1 `Valkyrie Sentinel`（`-670`）+ 4 扫射激光 + 4 旋转杆**。
+- **Zone 3 天空双桥 `Zone3_AbyssBridges`（`Z = -960 .. -1560`，600 格）：** 掉落权重 **Rare 50 / Epic 34 / Legendary 13 / Mythic 3**；**“上下分层逃生”**——西/东三段式高架双桥 + 2 座中继浮岛 + 桥下完整水道逃生层（随时跳水走下层撤离）；**3 只桥面哨兵 + 6 脉冲激光**（已去除冗余扫杆）。
+- **Zone 4 同心环陨石坑 `Zone4_MeteorCrater`（`Z = -1560 .. -2160`，600 格）：** 掉落权重 **Epic 48 / Legendary 34 / Mythic 15 / Secret 3**；**“越往中心越贪婪”**——三层同心台阶逐层收窄；**4 只陨石坑守卫 + Boss 2 `Abyss Colossus`（`-1860`）+ 2 旋转臂 + 6 预警喷泉**。
+- **Zone 5 虚空裂谷 `Zone5_VoidRift`（`Z = -2160 .. -2780`，620 格，新增）：** 掉落权重 **Epic 38 / Legendary 34 / Mythic 22 / Secret 6**；霓虹悬崖浮台 + 裂谷跃迁跳板，发挥高移速 / 飞爪 / 喷气背包立体冲刺；**3 只高速虚空守卫 + 4 脉冲激光门 + 4 扫射光束**。
+- **Zone 6 奇点神殿 `Zone6_SingularityVault`（`Z = -2780 .. -3400`，620 格，新增）：** 掉落权重 **Legendary 54 / Mythic 34 / Secret 12**（+ **全服陨石雨落点** `Z = -3120`，Mythic 75 / Secret 25）；阶梯圣道 + 终极奇点高台圣坛；**2 只神殿禁卫 + Boss 3 `Singularity Overlord`（`-3120`）+ 2 旋转臂 + 4 预警喷泉**。
 
 ---
 
-## 五、分阶段小 PR 落地路线图（PR-17 ~ PR-23）
+## 五、分阶段小 PR 落地路线图（PR-17 ~ PR-24）
 
 严格遵循 `vibe-coding-workflow` 小 PR 隔离原则（每次 1–4 个强相关文件，独立验证后再开下一个）：
 
-1. **PR-17 — 核心稳定性与线上 P0 急救**：DataStore 重试/防清档/真会话锁/并发 `BindToClose`、死亡 Reset 掉蛋、`ProcessReceipt` 幂等台账与 `SaveMyLoot` 校验、孵化 `pcall` 防死锁与退服防吞蛋、在线转盘进服重置、护盾防无限刷、`ShopAction` 防抖与 `NaN` 校验、远程引导自建 `Remotes`。
-2. **PR-18 — 玩法与代码大瘦身**：砍掉黑市拍卖（留确定性热卖+一键卖）、砍掉 Scrap 货币与保底条（改 25% 现金保险）、道具精简为 **3 个（`Stun Baton` + `Optical Cloak` + `Quantum Grapple`）**并加入“偷盗敌方时禁道具 + 一击遣返原底座”、陨石事件升级为全图吃变异红利并去每秒广播、移除 `AutoTurret` 冗余、合并 Analytics、清理过期文档与乱码（裁减项已归档至 `docs/PARKED_FEATURES.md`）。
-3. **PR-19 — 巡逻怪瘦身与机关合并（`PvEGuardService`）**：落实 12 只纯时间函数守卫 + 2 Boss、20Hz 节流、静止触发的激光/喷泉重叠判定、夜间补货不删地上掉落物。
-4. **PR-20 — 地图重做（上）：Zone 1 & Zone 2**（Studio 建造 + 射线验证 + 截图 + 新手垫 10s 补货 + 多级背负升级阶梯）。
-5. **PR-21 — 地图重做（下）：Zone 3 & Zone 4**（方案 B：纯净双天空桥+桥下水道浮岛 & 三层同心环陨石坑，不加能量潮与凹槽；Studio 建造 + 射线验证 + 截图）。
-6. **PR-22 — 极简响应式 HUD 与上瘾感 Juice**：离线收益回归弹窗、手机自适应 HUD + 局部刷新、顶栏下一目标进度条、底座连收 Combo 音调、Epic+ 开蛋演出、移除客户端每帧轮询。
-7. **PR-23 — 商业化 ID 回填、概率合规披露与发布**：修正 `MutationConfig` 概率披露、创建/回填 6 GamePass + 5 DevProduct（含 Regional Pricing）、双端联机回归验收、Publish 上线。
+1. **PR-17（已完成）— 核心稳定性与线上 P0 急救**：DataStore 重试/防清档/真会话锁/并发 `BindToClose`、死亡 Reset 掉蛋、`ProcessReceipt` 幂等台账与 `SaveMyLoot` 校验、孵化 `pcall` 防死锁与退服防吞蛋、在线转盘进服重置、护盾防无限刷、`ShopAction` 防抖与 `NaN` 校验、远程引导自建 `Remotes`。
+2. **PR-18（已完成）— 玩法与代码大瘦身**：砍掉黑市拍卖（留确定性热卖+一键卖）、砍掉 Scrap 货币与保底条（改 25% 现金保险）、道具精简为 **3 个（`Stun Baton` + `Optical Cloak` + `Quantum Grapple`）**并加入“偷盗敌方时禁道具 + 一击遣返原底座”、陨石事件升级为全图吃变异红利并去每秒广播、移除 `AutoTurret` 冗余、合并 Analytics、清理过期文档与乱码（裁减项已归档至 `docs/PARKED_FEATURES.md`）。
+3. **PR-19（已完成）— 巡逻怪瘦身与机关合并（`PvEGuardService`）**：落实 12 只纯时间函数守卫 + 2 Boss、20Hz 节流、静止触发的 3 类本地空间重叠判定、折返 0.5s 闪红预警、移除冗余 `BridgeSweepers`、夜间补货跳过 `Dropped=true` 地上掉落物。
+4. **PR-20 — 6 区全局基建 + Zone 1 & Zone 2 重建（`0 .. -960`）**：昼夜改 `240s/10s`、6 区掉落/变异/`Z=-3380` 钳制配置、新手垫 10s 单点补货、多级 `CarryCapacity` 升级阶梯（`$500 -> $3,500 -> $18,000`），Studio 重建 Zone 1 & Zone 2 + 射线验证 + 截图。
+5. **PR-21 — Zone 3 天空双桥 & Zone 4 同心环陨石坑重建（`-960 .. -2160`）**：Studio 重建 Zone 3（三段双桥+2 浮岛+桥下水道）与 Zone 4（三层同心环），更新 `PvEGuardService` Zone 1–4 路线与机关 + 射线与 Playtest 验收。
+6. **PR-22 — 新增 Zone 5 虚空裂谷 & Zone 6 奇点神殿（`-2160 .. -3400`）**：Studio 建造 Zone 5 & Zone 6 + Boss 3 `Singularity Overlord` + 陨石落点迁至 `-3120` + 18 守卫 / 3 Boss 全程 3,400 格贯通 Playtest 验收。
+7. **PR-23 — 极简响应式 HUD 与上瘾感 Juice**：离线收益回归弹窗、手机自适应 HUD + 局部刷新、6 区所在区域与下一区域收益提示、顶栏下一目标进度条、底座连收 Combo 音调、Epic+ 开蛋演出、移除客户端每帧轮询。
+8. **PR-24 — 商业化 ID 回填、概率合规披露与发布**：修正 `MutationConfig` 概率披露、创建/回填 6 GamePass + 5 DevProduct（含 Regional Pricing）、双端联机回归验收、Publish 上线。
 
 ---
 
 ## 六、全部决策已锁定（就绪开工清单）
 
 - **已确认锁定：**
-  1. 巡逻怪 **12 只（无追踪）+ 2 个 Boss + 3 类静态机关**，地图维持**四区性格鲜明的直线长廊（方案 B，不加能量潮与凹槽）**，参考概念图：`docs/concepts/option_b_clean_patrol_corridor.jpg`（方案 A 概念图保留在 `docs/concepts/option_a_abyss_wave_corridor.jpg` 作备忘参考）。
+  1. 地图扩建为 **6 大分区、总长 `3,400` 格直线长廊（方案 B，不加能量潮与凹槽）** + **240s 白天 / 10s 夜晚补货** + **18 只纯时间函数守卫 + 3 个 Boss + 3 类机关**，参考概念图：`docs/concepts/option_b_clean_patrol_corridor.jpg`。
   2. 主动道具保留 **3 个**：`[1] Stun Baton` + `[2] Optical Cloak` + `[3] Quantum Grapple`。
-  3. 陨石掉落升级为“Zone 4 掉 2 颗顶级蛋 + 全图扫描期间高概率附带 `Cosmic`/`DarkMatter` 专属变异”。
+  3. 陨石掉落升级为“Zone 6 奇点神殿（`-3120`）掉 2 颗顶级蛋 + 全图扫描期间高概率附带 `Cosmic`/`DarkMatter` 专属变异”。
   4. 黑市拍卖、Scrap 货币/熔炉保底、基地自动炮台、绊线陷阱/全息分身/回城信标、其余 2 个杂项事件已确认暂砍并记录于 `docs/PARKED_FEATURES.md`。
-  5. 唯一留待最后 **PR-23 发布阶段** 确认的事项：6 个 GamePass + 5 个 DevProduct 的 Creator Hub ID 创建与回填（不阻塞 PR-17..PR-22 开发）。
+  5. 唯一留待最后 **PR-24 发布阶段** 确认的事项：6 个 GamePass + 5 个 DevProduct 的 Creator Hub ID 创建与回填（不阻塞 PR-20..PR-23 开发）。
