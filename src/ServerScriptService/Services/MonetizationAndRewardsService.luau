@@ -23,6 +23,9 @@ local CustomAnalytics = require(SSS.Analytics.Custom)
 
 local MonetizationAndRewardsService = {}
 
+local processingReceipts: {[string]: boolean} = {}
+local unpersistedReceipts: {[string]: boolean} = {}
+
 local function grantGamePassPerk(player: Player, passKey: string)
 	local prof = DataProfileService.GetProfile(player)
 	if not prof then return end
@@ -53,25 +56,26 @@ local function fulfillDevProduct(player: Player, productKey: string): boolean
 
 	if productKey == "SaveMyLoot" then
 		local rec = CarryAndHatchService.GetLastDroppedForRescue(player)
-		if rec then
-			if rec.WorldModel and rec.WorldModel.Parent then
-				rec.WorldModel:Destroy()
-			end
-			table.insert(prof.Inventory, {
-				Uid = rec.Item.Uid,
-				RelicId = rec.Item.RelicId,
-				Mutations = rec.Item.Mutations,
-			})
+		if not rec or not rec.WorldModel or not rec.WorldModel.Parent then
 			CarryAndHatchService.ClearLastDroppedForRescue(player)
+			DataProfileService.Notify(player, "Rescue unavailable: dropped relic already expired or was picked up!", "Warning", 3.5)
+			return false
 		end
+		rec.WorldModel:Destroy()
+		table.insert(prof.Inventory, {
+			Uid = rec.Item.Uid,
+			RelicId = rec.Item.RelicId,
+			Mutations = rec.Item.Mutations,
+		})
+		CarryAndHatchService.UnlockIndexEntry(player, rec.Item.RelicId, rec.Item.Mutations)
+		CarryAndHatchService.ClearLastDroppedForRescue(player)
 		BaseService.TeleportToOwnBase(player)
 		DataProfileService.Notify(player, "LOOT SAVED! Safely rescued back to your Base Inventory!", "Success", 5)
 		DataProfileService.SyncClient(player)
 		return true
 
 	elseif productKey == "ShieldExtend" then
-		ShieldAndRaidService.ActivateShield(player, 180)
-		return true
+		return ShieldAndRaidService.ActivateShield(player, 180)
 
 	elseif productKey == "ServerLuck2x" then
 		RelicSpawnerService.SetServerLuck(2.0, 900)
@@ -129,6 +133,10 @@ function MonetizationAndRewardsService.HandlePurchaseRequest(player: Player, kin
 		if not def then return end
 		if def.IsRandomItem and meta.PolicyRestrictedRandom then
 			DataProfileService.Notify(player, "Unavailable in your region due to paid-random-item policy.", "Info", 4)
+			return
+		end
+		if key == "SaveMyLoot" and CarryAndHatchService.GetLastDroppedForRescue(player) == nil then
+			DataProfileService.Notify(player, "Rescue unavailable: no dropped relic waiting on the ground!", "Warning", 3)
 			return
 		end
 		if def.Id > 0 then
@@ -222,6 +230,65 @@ function MonetizationAndRewardsService.HandleSpinWheel(player: Player)
 	DataProfileService.SyncClient(player)
 end
 
+function MonetizationAndRewardsService.HandleProcessReceipt(receiptInfo: any): Enum.ProductPurchaseDecision
+	local purchaseId = receiptInfo and receiptInfo.PurchaseId
+	if typeof(purchaseId) ~= "string" or purchaseId == "" then
+		return Enum.ProductPurchaseDecision.NotProcessedYet
+	end
+	if processingReceipts[purchaseId] then
+		return Enum.ProductPurchaseDecision.NotProcessedYet
+	end
+
+	local player = Players:GetPlayerByUserId(receiptInfo.PlayerId)
+	if not player or not DataProfileService.GetProfile(player) or DataProfileService.IsUnsaved(player) then
+		return Enum.ProductPurchaseDecision.NotProcessedYet
+	end
+
+	if DataProfileService.HasReceipt(player, purchaseId) then
+		if unpersistedReceipts[purchaseId] then
+			processingReceipts[purchaseId] = true
+			local saved = DataProfileService.SavePlayer(player, false)
+			processingReceipts[purchaseId] = nil
+			if saved then
+				unpersistedReceipts[purchaseId] = nil
+				return Enum.ProductPurchaseDecision.PurchaseGranted
+			end
+			return Enum.ProductPurchaseDecision.NotProcessedYet
+		end
+		return Enum.ProductPurchaseDecision.PurchaseGranted
+	end
+
+	for prodKey, def in GameConfig.DevProducts do
+		if def.Id > 0 and def.Id == receiptInfo.ProductId then
+			processingReceipts[purchaseId] = true
+			local ok, granted = pcall(fulfillDevProduct, player, prodKey)
+			if not ok then
+				warn(string.format("[Monetization] fulfillDevProduct error for %s: %s", prodKey, tostring(granted)))
+				processingReceipts[purchaseId] = nil
+				return Enum.ProductPurchaseDecision.NotProcessedYet
+			end
+			if not granted then
+				processingReceipts[purchaseId] = nil
+				return Enum.ProductPurchaseDecision.NotProcessedYet
+			end
+
+			DataProfileService.RecordReceipt(player, purchaseId)
+			unpersistedReceipts[purchaseId] = true
+			local saved = DataProfileService.SavePlayer(player, false)
+			processingReceipts[purchaseId] = nil
+			if saved then
+				unpersistedReceipts[purchaseId] = nil
+				CustomAnalytics.Log(player, "DevProductPurchased", def.PriceRobux, "Product - " .. prodKey)
+				return Enum.ProductPurchaseDecision.PurchaseGranted
+			end
+
+			warn("[Monetization] Failed to persist receipt " .. purchaseId .. "; deferring grant for retry.")
+			return Enum.ProductPurchaseDecision.NotProcessedYet
+		end
+	end
+	return Enum.ProductPurchaseDecision.NotProcessedYet
+end
+
 function MonetizationAndRewardsService.Start()
 	MarketplaceService.PromptGamePassPurchaseFinished:Connect(function(player: Player, passId: number, purchased: boolean)
 		if not purchased then return end
@@ -233,22 +300,7 @@ function MonetizationAndRewardsService.Start()
 		end
 	end)
 
-	MarketplaceService.ProcessReceipt = function(receiptInfo)
-		local player = Players:GetPlayerByUserId(receiptInfo.PlayerId)
-		if not player then
-			return Enum.ProductPurchaseDecision.NotProcessedYet
-		end
-		for prodKey, def in GameConfig.DevProducts do
-			if def.Id == receiptInfo.ProductId then
-				if fulfillDevProduct(player, prodKey) then
-					CustomAnalytics.Log(player, "DevProductPurchased", def.PriceRobux, "Product - " .. prodKey)
-					return Enum.ProductPurchaseDecision.PurchaseGranted
-				end
-				return Enum.ProductPurchaseDecision.NotProcessedYet
-			end
-		end
-		return Enum.ProductPurchaseDecision.NotProcessedYet
-	end
+	MarketplaceService.ProcessReceipt = MonetizationAndRewardsService.HandleProcessReceipt
 end
 
 return MonetizationAndRewardsService

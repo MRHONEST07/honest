@@ -8,6 +8,36 @@ local SSS = game:GetService("ServerScriptService")
 
 Players.CharacterAutoLoads = false
 
+-- Self-bootstrap ReplicatedStorage.Remotes so the place boots cleanly from git/Rojo alone
+local function ensureRemotes()
+	local remotes = RS:FindFirstChild("Remotes")
+	if not remotes then
+		remotes = Instance.new("Folder")
+		remotes.Name = "Remotes"
+		remotes.Parent = RS
+	end
+	local eventNames = {
+		"StateSync", "Notify", "VFXEvent", "FloatingCash", "OnboardingSync",
+		"MarketSync", "GlobalEventSync", "SaveLootPrompt", "UseGadget",
+		"ActionRequest", "ShopAction", "BaseTurretBeam", "DayNightSync",
+	}
+	for _, name in eventNames do
+		if not remotes:FindFirstChild(name) then
+			local re = Instance.new("RemoteEvent")
+			re.Name = name
+			re.Parent = remotes
+		end
+	end
+	for _, name in {"GetInitialState", "GetMarketSnapshot"} do
+		if not remotes:FindFirstChild(name) then
+			local rf = Instance.new("RemoteFunction")
+			rf.Name = name
+			rf.Parent = remotes
+		end
+	end
+end
+ensureRemotes()
+
 -- Paint clean cartoon outfit colors on default local character so it looks great immediately with 0 CDN calls!
 local function applyInstantCartoonColors(char: Model)
 	local bc = char:FindFirstChildOfClass("BodyColors")
@@ -87,46 +117,83 @@ GlobalEventService.Start()
 DayNightService.Start()
 MonetizationAndRewardsService.Start()
 
+local SHOP_DEBOUNCE_SECONDS = 0.15
+local ACTION_DEBOUNCE_SECONDS = 0.15
+local MAX_FINITE_NUMBER = 1e9
+
+local lastShopActionAt: {[number]: number} = {}
+local lastActionRequestAt: {[number]: number} = {}
+
+local function isFiniteNumber(v: any): boolean
+	return typeof(v) == "number" and v == v and math.abs(v) < MAX_FINITE_NUMBER
+end
+
+local function isValidShortString(v: any): boolean
+	return typeof(v) == "string" and #v > 0 and #v <= 64
+end
+
 -- Central Shop & Progression RemoteEvent Router
 local shopHandlers: {[string]: (Player, any, any) -> ()} = {
 	BuyUpgrade = function(p, a1)
-		if typeof(a1) == "string" then UpgradeShopService.HandleBuyUpgrade(p, a1) end
+		if isValidShortString(a1) then UpgradeShopService.HandleBuyUpgrade(p, a1) end
 	end,
 	InstantSell = function(p, a1)
-		if typeof(a1) == "string" then BlackMarketService.HandleInstantSell(p, a1) end
+		if isValidShortString(a1) then BlackMarketService.HandleInstantSell(p, a1) end
 	end,
 	ListAuction = function(p, a1, a2)
-		if typeof(a1) == "string" then
-			BlackMarketService.HandleListAuction(p, a1, typeof(a2) == "number" and a2 or nil)
+		if isValidShortString(a1) and (a2 == nil or (isFiniteNumber(a2) and a2 >= 0)) then
+			BlackMarketService.HandleListAuction(p, a1, a2)
 		end
 	end,
 	PlaceBid = function(p, a1)
-		BlackMarketService.HandlePlaceBid(p, typeof(a1) == "number" and a1 or nil)
+		if a1 == nil or (isFiniteNumber(a1) and a1 >= 0) then
+			BlackMarketService.HandlePlaceBid(p, a1)
+		end
 	end,
 	FuseRelics = function(p, a1)
-		if typeof(a1) == "string" then ProgressionService.HandleFuseRelics(p, a1) end
+		if isValidShortString(a1) then ProgressionService.HandleFuseRelics(p, a1) end
 	end,
 	ScrapCraft = function(p) ProgressionService.HandleScrapCraft(p) end,
 	DoRebirth = function(p) ProgressionService.HandleRebirth(p) end,
 	ToggleLock = function(p, a1)
-		if typeof(a1) == "string" then ProgressionService.HandleToggleLock(p, a1) end
+		if isValidShortString(a1) then ProgressionService.HandleToggleLock(p, a1) end
 	end,
 	BuyPass = function(p, a1)
-		if typeof(a1) == "string" then MonetizationAndRewardsService.HandlePurchaseRequest(p, "GamePass", a1) end
+		if isValidShortString(a1) then MonetizationAndRewardsService.HandlePurchaseRequest(p, "GamePass", a1) end
 	end,
 	BuyProduct = function(p, a1)
-		if typeof(a1) == "string" then MonetizationAndRewardsService.HandlePurchaseRequest(p, "DevProduct", a1) end
+		if isValidShortString(a1) then MonetizationAndRewardsService.HandlePurchaseRequest(p, "DevProduct", a1) end
 	end,
 }
 
 local shopRe = RS.Remotes:WaitForChild("ShopAction") :: RemoteEvent
-shopRe.OnServerEvent:Connect(function(player: Player, action: string, arg1: any, arg2: any)
+shopRe.OnServerEvent:Connect(function(player: Player, action: any, arg1: any, arg2: any)
+	if typeof(action) ~= "string" then return end
 	local fn = shopHandlers[action]
-	if fn then fn(player, arg1, arg2) end
+	if not fn then return end
+	if typeof(arg1) == "number" and not isFiniteNumber(arg1) then return end
+	if typeof(arg2) == "number" and not isFiniteNumber(arg2) then return end
+
+	local now = os.clock()
+	if (now - (lastShopActionAt[player.UserId] or 0)) < SHOP_DEBOUNCE_SECONDS then
+		return
+	end
+	lastShopActionAt[player.UserId] = now
+	fn(player, arg1, arg2)
 end)
 
 local actionRe = RS.Remotes:WaitForChild("ActionRequest") :: RemoteEvent
-actionRe.OnServerEvent:Connect(function(player: Player, action: string)
+actionRe.OnServerEvent:Connect(function(player: Player, action: any)
+	if typeof(action) ~= "string" then return end
+	if action ~= "ClaimDaily" and action ~= "SpinWheel" and action ~= "TeleportHome" then
+		return
+	end
+	local now = os.clock()
+	if (now - (lastActionRequestAt[player.UserId] or 0)) < ACTION_DEBOUNCE_SECONDS then
+		return
+	end
+	lastActionRequestAt[player.UserId] = now
+
 	if action == "ClaimDaily" then
 		MonetizationAndRewardsService.HandleClaimDaily(player)
 	elseif action == "SpinWheel" then
@@ -145,17 +212,19 @@ end)
 local function onPlayerReady(player: Player)
 	if not player.Parent then return end
 	local prof = DataProfileService.LoadPlayer(player)
+	if not prof or not player.Parent then return end
 	local baseIdx = BaseService.AssignBase(player)
 	CarryAndHatchService.RestorePlayerPedestals(player)
 	MonetizationAndRewardsService.CheckOwnedPassesOnJoin(player)
-	DataProfileService.RefreshAllFriendCounts()
+	task.spawn(DataProfileService.RefreshAllFriendCounts)
 
 	local function onCharacterAdded(char: Model)
 		local hum = char:WaitForChild("Humanoid", 8) :: Humanoid?
 		local respawned = false
-		local function scheduleRespawn()
+		local function handleDeathAndRespawn()
 			if respawned then return end
 			respawned = true
+			CarryAndHatchService.DropCarriedRelics(player, "Died", true)
 			task.delay(2.0, function()
 				if player.Parent then
 					spawnPlayerInstant(player)
@@ -163,18 +232,20 @@ local function onPlayerReady(player: Player)
 			end)
 		end
 		if hum then
-			hum.Died:Connect(scheduleRespawn)
+			hum.Died:Connect(handleDeathAndRespawn)
 			if hum.Health <= 0 then
-				scheduleRespawn()
+				handleDeathAndRespawn()
 				return
 			end
 		end
 		local root = char:WaitForChild("HumanoidRootPart", 8)
 		if not root then return end
 		task.wait(0.05)
+		if not char.Parent or not player.Parent then return end
 		BaseService.SetCharacterCollisionGroup(player, baseIdx)
 		BaseService.UpdateCharacterTitle(player)
 		BaseService.TeleportToOwnBase(player)
+		CarryAndHatchService.RefreshOverheadVisuals(player)
 		MovementAuthorityService.ApplyAuthorizedStats(player)
 	end
 
@@ -227,9 +298,12 @@ for _, p in Players:GetPlayers() do
 end
 
 Players.PlayerRemoving:Connect(function(player: Player)
+	CarryAndHatchService.FlushPendingHatchOnLeave(player)
 	BaseService.ReleaseBase(player)
 	DataProfileService.UnloadPlayer(player)
 	OnboardingAnalytics.ClearPlayer(player.UserId)
+	lastShopActionAt[player.UserId] = nil
+	lastActionRequestAt[player.UserId] = nil
 	task.defer(DataProfileService.RefreshAllFriendCounts)
 end)
 

@@ -21,6 +21,9 @@ local CustomAnalytics = require(SSS.Analytics.Custom)
 
 local ShieldAndRaidService = {}
 
+local SHIELD_REARM_COOLDOWN = 20
+local SHIELD_TOGGLE_COOLDOWN = 3
+
 function ShieldAndRaidService.IsBaseProtected(baseIndex: number): (boolean, boolean, number)
 	local ownerId = BaseService.GetBaseOwnerUserId(baseIndex)
 	if ownerId == 0 then return false, false, 0 end
@@ -38,31 +41,44 @@ function ShieldAndRaidService.IsBaseProtected(baseIndex: number): (boolean, bool
 	return false, false, 0
 end
 
-function ShieldAndRaidService.ActivateShield(player: Player, extraSeconds: number?)
+function ShieldAndRaidService.ActivateShield(player: Player, extraSeconds: number?): boolean
 	local prof = DataProfileService.GetProfile(player)
 	local meta = DataProfileService.GetMeta(player)
-	if not prof or not meta then return end
+	if not prof or not meta then return false end
 
 	local now = workspace:GetServerTimeNow()
-	meta.ShieldManualOff = false
-	local baseDur = UpgradeConfig.GetShieldDuration(prof.Upgrades.ShieldDuration or 0, prof.RebirthLevel or 0)
 	if extraSeconds and extraSeconds > 0 then
+		meta.ShieldManualOff = false
 		meta.ShieldEndTime = math.max(now, meta.ShieldEndTime) + extraSeconds
+		meta.ShieldCooldownUntil = meta.ShieldEndTime + SHIELD_REARM_COOLDOWN
 	else
+		if now < meta.ShieldCooldownUntil then
+			local waitSec = math.ceil(meta.ShieldCooldownUntil - now)
+			DataProfileService.Notify(player, string.format("Shield recharging! Vulnerable window: %ds left.", waitSec), "Warning", 2.5)
+			return false
+		end
+		local baseDur = UpgradeConfig.GetShieldDuration(prof.Upgrades.ShieldDuration or 0, prof.RebirthLevel or 0)
+		meta.ShieldManualOff = false
 		meta.ShieldEndTime = now + baseDur
+		meta.ShieldCooldownUntil = meta.ShieldEndTime + SHIELD_REARM_COOLDOWN
 	end
 
-	local remaining = math.floor(meta.ShieldEndTime - now + 0.5)
+	local remaining = math.floor(math.max(meta.ShieldEndTime, meta.NewbieEndTime) - now + 0.5)
 	DataProfileService.Notify(player, string.format("LASER SHIELD ON (%ds)! You can walk right through; rivals are blocked!", remaining), "Success", 3)
 
 	local vfx = RS.Remotes:FindFirstChild("VFXEvent") :: RemoteEvent?
 	local base = BaseService.GetPlayerBaseModel(player)
 	local wall = base and base:FindFirstChild("ShieldWall") :: BasePart?
+	if wall then
+		wall.CanCollide = true
+		wall.Transparency = 0.45
+	end
 	if vfx and wall then
 		vfx:FireAllClients("ShieldLocked", wall.Position)
 	end
 
 	DataProfileService.SyncClient(player)
+	return true
 end
 
 function ShieldAndRaidService.ToggleShield(player: Player)
@@ -71,20 +87,46 @@ function ShieldAndRaidService.ToggleShield(player: Player)
 	local baseIdx = BaseService.GetPlayerBaseIndex(player)
 	if baseIdx <= 0 then return end
 
+	local now = workspace:GetServerTimeNow()
+	if now < meta.ShieldToggleCooldownUntil then
+		DataProfileService.Notify(player, string.format("Shield switch cooling down (%ds)!", math.ceil(meta.ShieldToggleCooldownUntil - now)), "Info", 2)
+		return
+	end
+
 	local protected = ShieldAndRaidService.IsBaseProtected(baseIdx)
 	if protected then
-		-- Turn Laser Shield OFF immediately!
+		-- Turn Laser Shield OFF immediately (timer keeps ticking — cannot be reset by toggling!)
 		meta.ShieldManualOff = true
+		meta.ShieldToggleCooldownUntil = now + SHIELD_TOGGLE_COOLDOWN
 		local base = BaseService.GetBaseModel(baseIdx)
 		local wall = base and base:FindFirstChild("ShieldWall") :: BasePart?
 		if wall then
 			wall.CanCollide = false
 			wall.Transparency = 0.94
 		end
-		DataProfileService.Notify(player, "LASER SHIELD TURNED OFF! Press [L] or the button to lock again.", "Info", 3)
+		DataProfileService.Notify(player, "LASER SHIELD TURNED OFF! Timer continues ticking; re-lock only resumes remaining time.", "Info", 3)
+		DataProfileService.SyncClient(player)
+	elseif now < meta.NewbieEndTime or now < meta.ShieldEndTime then
+		-- Resume ONLY the remaining duration on the running shield timer (zero infinite reset!)
+		meta.ShieldManualOff = false
+		meta.ShieldToggleCooldownUntil = now + SHIELD_TOGGLE_COOLDOWN
+		local rem = math.max(meta.NewbieEndTime - now, meta.ShieldEndTime - now)
+		local base = BaseService.GetBaseModel(baseIdx)
+		local wall = base and base:FindFirstChild("ShieldWall") :: BasePart?
+		if wall then
+			wall.CanCollide = true
+			wall.Transparency = 0.45
+		end
+		local vfx = RS.Remotes:FindFirstChild("VFXEvent") :: RemoteEvent?
+		if vfx and wall then
+			vfx:FireAllClients("ShieldLocked", wall.Position)
+		end
+		DataProfileService.Notify(player, string.format("LASER SHIELD RESUMED (%ds left)!", math.ceil(rem)), "Success", 3)
 		DataProfileService.SyncClient(player)
 	else
-		ShieldAndRaidService.ActivateShield(player)
+		if ShieldAndRaidService.ActivateShield(player) then
+			meta.ShieldToggleCooldownUntil = now + SHIELD_TOGGLE_COOLDOWN
+		end
 	end
 end
 
@@ -95,6 +137,7 @@ function ShieldAndRaidService.ApplyBlackoutShieldCut()
 		local meta = DataProfileService.GetMeta(p)
 		if meta and now >= meta.NewbieEndTime and meta.ShieldEndTime > now then
 			meta.ShieldEndTime = math.max(now, meta.ShieldEndTime - 60)
+			meta.ShieldCooldownUntil = meta.ShieldEndTime + SHIELD_REARM_COOLDOWN
 			DataProfileService.SyncClient(p)
 		end
 	end
@@ -136,6 +179,7 @@ function ShieldAndRaidService.BreakNearestRivalShield(attacker: Player): boolean
 	local tMeta = DataProfileService.GetMeta(bestTarget)
 	if tMeta then
 		tMeta.ShieldEndTime = 0
+		tMeta.ShieldCooldownUntil = now + SHIELD_REARM_COOLDOWN
 		tMeta.ShieldBreakImmunityUntil = now + 900 -- 15-minute target immunity!
 		DataProfileService.Notify(attacker, "SHIELD BROKEN! " .. bestTarget.DisplayName .. "'s base is wide open!", "Success", 4.5)
 		DataProfileService.Notify(bestTarget, "WARNING! " .. attacker.DisplayName .. " pulsed your shield! (15m pulse immunity granted!)", "Warning", 5)
