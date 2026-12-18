@@ -54,7 +54,7 @@ UpgradeConfig.Upgrades = {
 		Id = "DualCarry",
 		Category = "Carry",
 		Name = "Dual-Carry Rig",
-		Description = "Carry 2 relics at the same time — double reward, double heist thrill!",
+		Description = "Carry 2 relics at the same time - double reward, double heist thrill!",
 		MaxLevel = 1,
 		BaseCost = 4500,
 		CostScale = 1,
@@ -72,16 +72,6 @@ UpgradeConfig.Upgrades = {
 		CostScale = 2.8,
 		UnitLabel = "Duration",
 	},
-	AutoTurret = {
-		Id = "AutoTurret",
-		Category = "Base",
-		Name = "Auto Pulse Turret",
-		Description = "Defense turret above base door that slows & highlights raiders inside your base.",
-		MaxLevel = 3,
-		BaseCost = 2200,
-		CostScale = 3.2,
-		UnitLabel = "Power",
-	},
 	PedestalSlots = {
 		Id = "PedestalSlots",
 		Category = "Base",
@@ -93,52 +83,22 @@ UpgradeConfig.Upgrades = {
 		UnitLabel = "Slots",
 	},
 
-	-- 4. GADGETS LINE (4 Core Troll/Counter + 2 High-Tier Heist Gadgets)
+	-- 4. GADGETS LINE (3 Core High-Identity Heist & Counter Gadgets)
 	StunBaton = {
 		Id = "StunBaton",
 		Category = "Gadgets",
 		Name = "Neon Stun Baton",
-		Description = "Key [1]: Zap raiders for 2s & force them to drop carried relics! Upgrades reduce cooldown.",
+		Description = "Key [1]: Zap raiders for 2s & return stolen loot in one hit! Upgrades reduce cooldown.",
 		MaxLevel = 4,
 		BaseCost = 250,
 		CostScale = 2.6,
-		UnitLabel = "CD",
-	},
-	TripwireTrap = {
-		Id = "TripwireTrap",
-		Category = "Gadgets",
-		Name = "Laser Tripwire Trap",
-		Description = "Key [2]: Place at doors or narrow paths — launches raiders skyward with a loud alarm!",
-		MaxLevel = 4,
-		BaseCost = 400,
-		CostScale = 2.6,
-		UnitLabel = "CD",
-	},
-	HoloDecoy = {
-		Id = "HoloDecoy",
-		Category = "Gadgets",
-		Name = "Holo Decoy",
-		Description = "Key [3]: Spawn a glowing fake-relic runner & gain 2.5s invisibility to juke chasers!",
-		MaxLevel = 4,
-		BaseCost = 850,
-		CostScale = 2.7,
-		UnitLabel = "CD",
-	},
-	RecallBeacon = {
-		Id = "RecallBeacon",
-		Category = "Gadgets",
-		Name = "Emergency Recall Beacon",
-		Description = "Key [4]/[R]: Channel 2.5s to teleport home WITH your relics! (Interrupted if hit.)",
-		MaxLevel = 4,
-		BaseCost = 1400,
-		CostScale = 2.8,
 		UnitLabel = "CD",
 	},
 	OpticalCloak = {
 		Id = "OpticalCloak",
 		Category = "Gadgets",
 		Name = "Optical Stealth Cloak",
-		Description = "Activate from Gadgets bar: 5s near-invisible stealth for sneaky base raids!",
+		Description = "Key [2]: 5s near-invisible stealth to slip past guards & scout bases! (Disabled while carrying stolen loot.)",
 		MaxLevel = 3,
 		BaseCost = 3600,
 		CostScale = 3.0,
@@ -148,7 +108,7 @@ UpgradeConfig.Upgrades = {
 		Id = "QuantumGrapple",
 		Category = "Gadgets",
 		Name = "Quantum Grapple",
-		Description = "Zip rapidly forward across gaps, platforms, or onto fleeing targets!",
+		Description = "Key [3]: Zip rapidly forward across gaps & platforms! (Disabled while carrying stolen loot.)",
 		MaxLevel = 3,
 		BaseCost = 6000,
 		CostScale = 3.0,
@@ -159,8 +119,8 @@ UpgradeConfig.Upgrades = {
 UpgradeConfig.OrderedIds = {
 	"Speed", "Jetpack",
 	"Exoskeleton", "DualCarry",
-	"ShieldDuration", "AutoTurret", "PedestalSlots",
-	"StunBaton", "TripwireTrap", "HoloDecoy", "RecallBeacon", "OpticalCloak", "QuantumGrapple",
+	"ShieldDuration", "PedestalSlots",
+	"StunBaton", "OpticalCloak", "QuantumGrapple",
 }
 
 function UpgradeConfig.GetCost(upgradeId: string, currentLevel: number): number
@@ -176,7 +136,7 @@ function UpgradeConfig.GetCost(upgradeId: string, currentLevel: number): number
 end
 
 -- Compute authoritative WalkSpeed for a player
-function UpgradeConfig.GetBaseWalkSpeed(speedLevel: number, isSprinting: boolean, blackoutBuff: boolean): number
+function UpgradeConfig.GetBaseWalkSpeed(speedLevel: number, isSprinting: boolean): number
 	-- Default Roblox WalkSpeed is 16; Lv.1 gives +18% (~18.9) matching GDD Section 2.1!
 	local mult = 1
 	if speedLevel >= 1 then
@@ -191,9 +151,6 @@ function UpgradeConfig.GetBaseWalkSpeed(speedLevel: number, isSprinting: boolean
 	if isSprinting then
 		speed *= 1.32
 	end
-	if blackoutBuff then
-		speed *= 1.22
-	end
 	return speed
 end
 
@@ -204,9 +161,6 @@ end
 function UpgradeConfig.GetGadgetCooldown(gadgetId: string, level: number): number
 	local base = ({
 		StunBaton = 8,
-		TripwireTrap = 14,
-		HoloDecoy = 18,
-		RecallBeacon = 24,
 		OpticalCloak = 25,
 		QuantumGrapple = 12,
 	})[gadgetId] or 15

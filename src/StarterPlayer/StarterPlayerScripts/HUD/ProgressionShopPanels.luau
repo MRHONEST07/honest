@@ -13,7 +13,7 @@ local C = UIKit.Colors
 local ProgressionShopPanels = {}
 
 function ProgressionShopPanels.RenderUpgrades(ctx: any)
-	ctx.ModalTitleLbl.Text = "UPGRADES SHOP  —  4 CORE TRACKS"
+	ctx.ModalTitleLbl.Text = "UPGRADES SHOP - 4 CORE TRACKS"
 	local nextOrder = UIKit.ClearModalBody(ctx.ModalBody)
 	local state = ctx.State
 	local activeCategory = ctx.ActiveUpgradeCategory
@@ -42,7 +42,7 @@ function ProgressionShopPanels.RenderUpgrades(ctx: any)
 		local tmRow = UIKit.MakeRowCard(ctx.ModalBody, nextOrder, 56, C.EMERALD)
 		local xp = state.SpeedTrainXP or 0
 		local req = state.SpeedTrainRequired or 10
-		UIKit.MakeLabel(tmRow, string.format("FREE SPEED TREADMILL:  %d / %d XP  —  Jog on your Base or Plaza Treadmill to level up Speed for FREE!", xp, req), UDim2.new(0.96, 0, 0.78, 0), UDim2.new(0.02, 0, 0.11, 0), C.EMERALD, {AlignLeft = true, ZIndex = 13})
+		UIKit.MakeLabel(tmRow, string.format("FREE SPEED TREADMILL:  %d / %d XP  -  Jog on your Base or Plaza Treadmill to level up Speed for FREE!", xp, req), UDim2.new(0.96, 0, 0.78, 0), UDim2.new(0.02, 0, 0.11, 0), C.EMERALD, {AlignLeft = true, ZIndex = 13})
 	end
 
 	for _, upgId in UpgradeConfig.OrderedIds do
@@ -56,7 +56,7 @@ function ProgressionShopPanels.RenderUpgrades(ctx: any)
 
 		local row = UIKit.MakeRowCard(ctx.ModalBody, nextOrder, 76, canAfford and C.EMERALD or C.CYAN)
 		local lvText = isUnlimited
-			and string.format("%s  (Lv.%d • UNLIMITED)", def.Name, lv)
+			and string.format("%s  (Lv.%d | UNLIMITED)", def.Name, lv)
 			or string.format("%s  (Lv.%d / %d)", def.Name, lv, def.MaxLevel)
 		UIKit.MakeLabel(row, lvText, UDim2.new(0.68, 0, 0.42, 0), UDim2.new(0.02, 0, 0.08, 0), C.CYAN, {AlignLeft = true, ZIndex = 13})
 		UIKit.MakeLabel(row, def.Description, UDim2.new(0.68, 0, 0.42, 0), UDim2.new(0.02, 0, 0.52, 0), C.WHITE, {AlignLeft = true, Bold = false, ZIndex = 13})
@@ -75,7 +75,7 @@ function ProgressionShopPanels.RenderIndex(ctx: any)
 	local state = ctx.State
 	local idxCount = state.IndexCount or 0
 	local incBonus, luckBonus = FormatUtil.GetIndexBonuses(idxCount)
-	ctx.ModalTitleLbl.Text = string.format("RELIC INDEX (%d DISCOVERED)  •  +%d%% CASH  •  +%d%% LUCK", idxCount, math.floor(incBonus * 100), math.floor(luckBonus * 100))
+	ctx.ModalTitleLbl.Text = string.format("RELIC INDEX (%d DISCOVERED)  |  +%d%% CASH  |  +%d%% LUCK", idxCount, math.floor(incBonus * 100), math.floor(luckBonus * 100))
 	local nextOrder = UIKit.ClearModalBody(ctx.ModalBody)
 
 	local msCard = UIKit.MakeRowCard(ctx.ModalBody, nextOrder, 72, C.CYAN)
@@ -91,7 +91,7 @@ function ProgressionShopPanels.RenderIndex(ctx: any)
 		local discovered = state.Index and state.Index[def.Id] == true
 		local rCol = GameConfig.RarityColors[def.Rarity] or C.CYAN
 		local row = UIKit.MakeRowCard(ctx.ModalBody, nextOrder, 48, discovered and rCol or Color3.fromRGB(45, 50, 68))
-		UIKit.MakeLabel(row, string.format("%s  [%s • %s]", discovered and def.Name or "??? (Undiscovered)", def.Rarity, def.Series), UDim2.new(0.68, 0, 0.72, 0), UDim2.new(0.02, 0, 0.14, 0), discovered and rCol or Color3.fromRGB(130, 140, 165), {AlignLeft = true, ZIndex = 13})
+		UIKit.MakeLabel(row, string.format("%s  [%s | %s]", discovered and def.Name or "??? (Undiscovered)", def.Rarity, def.Series), UDim2.new(0.68, 0, 0.72, 0), UDim2.new(0.02, 0, 0.14, 0), discovered and rCol or Color3.fromRGB(130, 140, 165), {AlignLeft = true, ZIndex = 13})
 		UIKit.MakeLabel(row, discovered and ("Base: " .. FormatUtil.Cash(def.BaseIncome) .. "/s") or "LOCKED", UDim2.new(0.26, 0, 0.72, 0), UDim2.new(0.72, 0, 0.14, 0), discovered and C.EMERALD or Color3.fromRGB(110, 118, 140), {ZIndex = 13})
 	end
 end
@@ -99,7 +99,7 @@ end
 function ProgressionShopPanels.RenderRebirth(ctx: any)
 	local state = ctx.State
 	local curR = state.RebirthLevel or 0
-	ctx.ModalTitleLbl.Text = string.format("REBIRTH ASCENSION  (CURRENT: R%d • %.1fx INCOME)", curR, FormatUtil.GetRebirthMultiplier(curR))
+	ctx.ModalTitleLbl.Text = string.format("REBIRTH ASCENSION  (CURRENT: R%d | %.1fx INCOME)", curR, FormatUtil.GetRebirthMultiplier(curR))
 	local nextOrder = UIKit.ClearModalBody(ctx.ModalBody)
 
 	local nextTier = GameConfig.RebirthTiers[curR + 1]
@@ -110,12 +110,12 @@ function ProgressionShopPanels.RenderRebirth(ctx: any)
 	end
 
 	local reqCard = UIKit.MakeRowCard(ctx.ModalBody, nextOrder, 120, C.GOLD)
-	UIKit.MakeLabel(reqCard, string.format("NEXT TIER: REBIRTH %d  —  [%s]", nextTier.Level, nextTier.Title), UDim2.new(0.96, 0, 0.30, 0), UDim2.new(0.02, 0, 0.06, 0), nextTier.TitleColor, {AlignLeft = true, ZIndex = 13})
-	UIKit.MakeLabel(reqCard, string.format("REWARDS: %.1fx Permanent Cash  •  +%ds Base Shield  •  Unlocks Base Floor %d  •  Glowing Title", nextTier.IncomeMult, nextTier.ShieldBonus, nextTier.FloorUnlock), UDim2.new(0.96, 0, 0.28, 0), UDim2.new(0.02, 0, 0.38, 0), C.EMERALD, {AlignLeft = true, Bold = false, ZIndex = 13})
+	UIKit.MakeLabel(reqCard, string.format("NEXT TIER: REBIRTH %d  -  [%s]", nextTier.Level, nextTier.Title), UDim2.new(0.96, 0, 0.30, 0), UDim2.new(0.02, 0, 0.06, 0), nextTier.TitleColor, {AlignLeft = true, ZIndex = 13})
+	UIKit.MakeLabel(reqCard, string.format("REWARDS: %.1fx Permanent Cash  |  +%ds Base Shield  |  Unlocks Base Floor %d  |  Glowing Title", nextTier.IncomeMult, nextTier.ShieldBonus, nextTier.FloorUnlock), UDim2.new(0.96, 0, 0.28, 0), UDim2.new(0.02, 0, 0.38, 0), C.EMERALD, {AlignLeft = true, Bold = false, ZIndex = 13})
 	UIKit.MakeLabel(reqCard, string.format("REQUIREMENTS: %s Cash  +  Own any %s+ Relic (Placed or Inventory)", FormatUtil.Cash(nextTier.CostCoins), nextTier.RequiredRarity), UDim2.new(0.96, 0, 0.26, 0), UDim2.new(0.02, 0, 0.68, 0), C.WHITE, {AlignLeft = true, Bold = false, ZIndex = 13})
 
 	local fairCard = UIKit.MakeRowCard(ctx.ModalBody, nextOrder, 76, C.CYAN)
-	UIKit.MakeLabel(fairCard, "FAIR REBIRTH RULES: Resets ordinary Cash, basic upgrades & unlocked relics. YOU KEEP: Full Relic Index, All Game Passes, Abyss Scrap, All 6 Gadgets, and up to 4 VAULT-LOCKED Relics!", UDim2.new(0.96, 0, 0.84, 0), UDim2.new(0.02, 0, 0.08, 0), C.CYAN, {Bold = false, Wrapped = true, ZIndex = 13})
+	UIKit.MakeLabel(fairCard, "FAIR REBIRTH RULES: Resets ordinary Cash, basic upgrades & unlocked relics. YOU KEEP: Full Relic Index, All Game Passes, All 3 Gadgets, and up to 4 VAULT-LOCKED Relics!", UDim2.new(0.96, 0, 0.84, 0), UDim2.new(0.02, 0, 0.08, 0), C.CYAN, {Bold = false, Wrapped = true, ZIndex = 13})
 
 	local canCash = (state.Coins or 0) >= nextTier.CostCoins
 	local rebBtn = UIKit.MakeButton(ctx.ModalBody, canCash and ("ASCEND TO REBIRTH " .. nextTier.Level) or ("NEED " .. FormatUtil.Cash(nextTier.CostCoins)), UDim2.new(0.98, 0, 0, 56), UDim2.new(), canCash and C.GOLD or C.MUTED, canCash and C.PURE_WHITE or C.WHITE, C.OUTLINE, 13)
@@ -131,7 +131,7 @@ function ProgressionShopPanels.RenderRewards(ctx: any)
 	local state = ctx.State
 
 	local dCard = UIKit.MakeRowCard(ctx.ModalBody, nextOrder, 120, C.EMERALD)
-	UIKit.MakeLabel(dCard, string.format("7-DAY LOGIN STREAK (Day %d / 7)  —  Day 7: Neon Mythic Relic!", state.DailyStreak or 0), UDim2.new(0.68, 0, 0.34, 0), UDim2.new(0.02, 0, 0.08, 0), C.EMERALD, {AlignLeft = true, ZIndex = 13})
+	UIKit.MakeLabel(dCard, string.format("7-DAY LOGIN STREAK (Day %d / 7)  -  Day 7: Neon Mythic Relic!", state.DailyStreak or 0), UDim2.new(0.68, 0, 0.34, 0), UDim2.new(0.02, 0, 0.08, 0), C.EMERALD, {AlignLeft = true, ZIndex = 13})
 
 	local dayStrs = {}
 	for _, r in GameConfig.DailyRewards do
@@ -149,13 +149,13 @@ function ProgressionShopPanels.RenderRewards(ctx: any)
 	local wCard = UIKit.MakeRowCard(ctx.ModalBody, nextOrder, 142, C.GOLD)
 	local spins = state.FreeSpins or 0
 	local playMin = math.floor((state.SessionPlaySeconds or 0) / 60)
-	UIKit.MakeLabel(wCard, string.format("FREE ONLINE SPIN WHEEL  —  %d Spin(s) Ready  (Played: %dm | Free spins at 10m / 20m / 30m!)", spins, playMin), UDim2.new(0.70, 0, 0.28, 0), UDim2.new(0.02, 0, 0.06, 0), C.GOLD, {AlignLeft = true, ZIndex = 13})
+	UIKit.MakeLabel(wCard, string.format("FREE ONLINE SPIN WHEEL  -  %d Spin(s) Ready  (Played: %dm | Free spins at 10m / 20m / 30m!)", spins, playMin), UDim2.new(0.70, 0, 0.28, 0), UDim2.new(0.02, 0, 0.06, 0), C.GOLD, {AlignLeft = true, ZIndex = 13})
 
 	local oddsParts = {}
 	for _, pr in GameConfig.SpinWheelPrizes do
 		table.insert(oddsParts, string.format("%s (%d%%)", pr.Label, pr.Percent))
 	end
-	UIKit.MakeLabel(wCard, "EXACT ODDS (Total 100%): " .. table.concat(oddsParts, "  •  "), UDim2.new(0.70, 0, 0.56, 0), UDim2.new(0.02, 0, 0.38, 0), C.WHITE, {AlignLeft = true, Bold = false, Wrapped = true, ZIndex = 13})
+	UIKit.MakeLabel(wCard, "EXACT ODDS (Total 100%): " .. table.concat(oddsParts, "  |  "), UDim2.new(0.70, 0, 0.56, 0), UDim2.new(0.02, 0, 0.38, 0), C.WHITE, {AlignLeft = true, Bold = false, Wrapped = true, ZIndex = 13})
 
 	local spinBtn = UIKit.MakeButton(wCard, spins > 0 and ("SPIN (" .. spins .. ")") or "PLAY TO EARN", UDim2.new(0.24, 0, 0.56, 0), UDim2.new(0.74, 0, 0.22, 0), spins > 0 and C.GOLD or C.MUTED, spins > 0 and C.PURE_WHITE or C.WHITE, nil, 13)
 	if spins > 0 then
@@ -165,12 +165,12 @@ function ProgressionShopPanels.RenderRewards(ctx: any)
 	end
 
 	local fCard = UIKit.MakeRowCard(ctx.ModalBody, nextOrder, 56, C.CYAN)
-	UIKit.MakeLabel(fCard, string.format("PLAY WITH FRIENDS AURA: +%d%% Active (%d Friend(s) in Server — +10%% per friend up to +50%%!)", math.min(5, state.FriendCount or 0) * 10, state.FriendCount or 0), UDim2.new(0.96, 0, 0.76, 0), UDim2.new(0.02, 0, 0.12, 0), C.CYAN, {ZIndex = 13})
+	UIKit.MakeLabel(fCard, string.format("PLAY WITH FRIENDS AURA: +%d%% Active (%d Friend(s) in Server - +10%% per friend up to +50%%!)", math.min(5, state.FriendCount or 0) * 10, state.FriendCount or 0), UDim2.new(0.96, 0, 0.76, 0), UDim2.new(0.02, 0, 0.12, 0), C.CYAN, {ZIndex = 13})
 end
 
 function ProgressionShopPanels.RenderShop(ctx: any)
 	local state = ctx.State
-	ctx.ModalTitleLbl.Text = "ROBUX SHOP  —  FAIR PERKS & SERVER BOOSTS" .. (state.IsStudio and " (STUDIO SANDBOX)" or "")
+	ctx.ModalTitleLbl.Text = "ROBUX SHOP - FAIR PERKS & SERVER BOOSTS" .. (state.IsStudio and " (STUDIO SANDBOX)" or "")
 	local nextOrder = UIKit.ClearModalBody(ctx.ModalBody)
 
 	local oddsCard = UIKit.MakeRowCard(ctx.ModalBody, nextOrder, 68, C.CYAN)

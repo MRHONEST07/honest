@@ -1,6 +1,8 @@
 --!strict
--- 10-Minute Server Global Events: Meteor Secret Drop, Black Market 2x Frenzy, Neon Blackout
+-- 10-Minute Server Global Meteor Event: Zone 4 Mythic/Secret Drops + Server-Wide Cosmic/DarkMatter Scan Boost
+-- Event-driven state sync (broadcasts on transition/join only - zero 1Hz server spam!)
 
+local Players = game:GetService("Players")
 local Lighting = game:GetService("Lighting")
 local RS = game:GetService("ReplicatedStorage")
 
@@ -8,45 +10,38 @@ local GameConfig = require(RS.Config.GameConfig)
 local DataProfileService = require(script.Parent.DataProfileService)
 local DayNightService = require(script.Parent.DayNightService)
 local RelicSpawnerService = require(script.Parent.RelicSpawnerService)
-local BlackMarketService = require(script.Parent.BlackMarketService)
-local ShieldAndRaidService = require(script.Parent.ShieldAndRaidService)
-local MovementAuthorityService = require(script.Parent.MovementAuthorityService)
 
 local GlobalEventService = {}
 
-local EVENT_CYCLE = {"MeteorSecret", "MarketFrenzy", "NeonBlackout"}
-local cycleIndex = 0
 local activeEventId: string? = nil
 local activeEventEndsAt = 0
 local nextEventAt = 0
 
-local function broadcastEventState()
-	local re = RS.Remotes:FindFirstChild("GlobalEventSync") :: RemoteEvent?
-	if not re then return end
-	local now = workspace:GetServerTimeNow()
+local function buildEventPayload()
 	local evDef = activeEventId and GameConfig.GlobalEvents.Events[activeEventId] or nil
-	re:FireAllClients({
+	return {
 		ActiveId = activeEventId,
 		ActiveName = evDef and evDef.Name or nil,
-		ActiveRemaining = activeEventId and math.max(0, activeEventEndsAt - now) or 0,
-		NextIn = math.max(0, nextEventAt - now),
+		EndsAt = activeEventEndsAt,
+		NextEventAt = nextEventAt,
 		ServerLuck = RelicSpawnerService.GetServerLuckMultiplier(),
-	})
+	}
+end
+
+function GlobalEventService.BroadcastState()
+	local re = RS.Remotes:FindFirstChild("GlobalEventSync") :: RemoteEvent?
+	if re then
+		re:FireAllClients(buildEventPayload())
+	end
 end
 
 local function endCurrentEvent()
 	if not activeEventId then return end
-	local ended = activeEventId
 	activeEventId = nil
 	activeEventEndsAt = 0
-
-	if ended == "MarketFrenzy" then
-		BlackMarketService.SetFrenzy2x(false)
-	elseif ended == "NeonBlackout" then
-		MovementAuthorityService.SetBlackoutAura(false)
-	end
+	RelicSpawnerService.SetMeteorBoost(false, 0)
 	DayNightService.ApplyCurrentLighting(1.5)
-	broadcastEventState()
+	GlobalEventService.BroadcastState()
 end
 
 function GlobalEventService.TriggerEvent(eventId: string, triggeredBy: string?)
@@ -59,11 +54,11 @@ function GlobalEventService.TriggerEvent(eventId: string, triggeredBy: string?)
 	activeEventEndsAt = now + def.Duration
 
 	local prefix = triggeredBy and (triggeredBy .. " SUMMONED: ") or "GLOBAL EVENT: "
-	DataProfileService.Broadcast(prefix .. def.Name .. " — " .. def.Description, "Banner", 6.5)
+	DataProfileService.Broadcast(prefix .. def.Name .. " - " .. def.Description, "Banner", 6.5)
 
 	local vfx = RS.Remotes:FindFirstChild("VFXEvent") :: RemoteEvent?
-
 	if eventId == "MeteorSecret" then
+		RelicSpawnerService.SetMeteorBoost(true, def.Duration)
 		Lighting.ClockTime = 16.5
 		Lighting.Ambient = Color3.fromRGB(165, 140, 195)
 		Lighting.OutdoorAmbient = Color3.fromRGB(190, 160, 220)
@@ -71,22 +66,22 @@ function GlobalEventService.TriggerEvent(eventId: string, triggeredBy: string?)
 		task.delay(1.8, function()
 			RelicSpawnerService.SpawnMeteorDrops()
 		end)
-	elseif eventId == "MarketFrenzy" then
-		Lighting.Ambient = Color3.fromRGB(178, 168, 138)
-		BlackMarketService.SetFrenzy2x(true)
-	elseif eventId == "NeonBlackout" then
-		Lighting.ClockTime = 17.2
-		Lighting.Ambient = Color3.fromRGB(185, 132, 142)
-		Lighting.OutdoorAmbient = Color3.fromRGB(205, 148, 158)
-		ShieldAndRaidService.ApplyBlackoutShieldCut()
-		MovementAuthorityService.SetBlackoutAura(true)
 	end
 
-	broadcastEventState()
+	GlobalEventService.BroadcastState()
 end
 
 function GlobalEventService.Start()
 	nextEventAt = workspace:GetServerTimeNow() + GameConfig.GlobalEvents.FirstEventDelay
+
+	Players.PlayerAdded:Connect(function(player)
+		task.delay(1.5, function()
+			local re = RS.Remotes:FindFirstChild("GlobalEventSync") :: RemoteEvent?
+			if re and player.Parent then
+				re:FireClient(player, buildEventPayload())
+			end
+		end)
+	end)
 
 	task.spawn(function()
 		while true do
@@ -96,11 +91,9 @@ function GlobalEventService.Start()
 				endCurrentEvent()
 			end
 			if not activeEventId and now >= nextEventAt then
-				cycleIndex = (cycleIndex % #EVENT_CYCLE) + 1
 				nextEventAt = now + GameConfig.GlobalEvents.IntervalSeconds
-				GlobalEventService.TriggerEvent(EVENT_CYCLE[cycleIndex])
+				GlobalEventService.TriggerEvent("MeteorSecret")
 			end
-			broadcastEventState()
 		end
 	end)
 end

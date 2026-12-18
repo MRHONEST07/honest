@@ -14,8 +14,7 @@ local DataProfileService = require(script.Parent.DataProfileService)
 local BaseService = require(script.Parent.BaseService)
 local MovementAuthorityService = require(script.Parent.MovementAuthorityService)
 local UpgradeShopService = require(script.Parent.UpgradeShopService)
-local OnboardingAnalytics = require(SSS.Analytics.Onboarding)
-local CustomAnalytics = require(SSS.Analytics.Custom)
+local Analytics = require(SSS:WaitForChild("Analytics"))
 
 local TreadmillService = {}
 
@@ -72,7 +71,7 @@ local function awardTreadmillStep(player: Player, beltPos: Vector3)
 		prof.SpeedTrainXP = 0
 		prof.Upgrades.Speed = curLv + 1
 		MovementAuthorityService.ApplyAuthorizedStats(player)
-		CustomAnalytics.Log(player, "TreadmillSpeedLevelUp", curLv + 1)
+		Analytics.LogCustom(player, "TreadmillSpeedLevelUp", curLv + 1)
 
 		if fc then
 			fc:FireClient(player, beltPos + Vector3.new(0, 4.5, 0), "SPEED LV." .. tostring(curLv + 1) .. " UP!")
@@ -82,7 +81,7 @@ local function awardTreadmillStep(player: Player, beltPos: Vector3)
 
 		if prof.Upgrades.Speed >= 1 and prof.OnboardingStep < 6 then
 			prof.OnboardingStep = 6
-			OnboardingAnalytics.LogStep(player, 6)
+			Analytics.LogOnboardingStep(player, 6)
 			local ob = RS.Remotes:FindFirstChild("OnboardingSync") :: RemoteEvent?
 			if ob then ob:FireClient(player, 6, BaseService.GetPlayerBaseIndex(player)) end
 			DataProfileService.Notify(player, "TREADMILL LEVEL UP! Speed Lv.1 (+18%)! Now outrun the Rookie Guards!", "Success", 5)

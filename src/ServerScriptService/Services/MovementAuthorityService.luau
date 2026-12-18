@@ -11,8 +11,8 @@ local DataProfileService = require(script.Parent.DataProfileService)
 local MovementAuthorityService = {}
 
 local lastValidPos: {[number]: Vector3} = {}
-local activeBlackout = false
 local carryPenaltyProvider: ((Player) -> number)? = nil
+local stolenCarryProvider: ((Player) -> boolean)? = nil
 local jetpackFuel: {[number]: number} = {}
 local lastLaunchPadAt: {[number]: number} = {}
 local launchGraceUntil: {[number]: number} = {}
@@ -21,8 +21,8 @@ function MovementAuthorityService.SetCarryPenaltyProvider(fn: (Player) -> number
 	carryPenaltyProvider = fn
 end
 
-function MovementAuthorityService.SetBlackoutAura(enabled: boolean)
-	activeBlackout = enabled
+function MovementAuthorityService.SetStolenCarryProvider(fn: (Player) -> boolean)
+	stolenCarryProvider = fn
 end
 
 function MovementAuthorityService.ComputeAuthorizedSpeed(player: Player): number
@@ -36,7 +36,7 @@ function MovementAuthorityService.ComputeAuthorizedSpeed(player: Player): number
 	end
 
 	local speedLv = prof.Upgrades.Speed or 0
-	local baseSpeed = UpgradeConfig.GetBaseWalkSpeed(speedLv, meta.IsSprinting, activeBlackout)
+	local baseSpeed = UpgradeConfig.GetBaseWalkSpeed(speedLv, meta.IsSprinting)
 	if prof.OwnedPasses.StarterPack then
 		baseSpeed *= 1.15
 	end
@@ -46,6 +46,11 @@ function MovementAuthorityService.ComputeAuthorizedSpeed(player: Player): number
 	local exoLv = prof.Upgrades.Exoskeleton or 0
 	local effectivePenalty = rawPenalty * math.max(0, 1 - exoLv * 0.20)
 	local speed = baseSpeed * (1 - effectivePenalty)
+
+	-- Unmitigated heist slow when carrying stolen rival loot so chases stay fair
+	if stolenCarryProvider and stolenCarryProvider(player) then
+		speed *= 0.88
+	end
 
 	if now < meta.SlowedUntil then
 		speed *= 0.55

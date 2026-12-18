@@ -1,5 +1,5 @@
 --!strict
--- Endgame Anti-Inflation Loop: Rebirth Ascension (2F/3F Expansion + Multipliers), Abyss Fusion Forge (3-to-1 + 10-Pity), Scrap Craft & Vault Locking
+-- Endgame Anti-Inflation Loop: Rebirth Ascension (2F/3F Expansion + Multipliers), Abyss Fusion Forge (3-to-1) & Vault Locking
 
 local RS = game:GetService("ReplicatedStorage")
 local SSS = game:GetService("ServerScriptService")
@@ -15,8 +15,8 @@ local DataProfileService = require(script.Parent.DataProfileService)
 local BaseService = require(script.Parent.BaseService)
 local CarryAndHatchService = require(script.Parent.CarryAndHatchService)
 local MovementAuthorityService = require(script.Parent.MovementAuthorityService)
-local CurrencyAnalytics = require(SSS.Analytics.Currency)
-local CustomAnalytics = require(SSS.Analytics.Custom)
+local RelicSpawnerService = require(script.Parent.RelicSpawnerService)
+local Analytics = require(SSS:WaitForChild("Analytics"))
 
 local ProgressionService = {}
 
@@ -71,7 +71,7 @@ function ProgressionService.HandleToggleLock(player: Player, itemUid: string)
 	end
 end
 
--- Abyss Fusion Forge: Fuse 3 same-rarity relics -> Next Rarity Tier + 10-Fusion Pity Bar!
+-- Abyss Fusion Forge: Fuse 3 same-rarity relics -> Next Rarity Tier
 function ProgressionService.HandleFuseRelics(player: Player, targetRarity: string): boolean
 	local prof = DataProfileService.GetProfile(player)
 	if not prof then return false end
@@ -101,28 +101,20 @@ function ProgressionService.HandleFuseRelics(player: Player, targetRarity: strin
 		table.remove(prof.Inventory, indices[k])
 	end
 
-	prof.FusionPity += 1
-	local hitPity = prof.FusionPity >= GameConfig.Fusion.PityThreshold
-	if hitPity then
-		prof.FusionPity = 0
-	end
-
 	-- Determine output rarity
 	local outRarity = GameConfig.RarityOrder[math.min(6, rank + 1)]
 	if targetRarity == "Mythic" then
-		-- 3 Mythics -> 35% Secret on Pity, 12% Secret normally, else High-Mutation Mythic!
-		local secretChance = hitPity and GameConfig.Fusion.MythicSecretPityChance or 0.12
-		outRarity = (math.random() < secretChance) and "Secret" or "Mythic"
+		outRarity = (math.random() < GameConfig.Fusion.MythicSecretChance) and "Secret" or "Mythic"
 	end
 
 	local pool = RelicConfig.ByRarity[outRarity] or RelicConfig.ByRarity.Rare
 	local def = pool[math.random(1, #pool)]
 	local _, idxLuck = FormatUtil.GetIndexBonuses(prof.IndexCount)
-	local muts = MutationConfig.RollMutations("Zone4", 1.3 + idxLuck, hitPity)
+	local muts = MutationConfig.RollMutations("Zone4", 1.3 + idxLuck, false, RelicSpawnerService.IsMeteorBoostActive())
 
 	grantForgedRelic(player, prof, def, muts)
 
-	CustomAnalytics.Log(player, "FusionCompleted", 1, "OutRarity - " .. outRarity, hitPity and "Pity - True" or "Pity - False")
+	Analytics.LogCustom(player, "FusionCompleted", 1, "OutRarity - " .. outRarity)
 
 	local vfx = RS.Remotes:FindFirstChild("VFXEvent") :: RemoteEvent?
 	if vfx then
@@ -130,7 +122,6 @@ function ProgressionService.HandleFuseRelics(player: Player, targetRarity: strin
 			RelicName = def.Name,
 			Rarity = def.Rarity,
 			Mutations = FormatUtil.FormatMutations(muts),
-			HitPity = hitPity,
 		})
 	end
 
@@ -144,34 +135,7 @@ function ProgressionService.HandleFuseRelics(player: Player, targetRarity: strin
 	return true
 end
 
--- Scrap Craft: Spend 250 Abyss Scrap to forge a guaranteed Mutated Rare/Epic/Legendary Relic!
-function ProgressionService.HandleScrapCraft(player: Player): boolean
-	local prof = DataProfileService.GetProfile(player)
-	if not prof then return false end
-	local cost = GameConfig.Fusion.ScrapCraftCost
-	if prof.Scrap < cost then
-		DataProfileService.Notify(player, string.format("Need %d Abyss Scrap (you have %d)!", cost, prof.Scrap), "Warning", 3)
-		return false
-	end
-
-	prof.Scrap -= cost
-	CurrencyAnalytics.LogSink(player, "AbyssScrap", cost, prof.Scrap, Enum.AnalyticsEconomyTransactionType.Gameplay.Name, "ScrapCraft")
-
-	local r = math.random()
-	local outRarity = r < 0.12 and "Legendary" or (r < 0.52 and "Epic" or "Rare")
-	local pool = RelicConfig.ByRarity[outRarity]
-	local def = pool[math.random(1, #pool)]
-	local muts = MutationConfig.RollMutations("Zone3", 1.5, false)
-	if #muts == 0 then table.insert(muts, "Neon") end
-
-	grantForgedRelic(player, prof, def, muts)
-
-	DataProfileService.Notify(player, string.format("SCRAP FORGED: %s (%s) %s!", def.Name, def.Rarity, FormatUtil.FormatMutations(muts)), "Success", 4)
-	DataProfileService.SyncClient(player)
-	return true
-end
-
--- Rebirth Ascension: Reset cash & basic upgrades -> Keep Index/Passes/Scrap/Gadgets/Locked Vault Relics -> Permanent Multiplier + 2F/3F Base!
+-- Rebirth Ascension: Reset cash & basic upgrades -> Keep Index/Passes/Gadgets/Locked Vault Relics -> Permanent Multiplier + 2F/3F Base!
 function ProgressionService.HandleRebirth(player: Player): boolean
 	local prof = DataProfileService.GetProfile(player)
 	local base = BaseService.GetPlayerBaseModel(player)
@@ -196,16 +160,16 @@ function ProgressionService.HandleRebirth(player: Player): boolean
 		return false
 	end
 
-	-- Execute Rebirth Reset while PRESERVING Index, OwnedPasses, Scrap, Gadgets, and Vault-Locked Inventory relics!
+	-- Execute Rebirth Reset while PRESERVING Index, OwnedPasses, Gadgets, and Vault-Locked Inventory relics!
 	local oldCoins = prof.Coins
 	prof.Coins = 0
 	prof.RebirthLevel = nextLv
 
-	CurrencyAnalytics.LogSink(player, "Coins", oldCoins, 0, Enum.AnalyticsEconomyTransactionType.Gameplay.Name, "Rebirth_" .. nextLv)
-	CustomAnalytics.Log(player, "RebirthCompleted", nextLv, "Title - " .. tier.Title)
+	Analytics.LogSink(player, "Coins", oldCoins, 0, Enum.AnalyticsEconomyTransactionType.Gameplay.Name, "Rebirth_" .. nextLv)
+	Analytics.LogCustom(player, "RebirthCompleted", nextLv, "Title - " .. tier.Title)
 
-	-- Reset non-gadget base upgrades (keep all 6 Gadgets unlocked!)
-	for _, k in {"Speed", "Jetpack", "Exoskeleton", "DualCarry", "ShieldDuration", "AutoTurret", "PedestalSlots"} do
+	-- Reset non-gadget base upgrades (keep all 3 Gadgets unlocked!)
+	for _, k in {"Speed", "Jetpack", "Exoskeleton", "DualCarry", "ShieldDuration", "PedestalSlots"} do
 		prof.Upgrades[k] = 0
 	end
 

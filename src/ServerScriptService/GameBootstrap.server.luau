@@ -19,7 +19,7 @@ local function ensureRemotes()
 	local eventNames = {
 		"StateSync", "Notify", "VFXEvent", "FloatingCash", "OnboardingSync",
 		"MarketSync", "GlobalEventSync", "SaveLootPrompt", "UseGadget",
-		"ActionRequest", "ShopAction", "BaseTurretBeam", "DayNightSync",
+		"ActionRequest", "ShopAction", "DayNightSync",
 	}
 	for _, name in eventNames do
 		if not remotes:FindFirstChild(name) then
@@ -97,7 +97,7 @@ local GlobalEventService = require(Services:WaitForChild("GlobalEventService"))
 local MonetizationAndRewardsService = require(Services:WaitForChild("MonetizationAndRewardsService"))
 local TreadmillService = require(Services:WaitForChild("TreadmillService"))
 local DayNightService = require(Services:WaitForChild("DayNightService"))
-local OnboardingAnalytics = require(SSS:WaitForChild("Analytics"):WaitForChild("Onboarding"))
+local Analytics = require(SSS:WaitForChild("Analytics"))
 
 -- Start all services in clean dependency order
 DataProfileService.Start()
@@ -140,20 +140,9 @@ local shopHandlers: {[string]: (Player, any, any) -> ()} = {
 	InstantSell = function(p, a1)
 		if isValidShortString(a1) then BlackMarketService.HandleInstantSell(p, a1) end
 	end,
-	ListAuction = function(p, a1, a2)
-		if isValidShortString(a1) and (a2 == nil or (isFiniteNumber(a2) and a2 >= 0)) then
-			BlackMarketService.HandleListAuction(p, a1, a2)
-		end
-	end,
-	PlaceBid = function(p, a1)
-		if a1 == nil or (isFiniteNumber(a1) and a1 >= 0) then
-			BlackMarketService.HandlePlaceBid(p, a1)
-		end
-	end,
 	FuseRelics = function(p, a1)
 		if isValidShortString(a1) then ProgressionService.HandleFuseRelics(p, a1) end
 	end,
-	ScrapCraft = function(p) ProgressionService.HandleScrapCraft(p) end,
 	DoRebirth = function(p) ProgressionService.HandleRebirth(p) end,
 	ToggleLock = function(p, a1)
 		if isValidShortString(a1) then ProgressionService.HandleToggleLock(p, a1) end
@@ -201,7 +190,7 @@ actionRe.OnServerEvent:Connect(function(player: Player, action: any)
 	elseif action == "TeleportHome" then
 		local carried = CarryAndHatchService.GetCarried(player)
 		if #carried > 0 then
-			DataProfileService.Notify(player, "Run back or use [4] Recall Beacon while carrying relics!", "Info", 3)
+			DataProfileService.Notify(player, "Run back to your Base while carrying relics!", "Info", 3)
 		else
 			BaseService.TeleportToOwnBase(player)
 		end
@@ -256,7 +245,7 @@ local function onPlayerReady(player: Player)
 		task.spawn(spawnPlayerInstant, player)
 	end
 
-	OnboardingAnalytics.LogStep(player, 1)
+	Analytics.LogOnboardingStep(player, 1)
 	local ob = RS.Remotes:FindFirstChild("OnboardingSync") :: RemoteEvent?
 	if ob then
 		ob:FireClient(player, prof.OnboardingStep, baseIdx)
@@ -265,7 +254,7 @@ local function onPlayerReady(player: Player)
 
 	-- Private Server welcome notice
 	if game.PrivateServerId ~= "" and game.PrivateServerOwnerId ~= 0 then
-		DataProfileService.Notify(player, "PRIVATE NEON SERVER — Safe PvE Salvage & Fusion Mode!", "Success", 5)
+		DataProfileService.Notify(player, "PRIVATE NEON SERVER - Safe PvE Salvage & Fusion Mode!", "Success", 5)
 	end
 end
 
@@ -298,13 +287,14 @@ for _, p in Players:GetPlayers() do
 end
 
 Players.PlayerRemoving:Connect(function(player: Player)
+	CarryAndHatchService.ReturnStolenRelics(player, "Thief left server")
 	CarryAndHatchService.FlushPendingHatchOnLeave(player)
 	BaseService.ReleaseBase(player)
 	DataProfileService.UnloadPlayer(player)
-	OnboardingAnalytics.ClearPlayer(player.UserId)
+	Analytics.ClearPlayer(player.UserId)
 	lastShopActionAt[player.UserId] = nil
 	lastActionRequestAt[player.UserId] = nil
 	task.defer(DataProfileService.RefreshAllFriendCounts)
 end)
 
-print("[AbyssSteal] Server Bootstrap Online — All 16 Services Active!")
+print("[AbyssSteal] Server Bootstrap Online - All 16 Services Active!")

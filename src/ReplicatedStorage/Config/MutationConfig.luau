@@ -78,10 +78,36 @@ MutationConfig.ZoneAllowed = {
 	Meteor = {"DarkMatter", "Giant", "Glitch", "Cosmic"},
 }
 
-function MutationConfig.RollMutations(zone: string, luckMultiplier: number, guaranteedHigh: boolean?): {string}
+local function applyMeteorBoostRolls(result: {string}, hasMut: {[string]: boolean}, luck: number)
+	local dmChance = math.min(0.65, math.max(0.28, MutationConfig.Mutations.DarkMatter.BaseChance * luck * 2.5))
+	if not hasMut.DarkMatter and math.random() < dmChance then
+		table.insert(result, "DarkMatter")
+		hasMut.DarkMatter = true
+	end
+	local cosChance = math.min(0.45, math.max(0.16, MutationConfig.Mutations.Cosmic.BaseChance * luck * 4.0))
+	if not hasMut.Cosmic and math.random() < cosChance then
+		table.insert(result, "Cosmic")
+		hasMut.Cosmic = true
+	end
+end
+
+function MutationConfig.RollMeteorBonus(existing: {string}, luckMultiplier: number): {string}
+	local luck = math.max(1, luckMultiplier or 1)
+	local result = {}
+	local hasMut: {[string]: boolean} = {}
+	for _, id in existing do
+		table.insert(result, id)
+		hasMut[id] = true
+	end
+	applyMeteorBoostRolls(result, hasMut, luck)
+	return result
+end
+
+function MutationConfig.RollMutations(zone: string, luckMultiplier: number, guaranteedHigh: boolean?, meteorBoost: boolean?): {string}
 	local allowed = MutationConfig.ZoneAllowed[zone] or MutationConfig.Order
 	local luck = math.max(1, luckMultiplier or 1)
 	local result = {}
+	local hasMut: {[string]: boolean} = {}
 
 	for _, id in allowed do
 		local def = MutationConfig.Mutations[id]
@@ -89,19 +115,18 @@ function MutationConfig.RollMutations(zone: string, luckMultiplier: number, guar
 			local chance = math.min(0.85, def.BaseChance * luck)
 			if math.random() < chance then
 				table.insert(result, id)
+				hasMut[id] = true
 			end
 		end
 	end
 
-	-- Guarantee at least one high-tier mutation (DarkMatter / Glitch / Cosmic) when triggered by Fusion 10-Pity or Meteor
+	if meteorBoost == true then
+		applyMeteorBoostRolls(result, hasMut, luck)
+	end
+
+	-- Guarantee at least one high-tier mutation (DarkMatter / Glitch / Cosmic) when triggered by Meteor
 	if guaranteedHigh then
-		local hasHigh = false
-		for _, id in result do
-			if id == "DarkMatter" or id == "Glitch" or id == "Cosmic" then
-				hasHigh = true
-				break
-			end
-		end
+		local hasHigh = hasMut.DarkMatter or hasMut.Glitch or hasMut.Cosmic
 		if not hasHigh then
 			local r = math.random()
 			if r < 0.2 then

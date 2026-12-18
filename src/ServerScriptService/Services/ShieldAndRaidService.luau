@@ -1,5 +1,5 @@
 --!strict
--- 60s-120s Laser Shield Door Locks, 5-Min Newbie Absolute Shield, PvP Base Raiding & 25% Abyss Scrap Compensation
+-- 60s-120s Laser Shield Door Locks, 5-Min Newbie Absolute Shield, PvP Base Raiding & One-Hit Return Alerts
 
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
@@ -8,16 +8,13 @@ local ProximityPromptService = game:GetService("ProximityPromptService")
 
 local RelicConfig = require(RS.Config.RelicConfig)
 local UpgradeConfig = require(RS.Config.UpgradeConfig)
-local GameConfig = require(RS.Config.GameConfig)
 local FormatUtil = require(RS.Shared.FormatUtil)
 
 local DataProfileService = require(script.Parent.DataProfileService)
 local BaseService = require(script.Parent.BaseService)
 local CarryAndHatchService = require(script.Parent.CarryAndHatchService)
 local MovementAuthorityService = require(script.Parent.MovementAuthorityService)
-local CurrencyAnalytics = require(SSS.Analytics.Currency)
-local OnboardingAnalytics = require(SSS.Analytics.Onboarding)
-local CustomAnalytics = require(SSS.Analytics.Custom)
+local Analytics = require(SSS:WaitForChild("Analytics"))
 
 local ShieldAndRaidService = {}
 
@@ -95,7 +92,7 @@ function ShieldAndRaidService.ToggleShield(player: Player)
 
 	local protected = ShieldAndRaidService.IsBaseProtected(baseIdx)
 	if protected then
-		-- Turn Laser Shield OFF immediately (timer keeps ticking — cannot be reset by toggling!)
+		-- Turn Laser Shield OFF immediately (timer keeps ticking - cannot be reset by toggling!)
 		meta.ShieldManualOff = true
 		meta.ShieldToggleCooldownUntil = now + SHIELD_TOGGLE_COOLDOWN
 		local base = BaseService.GetBaseModel(baseIdx)
@@ -126,19 +123,6 @@ function ShieldAndRaidService.ToggleShield(player: Player)
 	else
 		if ShieldAndRaidService.ActivateShield(player) then
 			meta.ShieldToggleCooldownUntil = now + SHIELD_TOGGLE_COOLDOWN
-		end
-	end
-end
-
--- Neon Blackout Global Event: immediately slash every non-newbie base's active shield by 60s!
-function ShieldAndRaidService.ApplyBlackoutShieldCut()
-	local now = workspace:GetServerTimeNow()
-	for _, p in Players:GetPlayers() do
-		local meta = DataProfileService.GetMeta(p)
-		if meta and now >= meta.NewbieEndTime and meta.ShieldEndTime > now then
-			meta.ShieldEndTime = math.max(now, meta.ShieldEndTime - 60)
-			meta.ShieldCooldownUntil = meta.ShieldEndTime + SHIELD_REARM_COOLDOWN
-			DataProfileService.SyncClient(p)
 		end
 	end
 end
@@ -239,27 +223,25 @@ local function handleRaidSteal(thief: Player, baseIndex: number, slotIndex: numb
 	victimProf.Pedestals[key] = nil
 	CarryAndHatchService.RenderPedestalItem(base, slotIndex, nil)
 
-	-- Instant 25% Abyss Scrap Compensation for victim!
-	local val = FormatUtil.GetRelicMarketValue(stolenItem.RelicId, stolenItem.Mutations)
-	local scrapComp = math.max(15, math.floor(val * GameConfig.ScrapCompensationRate))
-	victimProf.Scrap += scrapComp
-
 	local def = RelicConfig.ById[stolenItem.RelicId]
 	local relicName = def and def.Name or "Relic"
 
 	if victim then
-		CurrencyAnalytics.LogSource(victim, "AbyssScrap", scrapComp, victimProf.Scrap, Enum.AnalyticsEconomyTransactionType.Gameplay.Name, "RaidScrapInsurance")
-		DataProfileService.Notify(victim, string.format("RAID ALERT! %s stole your %s! Zap them with [1] Stun Baton! (+%d Scrap insurance!)", thief.DisplayName, relicName, scrapComp), "Warning", 6)
+		local vfx = RS.Remotes:FindFirstChild("VFXEvent") :: RemoteEvent?
+		if vfx then
+			vfx:FireClient(victim, "RaidAlert", thief.UserId, relicName)
+		end
+		DataProfileService.Notify(victim, string.format("RAID ALERT! %s stole your %s! Hit them once with [1] Stun Baton to return it instantly!", thief.DisplayName, relicName), "Warning", 6)
 		DataProfileService.SyncClient(victim)
 	end
 
-	DataProfileService.Notify(thief, "HEIST! Stole " .. relicName .. "! Sprint back to YOUR base to secure it!", "Success", 4.5)
-	CustomAnalytics.Log(thief, "BaseRaidSteal", 1, "Rarity - " .. (def and def.Rarity or "Common"))
+	DataProfileService.Notify(thief, "HEIST! Stole " .. relicName .. "! Gadgets LOCKED - sprint back to YOUR base to secure it!", "Success", 4.5)
+	Analytics.LogCustom(thief, "BaseRaidSteal", 1, "Rarity - " .. (def and def.Rarity or "Common"))
 
 	local thiefProf = DataProfileService.GetProfile(thief)
 	if thiefProf and thiefProf.OnboardingStep < 7 then
 		thiefProf.OnboardingStep = 7
-		OnboardingAnalytics.LogStep(thief, 7)
+		Analytics.LogOnboardingStep(thief, 7)
 		local ob = RS.Remotes:FindFirstChild("OnboardingSync") :: RemoteEvent?
 		if ob then ob:FireClient(thief, 7, BaseService.GetPlayerBaseIndex(thief)) end
 	end

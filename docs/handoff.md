@@ -1,8 +1,8 @@
 ## Current State
-- Completed: PR-17 (`fix/pr-17-core-p0-stability`, Studio v16) — DataStore retry/Unsaved/SessionLock/parallel BindToClose, `hum.Died` drop relics, shield toggle/rearm cooldown, `ProcessReceipt` idempotency + `SaveMyLoot` guard, hatch `pcall` + leave flush, online spin reset, remote debounce/`NaN` guard, `ensureRemotes`
-- Verified by: `rojo build default.project.json` (0 errors), Studio Playtest #1 & #2 (0 errors, `SessionLock` clean release, Reset drop, Shield non-reset, 3s De-Rust hatch, remote fuzz, `ProcessReceipt`/`SaveMyLoot`/`Unsaved`/200-ring invariants)
-- Key contracts / files: `DataProfileService.luau`, `CarryAndHatchService.luau`, `ShieldAndRaidService.luau`, `MonetizationAndRewardsService.luau`, `GameBootstrap.server.luau`, `GameConfig.luau`
+- Completed: PR-18 (`refactor/pr-18-gameplay-code-slimdown`, Studio v19) - removed Black Market auction/MemoryStore (deterministic 15m HotList + instant sell), removed Scrap/FusionPity/AutoTurret (25% Cash Insurance), kept 3 gadgets (Stun/Cloak/Grapple) + stolen-carry gadget ban & one-hit return + raid tracker, Meteor server-wide Cosmic/DarkMatter scan boost + event-driven sync, merged `Analytics.luau`, cleaned docs & ASCII-only `src/`
+- Verified by: `rojo build default.project.json` (0 errors), Studio Edit parity check (31 scripts, `--!native` intact), live Studio Playtest (0 console errors, Server & Client invariants, all 7 panels + `SummonMeteor` 2 Zone 4 drops)
+- Key contracts / files: `Analytics.luau`, `GameConfig.luau`, `UpgradeConfig.luau`, `MutationConfig.luau`, `BlackMarketService.luau`, `CarryAndHatchService.luau`, `GadgetService.luau`, `GlobalEventService.luau`, `HUDController.client.luau`
 
 ## Next Step
-- Target: Execute PR-18 (gameplay & code slim-down: remove auction/Scrap/pity/AutoTurret, keep 3 gadgets Stun/Cloak/Grapple + steal gadget-ban & one-hit return, Meteor server-wide mutation boost, merge Analytics, clean docs) per `docs/AUDIT_AND_GAMEPLAY_DESIGN.md`
+- Target: Execute PR-19 (`PvEGuardService` slim-down: 12 pure-time-function `Lerp + pingpong` guards + 2 Bosses, 20Hz throttle, overlap checks for static pulse lasers/geysers, merge 8 hazard types into 3, skip `Dropped` relics on night restock) per `docs/AUDIT_AND_GAMEPLAY_DESIGN.md`
 - Must NOT touch: `--!native` headers (`BaseIncomeService`, `PvEGuardService`, `BlackMarketService`) or `GameConfig.GamePasses`/`DevProducts` keys
