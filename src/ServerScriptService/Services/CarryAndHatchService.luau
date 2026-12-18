@@ -58,10 +58,8 @@ function CarryAndHatchService.IsCarryingStolen(player: Player): boolean
 end
 
 function CarryAndHatchService.GetMaxCarrySlots(prof: DataProfileService.PlayerProfile): number
-	local slots = 1
-	if (prof.Upgrades.DualCarry or 0) >= 1 then
-		slots += 1
-	end
+	local carryLv = math.clamp(prof.Upgrades.CarryCapacity or 0, 0, 3)
+	local slots = 1 + carryLv
 	if prof.OwnedPasses.ExtraCarry then
 		slots += 1
 	end
@@ -249,7 +247,7 @@ function CarryAndHatchService.AddCarriedRelic(player: Player, entry: CarriedEntr
 	local list = CarryAndHatchService.GetCarried(player)
 	local maxSlots = CarryAndHatchService.GetMaxCarrySlots(prof)
 	if #list >= maxSlots then
-		DataProfileService.Notify(player, string.format("Hands full (%d/%d)! Deliver to your Base or buy Dual-Carry!", #list, maxSlots), "Warning", 3)
+		DataProfileService.Notify(player, string.format("Hands full (%d/%d)! Deliver to your Base or upgrade Carry Capacity!", #list, maxSlots), "Warning", 3)
 		return false
 	end
 
@@ -400,8 +398,11 @@ function CarryAndHatchService.DropCarriedRelics(player: Player, reason: string, 
 	local char = player.Character
 	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
 	local dropOrigin = root and root.Position or Vector3.new(0, 4, -20)
+	local minZ = GameConfig.WorldMinZ or -3380
 	if dropOrigin.Y < -25 then
-		dropOrigin = Vector3.new(math.clamp(dropOrigin.X, -280, 280), 4, math.clamp(dropOrigin.Z, -1150, -25))
+		dropOrigin = Vector3.new(math.clamp(dropOrigin.X, -280, 280), 4, math.clamp(dropOrigin.Z, minZ, -25))
+	elseif dropOrigin.Z < minZ then
+		dropOrigin = Vector3.new(math.clamp(dropOrigin.X, -280, 280), math.max(dropOrigin.Y, 4), minZ)
 	end
 	local droppedCount = #list
 	local bestDropped: CarriedEntry? = nil
@@ -726,8 +727,12 @@ function CarryAndHatchService.Start()
 				InsurancePaid = model:GetAttribute("InsurancePaid") == true,
 			}
 
+			local starterPadIdx = model:GetAttribute("StarterPadIndex")
 			if CarryAndHatchService.AddCarriedRelic(player, entry) then
 				model:Destroy()
+				if typeof(starterPadIdx) == "number" then
+					RelicSpawnerService.ScheduleStarterPadRestock(starterPadIdx)
+				end
 			end
 
 		elseif prompt.Name == "DeRustPrompt" then

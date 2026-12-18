@@ -5,6 +5,7 @@ local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local RS = game:GetService("ReplicatedStorage")
 
+local GameConfig = require(RS.Config.GameConfig)
 local UpgradeConfig = require(RS.Config.UpgradeConfig)
 local DataProfileService = require(script.Parent.DataProfileService)
 
@@ -84,32 +85,35 @@ end
 
 local function wireJumpPads()
 	local world = workspace:FindFirstChild("World")
-	local z3 = world and world:FindFirstChild("Zone3_AbyssBridges")
-	local layout = z3 and z3:FindFirstChild("Layout")
-	local pads = layout and layout:FindFirstChild("JumpBoostPads")
-	if not pads then return end
+	if not world then return end
 
-	for _, pad in pads:GetChildren() do
-		if pad:IsA("BasePart") then
-			local launchVel = pad:GetAttribute("LaunchVelocity")
-			if typeof(launchVel) == "Vector3" then
-				pad.Touched:Connect(function(hit)
-					local char = hit.Parent
-					local player = char and Players:GetPlayerFromCharacter(char)
-					if not player then return end
-					local now = workspace:GetServerTimeNow()
-					if (now - (lastLaunchPadAt[player.UserId] or 0)) < 0.7 then return end
-					lastLaunchPadAt[player.UserId] = now
-					local root = char:FindFirstChild("HumanoidRootPart") :: BasePart?
-					if root then
-						root.AssemblyLinearVelocity = launchVel
-						MovementAuthorityService.GrantLaunchGrace(player, 1.5)
-						local vfx = RS.Remotes:FindFirstChild("VFXEvent") :: RemoteEvent?
-						if vfx then
-							vfx:FireClient(player, "JumpPadBoost", pad.Position)
+	for _, zoneFolder in world:GetChildren() do
+		local layout = zoneFolder:FindFirstChild("Layout")
+		local pads = layout and layout:FindFirstChild("JumpBoostPads")
+		if not pads then continue end
+
+		for _, pad in pads:GetChildren() do
+			if pad:IsA("BasePart") then
+				local launchVel = pad:GetAttribute("LaunchVelocity")
+				if typeof(launchVel) == "Vector3" then
+					pad.Touched:Connect(function(hit)
+						local char = hit.Parent
+						local player = char and Players:GetPlayerFromCharacter(char)
+						if not player then return end
+						local now = workspace:GetServerTimeNow()
+						if (now - (lastLaunchPadAt[player.UserId] or 0)) < 0.7 then return end
+						lastLaunchPadAt[player.UserId] = now
+						local root = char:FindFirstChild("HumanoidRootPart") :: BasePart?
+						if root then
+							root.AssemblyLinearVelocity = launchVel
+							MovementAuthorityService.GrantLaunchGrace(player, 1.5)
+							local vfx = RS.Remotes:FindFirstChild("VFXEvent") :: RemoteEvent?
+							if vfx then
+								vfx:FireClient(player, "JumpPadBoost", pad.Position)
+							end
 						end
-					end
-				end)
+					end)
+				end
 			end
 		end
 	end
@@ -184,9 +188,15 @@ function MovementAuthorityService.Start()
 				end
 			end
 
-			-- 4. Keep players safely out of void if somehow below Y=-45
+			-- 4. Keep players safely out of void (Y < -45) and enforce corridor Z >= WorldMinZ (-3380)
+			local minZ = GameConfig.WorldMinZ or -3380
 			if cur.Y < -45 then
-				local safePos = Vector3.new(math.clamp(cur.X, -290, 290), 8, math.clamp(cur.Z, -1100, 40))
+				local safePos = Vector3.new(math.clamp(cur.X, -290, 290), 8, math.clamp(cur.Z, minZ, 40))
+				root.CFrame = CFrame.new(safePos)
+				root.AssemblyLinearVelocity = Vector3.zero
+				cur = safePos
+			elseif cur.Z < minZ then
+				local safePos = Vector3.new(math.clamp(cur.X, -290, 290), math.max(cur.Y, 6), minZ)
 				root.CFrame = CFrame.new(safePos)
 				root.AssemblyLinearVelocity = Vector3.zero
 				cur = safePos

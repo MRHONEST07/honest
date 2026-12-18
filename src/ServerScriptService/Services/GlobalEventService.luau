@@ -62,7 +62,7 @@ function GlobalEventService.TriggerEvent(eventId: string, triggeredBy: string?)
 		Lighting.ClockTime = 16.5
 		Lighting.Ambient = Color3.fromRGB(165, 140, 195)
 		Lighting.OutdoorAmbient = Color3.fromRGB(190, 160, 220)
-		if vfx then vfx:FireAllClients("MeteorStrike", Vector3.new(0, -10, -1070)) end
+		if vfx then vfx:FireAllClients("MeteorStrike", Vector3.new(0, -10, -1430)) end
 		task.delay(1.8, function()
 			RelicSpawnerService.SpawnMeteorDrops()
 		end)

@@ -8,6 +8,17 @@ GameConfig.NewbieShieldSeconds = 300 -- 5 minutes absolute protection
 GameConfig.DeRustDuration = 3.0 -- 3-second laser de-rust hatch
 GameConfig.CashInsuranceRate = 0.25 -- 25% Cash guaranteed insurance on PvE loss / completed raid steal
 GameConfig.FriendBonusPerFriend = 0.10 -- +10% per friend in server
+GameConfig.DayDuration = 240
+GameConfig.NightDuration = 10
+GameConfig.WorldMinZ = -3380
+GameConfig.Zones = {
+	{Id = "Zone1", Folder = "Zone1_OuterRuins", Name = "Sunny Starter Park", MinZ = -380, MaxZ = 0},
+	{Id = "Zone2", Folder = "Zone2_MidWreck", Name = "Pillar Canyon", MinZ = -960, MaxZ = -380},
+	{Id = "Zone3", Folder = "Zone3_AbyssBridges", Name = "Sky Twin Bridges", MinZ = -1560, MaxZ = -960},
+	{Id = "Zone4", Folder = "Zone4_MeteorCrater", Name = "Concentric Meteor Crater", MinZ = -2160, MaxZ = -1560},
+	{Id = "Zone5", Folder = "Zone5_VoidRift", Name = "Void Rift", MinZ = -2780, MaxZ = -2160},
+	{Id = "Zone6", Folder = "Zone6_SingularityVault", Name = "Singularity Vault", MinZ = -3400, MaxZ = -2780},
+}
 
 GameConfig.RarityOrder = {"Common", "Rare", "Epic", "Legendary", "Mythic", "Secret"}
 GameConfig.RarityRank = {Common = 1, Rare = 2, Epic = 3, Legendary = 4, Mythic = 5, Secret = 6}

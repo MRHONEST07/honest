@@ -169,7 +169,7 @@ function ProgressionService.HandleRebirth(player: Player): boolean
 	Analytics.LogCustom(player, "RebirthCompleted", nextLv, "Title - " .. tier.Title)
 
 	-- Reset non-gadget base upgrades (keep all 3 Gadgets unlocked!)
-	for _, k in {"Speed", "Jetpack", "Exoskeleton", "DualCarry", "ShieldDuration", "PedestalSlots"} do
+	for _, k in {"Speed", "Jetpack", "Exoskeleton", "CarryCapacity", "ShieldDuration", "PedestalSlots"} do
 		prof.Upgrades[k] = 0
 	end
 

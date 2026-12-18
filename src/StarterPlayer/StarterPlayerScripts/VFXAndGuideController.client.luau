@@ -121,8 +121,8 @@ local function computeGuideTarget(): (Vector3?, string?)
 		-- Point straight to player's Base Speed Treadmill (jog for FREE or tap E to buy Speed Lv.1!)
 		return Vector3.new(baseX - 9.2, 3.0, 62.5), "RUN ON TREADMILL FOR SPEED LV.1!"
 	elseif currentStep == 6 then
-		-- Point into Sunny Meadow / Canyon to dodge Rookie Guards & loot big eggs!
-		return Vector3.new(0, 4.0, -280), "EXPLORE CANYON OR RAID RIVALS!"
+		-- Point into Zone 2 Pillar Canyon across the Z = -380 arch!
+		return Vector3.new(0, 4.0, -400), "EXPLORE CANYON OR RAID RIVALS!"
 	end
 	return nil, nil
 end

@@ -9,6 +9,7 @@ export type UpgradeTrack = {
 	MaxLevel: number,
 	BaseCost: number,
 	CostScale: number,
+	LevelCosts: {number}?,
 	UnitLabel: string,
 }
 
@@ -50,14 +51,15 @@ UpgradeConfig.Upgrades = {
 		CostScale = 2.6,
 		UnitLabel = "Negation",
 	},
-	DualCarry = {
-		Id = "DualCarry",
+	CarryCapacity = {
+		Id = "CarryCapacity",
 		Category = "Carry",
-		Name = "Dual-Carry Rig",
-		Description = "Carry 2 relics at the same time - double reward, double heist thrill!",
-		MaxLevel = 1,
-		BaseCost = 4500,
+		Name = "Carry Capacity Rig",
+		Description = "Carry more relics per run: Lv.1 = 2 slots ($500), Lv.2 = 3 slots ($3.5K), Lv.3 = 4 slots ($18K)!",
+		MaxLevel = 3,
+		BaseCost = 500,
 		CostScale = 1,
+		LevelCosts = {500, 3500, 18000},
 		UnitLabel = "Slots",
 	},
 
@@ -118,7 +120,7 @@ UpgradeConfig.Upgrades = {
 
 UpgradeConfig.OrderedIds = {
 	"Speed", "Jetpack",
-	"Exoskeleton", "DualCarry",
+	"Exoskeleton", "CarryCapacity",
 	"ShieldDuration", "PedestalSlots",
 	"StunBaton", "OpticalCloak", "QuantumGrapple",
 }
@@ -127,6 +129,9 @@ function UpgradeConfig.GetCost(upgradeId: string, currentLevel: number): number
 	local u = UpgradeConfig.Upgrades[upgradeId]
 	if not u then return 999999999 end
 	if u.MaxLevel > 0 and currentLevel >= u.MaxLevel then return 0 end
+	if u.LevelCosts and u.LevelCosts[currentLevel + 1] then
+		return u.LevelCosts[currentLevel + 1]
+	end
 	if upgradeId == "Speed" and currentLevel > 10 then
 		local lv10Cost = math.floor(u.BaseCost * (u.CostScale ^ 10))
 		local exp = math.min(currentLevel - 10, 60)
