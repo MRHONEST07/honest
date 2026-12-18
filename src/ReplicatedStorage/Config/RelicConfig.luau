@@ -98,10 +98,12 @@ end
 
 -- Zone spawn weights: STRICTLY lower spawn rate for better rarities in EVERY zone!
 RelicConfig.ZoneRarityWeights = {
-	Zone1 = {Common = 70, Rare = 24, Epic = 5.5, Legendary = 0.5, Mythic = 0, Secret = 0},
-	Zone2 = {Common = 44, Rare = 34, Epic = 16, Legendary = 5, Mythic = 1, Secret = 0},
-	Zone3 = {Common = 0, Rare = 48, Epic = 32, Legendary = 15, Mythic = 4.5, Secret = 0.5},
-	Zone4 = {Common = 0, Rare = 34, Epic = 32, Legendary = 20, Mythic = 11, Secret = 3},
+	Zone1 = {Common = 72, Rare = 24, Epic = 4, Legendary = 0, Mythic = 0, Secret = 0},
+	Zone2 = {Common = 46, Rare = 34, Epic = 16, Legendary = 4, Mythic = 0, Secret = 0},
+	Zone3 = {Common = 0, Rare = 50, Epic = 34, Legendary = 13, Mythic = 3, Secret = 0},
+	Zone4 = {Common = 0, Rare = 0, Epic = 48, Legendary = 34, Mythic = 15, Secret = 3},
+	Zone5 = {Common = 0, Rare = 0, Epic = 38, Legendary = 34, Mythic = 22, Secret = 6},
+	Zone6 = {Common = 0, Rare = 0, Epic = 0, Legendary = 54, Mythic = 34, Secret = 12},
 	Meteor = {Common = 0, Rare = 0, Epic = 0, Legendary = 0, Mythic = 75, Secret = 25},
 }
 

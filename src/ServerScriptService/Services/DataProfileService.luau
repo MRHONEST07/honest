@@ -152,6 +152,10 @@ local function reconcileProfile(raw: any): PlayerProfile
 		end
 	end
 	if typeof(raw.Upgrades) ~= "table" then raw.Upgrades = def.Upgrades end
+	if typeof(raw.Upgrades.DualCarry) == "number" and raw.Upgrades.DualCarry > 0 then
+		raw.Upgrades.CarryCapacity = math.max(tonumber(raw.Upgrades.CarryCapacity) or 0, math.min(3, math.floor(raw.Upgrades.DualCarry)))
+	end
+	raw.Upgrades.DualCarry = nil
 	for _, oldId in {"AutoTurret", "TripwireTrap", "HoloDecoy", "RecallBeacon"} do
 		raw.Upgrades[oldId] = nil
 	end

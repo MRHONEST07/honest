@@ -82,7 +82,7 @@
 ## 四、已定案的 6 区 3,400 格纯净长廊蓝图（18 守卫 + 3 Boss + 240s 白天）
 
 ### 1. 巡逻怪与机制规范（PR-19 落地 12+2 框架，PR-20..22 扩至 18+3）
-- **运动与判定机制（PR-19 已验收）：** 全部改用纯时间函数 `pos = PointA:Lerp(PointB, pingpong(now / LegTime + Phase))`，彻底删除追踪状态机（`ChaseSpeed`、`DetectRadius`、`StatusLabel` 等），`20Hz` 节流更新，支持折返前 `0.5s` 变红/琥珀色闪烁预警（`TurnWarning`）；8 类机关合并为 **Pulse / Sweeper / Rotator** 3 类本地空间重叠判定（静止站立亦可触发）。
+- **运动与判定机制（PR-19 落地 + PR-20 追击升级）：** 空手玩家面对纯时间函数 `pos = PointA:Lerp(PointB, pingpong(now / LegTime + Phase))` 的可预测巡逻；玩家一旦抱起遗物（未隐身）进入守卫警戒半径，守卫将触发 `! CHASING THIEF !` 跨区边界栓绳追击（`ChaseSpeed` 紧追，丢蛋/隐身/出区即平滑回位），`20Hz` 节流更新，支持折返前 `0.5s` 与追击中红/琥珀色闪烁预警（`TurnWarning`）；8 类机关合并为 **Pulse / Sweeper / Rotator** 3 类本地空间重叠判定（静止站立亦可触发）。
 - **昼夜与 Streaming 基建：** 白天延长至 **240s**（4 分钟），保留 **10s** 夜晚封锁补货（跳过 `Dropped=true` 地上掉落物）；依赖已开启的 `StreamingEnabled (TargetRadius = 1024)`，代码中越界/掉蛋 Z 钳制同步扩至 `-3380`。
 
 ### 2. 六大分区坐标、稀有度梯度与玩法性格（总长 3,400 格）

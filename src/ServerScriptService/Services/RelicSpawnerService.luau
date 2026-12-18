@@ -12,11 +12,14 @@ local FormatUtil = require(RS.Shared.FormatUtil)
 
 local RelicSpawnerService = {}
 
+local STARTER_PAD_RESTOCK_SECONDS = 10
+
 local runtimeRelics: Folder
 local relicTemplates: Folder
 local serverLuckMultiplier = 1.0
 local serverLuckUntil = 0
 local meteorBoostUntil = 0
+local starterRestockTokens: {[number]: number} = {}
 
 function RelicSpawnerService.SetServerLuck(mult: number, durationSec: number)
 	serverLuckMultiplier = math.max(1, mult)
@@ -315,7 +318,7 @@ function RelicSpawnerService.SpawnMeteorDrops(): number
 	local spawned = 0
 	for i = 1, 2 do
 		local angle = (i - 1) * math.pi + math.random() * 0.8
-		local pos = Vector3.new(math.cos(angle) * 18, -8.5, -1070 + math.sin(angle) * 18)
+		local pos = Vector3.new(math.cos(angle) * 18, -8.5, -1430 + math.sin(angle) * 18)
 		local def, muts = RelicSpawnerService.RollRelicForZone("Meteor", 1.8, true)
 		RelicSpawnerService.SpawnWorldRelic("Meteor", pos, {
 			ForcedDef = def,
@@ -328,62 +331,116 @@ function RelicSpawnerService.SpawnMeteorDrops(): number
 	return spawned
 end
 
+local function isClearGroundPoint(pt: Vector3): boolean
+	local params = OverlapParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = runtimeRelics and {runtimeRelics} or {}
+	local hits = workspace:GetPartBoundsInBox(CFrame.new(pt.X, pt.Y + 2.5, pt.Z), Vector3.new(4.5, 3.0, 4.5), params)
+	for _, part in hits do
+		if part.CanCollide then
+			return false
+		end
+	end
+	return true
+end
+
 local function randomPointForZone(zone: string): Vector3
 	if zone == "Zone1" then
-		return Vector3.new(math.random(-285, 285), 0.5, math.random(-225, -45))
+		for _ = 1, 6 do
+			local pt = Vector3.new(math.random(-280, 280), 0.5, math.random(-360, -52))
+			if isClearGroundPoint(pt) then return pt end
+		end
+		return Vector3.new(math.random(-40, 40), 0.5, math.random(-350, -60))
 	elseif zone == "Zone2" then
-		return Vector3.new(math.random(-275, 275), 0.5, math.random(-585, -260))
+		for _ = 1, 6 do
+			local pt = Vector3.new(math.random(-265, 265), 0.5, math.random(-940, -405))
+			if isClearGroundPoint(pt) then return pt end
+		end
+		return Vector3.new(math.random(-55, 55), 0.5, math.random(-920, -420))
 	elseif zone == "Zone3" then
-		-- Spawn along West & East Elevated Bridges (Y=14) and Mid-Gap Floating Islands!
+		-- Spawn along West & East Elevated Bridges (Y=14) and Mid-Gap Floating Islands (shifted -360)!
 		local bx = (math.random() < 0.5) and -110 or 110
 		local pick = math.random(1, 5)
 		if pick == 1 then
-			return Vector3.new(bx + math.random(-5, 5), 13.5, -770) -- High-risk floating island!
+			return Vector3.new(bx + math.random(-5, 5), 13.5, -1130)
 		elseif pick <= 3 then
-			return Vector3.new(bx + math.random(-10, 10), 14.5, math.random(-735, -655))
+			return Vector3.new(bx + math.random(-10, 10), 14.5, math.random(-1095, -1015))
 		else
-			return Vector3.new(bx + math.random(-10, 10), 14.5, math.random(-885, -805))
+			return Vector3.new(bx + math.random(-10, 10), 14.5, math.random(-1245, -1165))
 		end
+	elseif zone == "Zone4" then
+		-- Zone 4 Sunken Meteor Crater floor (shifted -360: X=-180..+180, Z=-1340..-1520, Y=-10)
+		return Vector3.new(math.random(-175, 175), -9.6, math.random(-1520, -1345))
+	elseif zone == "Zone5" then
+		return Vector3.new(math.random(-240, 240), 0.5, math.random(-2755, -2185))
 	else
-		-- Zone 4 Sunken Meteor Crater floor (X=-180..+180, Z=-980..-1160, Y=-10)
-		return Vector3.new(math.random(-175, 175), -9.6, math.random(-1160, -985))
+		return Vector3.new(math.random(-240, 240), 0.5, math.random(-3375, -2805))
 	end
 end
 
-local ZONE_CAPS = {
-	Zone1 = 22,
-	Zone2 = 22,
+local ZONE_FOLDER_NAMES: {[string]: string} = {
+	Zone1 = "Zone1_OuterRuins",
+	Zone2 = "Zone2_MidWreck",
+	Zone3 = "Zone3_AbyssBridges",
+	Zone4 = "Zone4_MeteorCrater",
+	Zone5 = "Zone5_VoidRift",
+	Zone6 = "Zone6_SingularityVault",
+}
+
+local ZONE_CAPS: {[string]: number} = {
+	Zone1 = 26,
+	Zone2 = 30,
 	Zone3 = 16,
 	Zone4 = 16,
+	Zone5 = 18,
+	Zone6 = 16,
 }
 
 local STARTER_POOL = {"r_cyber_egg", "r_sky_bunny", "r_gold_duck", "r_aqua_sword", "r_mint_ufo", "r_rift_spark"}
 
-function RelicSpawnerService.EnsureStarterRelics()
-	local present: {[number]: boolean} = {}
+local function hasStarterPadRelic(padIndex: number): boolean
 	for _, child in runtimeRelics:GetChildren() do
-		local idx = child:GetAttribute("StarterPadIndex")
-		if typeof(idx) == "number" then
-			present[idx] = true
+		if child:GetAttribute("StarterPadIndex") == padIndex then
+			return true
 		end
 	end
+	return false
+end
+
+local function spawnStarterRelicAtPad(padIndex: number)
+	if hasStarterPadRelic(padIndex) then
+		return
+	end
+	local px = -297 + (padIndex - 1) * 54
+	local starterId = STARTER_POOL[((padIndex - 1) % #STARTER_POOL) + 1]
+	RelicSpawnerService.SpawnWorldRelic("Zone1", Vector3.new(px, 0.5, -25), {
+		IsStarter = true,
+		StarterPadIndex = padIndex,
+		ForcedDef = RelicConfig.ById[starterId],
+		ForcedMutations = {"Neon"},
+	})
+end
+
+function RelicSpawnerService.ScheduleStarterPadRestock(padIndex: number, delaySec: number?)
+	if padIndex < 1 or padIndex > 12 then return end
+	local token = (starterRestockTokens[padIndex] or 0) + 1
+	starterRestockTokens[padIndex] = token
+	task.delay(delaySec or STARTER_PAD_RESTOCK_SECONDS, function()
+		if starterRestockTokens[padIndex] ~= token then return end
+		if not runtimeRelics or not runtimeRelics.Parent then return end
+		spawnStarterRelicAtPad(padIndex)
+	end)
+end
+
+function RelicSpawnerService.EnsureStarterRelics()
 	for i = 1, 12 do
-		if not present[i] then
-			local px = -297 + (i - 1) * 54
-			local starterId = STARTER_POOL[((i - 1) % #STARTER_POOL) + 1]
-			RelicSpawnerService.SpawnWorldRelic("Zone1", Vector3.new(px, 0.5, -25), {
-				IsStarter = true,
-				StarterPadIndex = i,
-				ForcedDef = RelicConfig.ById[starterId],
-				ForcedMutations = {"Neon"},
-			})
-		end
+		spawnStarterRelicAtPad(i)
 	end
 end
 
 function RelicSpawnerService.RefillAllZones()
 	RelicSpawnerService.EnsureStarterRelics()
-	local counts = {Zone1 = 0, Zone2 = 0, Zone3 = 0, Zone4 = 0}
+	local counts = {Zone1 = 0, Zone2 = 0, Zone3 = 0, Zone4 = 0, Zone5 = 0, Zone6 = 0}
 	for _, child in runtimeRelics:GetChildren() do
 		if not child:GetAttribute("IsStarter") and child:GetAttribute("Dropped") ~= true then
 			local z = child:GetAttribute("Zone")
@@ -392,7 +449,12 @@ function RelicSpawnerService.RefillAllZones()
 			end
 		end
 	end
+	local world = workspace:FindFirstChild("World")
 	for zone, cap in ZONE_CAPS do
+		local folderName = ZONE_FOLDER_NAMES[zone]
+		if not world or not folderName or not world:FindFirstChild(folderName) then
+			continue
+		end
 		while counts[zone] < cap do
 			RelicSpawnerService.SpawnWorldRelic(zone, randomPointForZone(zone))
 			counts[zone] += 1
@@ -401,6 +463,7 @@ function RelicSpawnerService.RefillAllZones()
 end
 
 function RelicSpawnerService.RestockAllZonesForNewDay(): number
+	table.clear(starterRestockTokens)
 	-- Clear uncollected daytime spawns while preserving player-dropped relics still in their rescue window!
 	for _, child in runtimeRelics:GetChildren() do
 		if child:GetAttribute("Dropped") ~= true then

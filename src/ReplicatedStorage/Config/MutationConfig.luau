@@ -75,6 +75,8 @@ MutationConfig.ZoneAllowed = {
 	Zone2 = {"Neon", "Giant", "DarkMatter"},
 	Zone3 = {"Neon", "Giant", "DarkMatter", "Glitch", "Cosmic"},
 	Zone4 = {"Neon", "Giant", "DarkMatter", "Glitch", "Cosmic"},
+	Zone5 = {"Neon", "Giant", "DarkMatter", "Glitch", "Cosmic"},
+	Zone6 = {"Neon", "Giant", "DarkMatter", "Glitch", "Cosmic"},
 	Meteor = {"DarkMatter", "Giant", "Glitch", "Cosmic"},
 }
 

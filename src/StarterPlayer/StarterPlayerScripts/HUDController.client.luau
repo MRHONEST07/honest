@@ -49,7 +49,7 @@ local state: any = {
 }
 local marketState: any = {HotList = {}, RefreshAt = 0, RefreshRemaining = 900}
 local eventState: any = {ActiveId = nil, ActiveName = nil, EndsAt = 0, NextEventAt = 0, ServerLuck = 1}
-local dayNightState: any = {IsNight = false, DayNumber = 1, Remaining = 120}
+local dayNightState: any = {IsNight = false, DayNumber = 1, Remaining = 240}
 local preferredInputMode = "Keyboard"
 local activePanelName: string? = nil
 local activeUpgradeCategory = "Mobility"

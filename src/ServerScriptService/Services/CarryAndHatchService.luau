@@ -37,6 +37,7 @@ local pendingHatchByUser: {[number]: CarriedEntry} = {}
 local lastDroppedItemByUser: {[number]: {Item: CarriedEntry, WorldModel: Model?, DroppedAt: number}} = {}
 local raidStealCallback: ((thief: Player, baseIndex: number, slotIndex: number) -> boolean)? = nil
 local stolenCarryCallback: ((thief: Player) -> ())? = nil
+local relicGrabbedCallback: ((player: Player, grabPos: Vector3) -> ())? = nil
 
 function CarryAndHatchService.SetRaidStealHandler(fn: (thief: Player, baseIndex: number, slotIndex: number) -> boolean)
 	raidStealCallback = fn
@@ -44,6 +45,10 @@ end
 
 function CarryAndHatchService.SetStolenCarryHandler(fn: (thief: Player) -> ())
 	stolenCarryCallback = fn
+end
+
+function CarryAndHatchService.SetRelicGrabbedHandler(fn: (player: Player, grabPos: Vector3) -> ())
+	relicGrabbedCallback = fn
 end
 
 function CarryAndHatchService.IsCarryingStolen(player: Player): boolean
@@ -58,10 +63,8 @@ function CarryAndHatchService.IsCarryingStolen(player: Player): boolean
 end
 
 function CarryAndHatchService.GetMaxCarrySlots(prof: DataProfileService.PlayerProfile): number
-	local slots = 1
-	if (prof.Upgrades.DualCarry or 0) >= 1 then
-		slots += 1
-	end
+	local carryLv = math.clamp(prof.Upgrades.CarryCapacity or 0, 0, 3)
+	local slots = 1 + carryLv
 	if prof.OwnedPasses.ExtraCarry then
 		slots += 1
 	end
@@ -249,7 +252,7 @@ function CarryAndHatchService.AddCarriedRelic(player: Player, entry: CarriedEntr
 	local list = CarryAndHatchService.GetCarried(player)
 	local maxSlots = CarryAndHatchService.GetMaxCarrySlots(prof)
 	if #list >= maxSlots then
-		DataProfileService.Notify(player, string.format("Hands full (%d/%d)! Deliver to your Base or buy Dual-Carry!", #list, maxSlots), "Warning", 3)
+		DataProfileService.Notify(player, string.format("Hands full (%d/%d)! Deliver to your Base or upgrade Carry Capacity!", #list, maxSlots), "Warning", 3)
 		return false
 	end
 
@@ -400,8 +403,11 @@ function CarryAndHatchService.DropCarriedRelics(player: Player, reason: string, 
 	local char = player.Character
 	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
 	local dropOrigin = root and root.Position or Vector3.new(0, 4, -20)
+	local minZ = GameConfig.WorldMinZ or -3380
 	if dropOrigin.Y < -25 then
-		dropOrigin = Vector3.new(math.clamp(dropOrigin.X, -280, 280), 4, math.clamp(dropOrigin.Z, -1150, -25))
+		dropOrigin = Vector3.new(math.clamp(dropOrigin.X, -280, 280), 4, math.clamp(dropOrigin.Z, minZ, -25))
+	elseif dropOrigin.Z < minZ then
+		dropOrigin = Vector3.new(math.clamp(dropOrigin.X, -280, 280), math.max(dropOrigin.Y, 4), minZ)
 	end
 	local droppedCount = #list
 	local bestDropped: CarriedEntry? = nil
@@ -726,8 +732,17 @@ function CarryAndHatchService.Start()
 				InsurancePaid = model:GetAttribute("InsurancePaid") == true,
 			}
 
+			local starterPadIdx = model:GetAttribute("StarterPadIndex")
+			local grabPos = model:GetPivot().Position
 			if CarryAndHatchService.AddCarriedRelic(player, entry) then
 				model:Destroy()
+				if typeof(starterPadIdx) == "number" then
+					RelicSpawnerService.ScheduleStarterPadRestock(starterPadIdx)
+				end
+				if relicGrabbedCallback then
+					local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+					relicGrabbedCallback(player, root and root.Position or grabPos)
+				end
 			end
 
 		elseif prompt.Name == "DeRustPrompt" then
