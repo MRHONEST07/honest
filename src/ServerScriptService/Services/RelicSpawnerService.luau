@@ -255,6 +255,7 @@ function RelicSpawnerService.SpawnWorldRelic(zone: string, pos: Vector3, opts: {
 	AlreadyHatched: boolean?,
 	DespawnSeconds: number?,
 	InsurancePaid: boolean?,
+	IsDropped: boolean?,
 }?): Model
 	local o = opts or {}
 	local def: RelicConfig.RelicDef
@@ -283,6 +284,7 @@ function RelicSpawnerService.SpawnWorldRelic(zone: string, pos: Vector3, opts: {
 	model:SetAttribute("IsRustShell", isRust)
 	model:SetAttribute("IsStarter", o.IsStarter == true)
 	model:SetAttribute("InsurancePaid", o.InsurancePaid == true)
+	model:SetAttribute("Dropped", o.IsDropped == true)
 	if o.StarterPadIndex then
 		model:SetAttribute("StarterPadIndex", o.StarterPadIndex)
 	end
@@ -305,6 +307,7 @@ function RelicSpawnerService.SpawnDroppedRelic(pos: Vector3, item: {Uid: string,
 		AlreadyHatched = not item.IsRustShell,
 		DespawnSeconds = 45,
 		InsurancePaid = item.InsurancePaid,
+		IsDropped = true,
 	})
 end
 
@@ -382,7 +385,7 @@ function RelicSpawnerService.RefillAllZones()
 	RelicSpawnerService.EnsureStarterRelics()
 	local counts = {Zone1 = 0, Zone2 = 0, Zone3 = 0, Zone4 = 0}
 	for _, child in runtimeRelics:GetChildren() do
-		if not child:GetAttribute("IsStarter") then
+		if not child:GetAttribute("IsStarter") and child:GetAttribute("Dropped") ~= true then
 			local z = child:GetAttribute("Zone")
 			if typeof(z) == "string" and counts[z] ~= nil then
 				counts[z] += 1
@@ -398,8 +401,12 @@ function RelicSpawnerService.RefillAllZones()
 end
 
 function RelicSpawnerService.RestockAllZonesForNewDay(): number
-	-- Clear all remaining uncollected daytime spawns and deal a brand-new fresh batch for the new day!
-	runtimeRelics:ClearAllChildren()
+	-- Clear uncollected daytime spawns while preserving player-dropped relics still in their rescue window!
+	for _, child in runtimeRelics:GetChildren() do
+		if child:GetAttribute("Dropped") ~= true then
+			child:Destroy()
+		end
+	end
 	RelicSpawnerService.RefillAllZones()
 	return #runtimeRelics:GetChildren()
 end

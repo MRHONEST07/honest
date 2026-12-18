@@ -1,8 +1,8 @@
 ## Current State
-- Completed: PR-18 (`refactor/pr-18-gameplay-code-slimdown`, Studio v19) - removed Black Market auction/MemoryStore (deterministic 15m HotList + instant sell), removed Scrap/FusionPity/AutoTurret (25% Cash Insurance), kept 3 gadgets (Stun/Cloak/Grapple) + stolen-carry gadget ban & one-hit return + raid tracker, Meteor server-wide Cosmic/DarkMatter scan boost + event-driven sync, merged `Analytics.luau`, cleaned docs & ASCII-only `src/`
-- Verified by: `rojo build default.project.json` (0 errors), Studio Edit parity check (31 scripts, `--!native` intact), live Studio Playtest (0 console errors, Server & Client invariants, all 7 panels + `SummonMeteor` 2 Zone 4 drops)
-- Key contracts / files: `Analytics.luau`, `GameConfig.luau`, `UpgradeConfig.luau`, `MutationConfig.luau`, `BlackMarketService.luau`, `CarryAndHatchService.luau`, `GadgetService.luau`, `GlobalEventService.luau`, `HUDController.client.luau`
+- Completed: PR-19 (`refactor/pr-19-pve-guards-hazards-slimdown`, Studio v21) - slimmed `PvEGuardService` (673 -> 419 lines) to 12 pure-time-function `Lerp + pingpong` guards (0.5s turnaround red/amber flash) + 2 Bosses, 20Hz Heartbeat throttle, merged 8 hazard types into 3 unified classes (Pulse/Sweeper/Rotator) with local-space overlap checks, removed deprecated Zone 3 `BridgeSweepers`, and preserved `Dropped=true` relics across `RelicSpawnerService.RestockAllZonesForNewDay()`
+- Verified by: `rojo build default.project.json` (0 errors, ASCII-only, `--!native` intact), Studio Edit parity check (`PvELen=23000`, `BridgeSweepers=nil`), live Studio Playtest (0 console errors, `RuntimeHazards=14`, `Pulse=13`, `Sweeper=4`, `Rotator=6`, turnaround flash, stationary `PulseLaser_1`/`CraterGeyser_3` kills, `StarterRookie_1` kill, `RestockTotal=89` preserving dropped relic)
+- Key contracts / files: `PvEGuardService.luau`, `RelicSpawnerService.luau`
 
 ## Next Step
-- Target: Execute PR-19 (`PvEGuardService` slim-down: 12 pure-time-function `Lerp + pingpong` guards + 2 Bosses, 20Hz throttle, overlap checks for static pulse lasers/geysers, merge 8 hazard types into 3, skip `Dropped` relics on night restock) per `docs/AUDIT_AND_GAMEPLAY_DESIGN.md`
+- Target: Execute PR-20 (Zone 1 & Zone 2 map rebuild in Studio + raycast/screenshot verification + 10s starter pad restock + multi-level `CarryCapacity` upgrade ladder) per `docs/AUDIT_AND_GAMEPLAY_DESIGN.md`
 - Must NOT touch: `--!native` headers (`BaseIncomeService`, `PvEGuardService`, `BlackMarketService`) or `GameConfig.GamePasses`/`DevProducts` keys
