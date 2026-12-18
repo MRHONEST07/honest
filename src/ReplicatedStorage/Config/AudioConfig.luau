@@ -88,6 +88,7 @@ AudioConfig.VFXToCue = {
 	SecretSkyBurst = "EpicFanfare",
 	MeteorStrike = "EpicFanfare",
 	BossTelegraph = "SwishAction",
+	GuardAlert = "SwishAction",
 	BossShockwave = "ImpactHit",
 	HazardHit = "ImpactHit",
 	StunSwing = "SwishAction",

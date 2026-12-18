@@ -1,7 +1,8 @@
 --!native
 --!strict
--- Pure time-function PvE Patrol Guards (12 total + 2 Bosses) & 3 Unified Overlap Hazard Classes (Pulse / Sweeper / Rotator)
--- 20Hz server tick; static/dynamic local-space overlap checks; 0.5s turnaround flash telegraph; 25% Cash Insurance on drop.
+-- Hybrid PvE Patrol Guards (12 total + 2 Bosses) & 3 Unified Overlap Hazard Classes (Pulse / Sweeper / Rotator)
+-- Empty-handed players see pure time-function Lerp + pingpong patrols; carrying thieves trigger leashed pursuit!
+-- 20Hz server tick; static/dynamic local-space overlap checks; chase/turnaround flash telegraph; 25% Cash Insurance on drop.
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -24,10 +25,10 @@ local COLOR_WARN_RED = Color3.fromRGB(255, 55, 65)
 local COLOR_WARN_AMBER = Color3.fromRGB(255, 190, 45)
 
 type HazardDamage = {Lethal: boolean, PushForce: number, SlowDuration: number, CanDropRelic: boolean, Reason: string}
-type PlayerSnapshot = {Player: Player, Pos: Vector3, FeetOffset: number, HeadOffset: number, Cloaked: boolean, NewbieProtected: boolean}
+type PlayerSnapshot = {Player: Player, Pos: Vector3, FeetOffset: number, HeadOffset: number, Cloaked: boolean, NewbieProtected: boolean, Carrying: boolean}
 type FlashPart = {Part: BasePart, BaseColor: Color3}
-type GuardSpec = {Name: string, Rookie: boolean, A: Vector3, B: Vector3, Speed: number, Phase: number, HoverY: number, Radius: number, VertTol: number, Label: string}
-type GuardAgent = {Model: Model, PointA: Vector3, PointB: Vector3, DirAB: Vector3, LegTime: number, Phase: number, HoverY: number, ContactRadiusSq: number, VerticalTolerance: number, UseWaddle: boolean, IsZone1Rookie: boolean, ZoneLabel: string, FlashParts: {FlashPart}, WarnState: number}
+type GuardSpec = {Name: string, Rookie: boolean, A: Vector3, B: Vector3, Speed: number, ChaseSpeed: number, DetectRadius: number, MinX: number, MaxX: number, MinZ: number, MaxZ: number, Phase: number, HoverY: number, Radius: number, VertTol: number, Label: string}
+type GuardAgent = {Model: Model, PointA: Vector3, PointB: Vector3, DirAB: Vector3, LegTime: number, Phase: number, HoverY: number, CurrentPos: Vector3, ChaseSpeed: number, DetectRadiusSq: number, MinX: number, MaxX: number, MinZ: number, MaxZ: number, ContactRadiusSq: number, VerticalTolerance: number, UseWaddle: boolean, IsZone1Rookie: boolean, ZoneLabel: string, FlashParts: {FlashPart}, WarnState: number, IsChasing: boolean, AlertGui: BillboardGui?, AlertLabel: TextLabel?, HideGuiWhenIdle: boolean, IdleLabel: string, IdleColor: Color3}
 type BossEntity = {Name: string, Model: Model, HomePos: Vector3, OrbitRadius: number, AttackRadius: number, NextAttackAt: number, AttackInterval: number}
 type PulseStyle = {Cycle: number, WarnAt: number, ActiveAt: number, OffColor: Color3, OffTrans: number, WarnColor: Color3, WarnTrans: number, ActiveColor: Color3, ActiveTrans: number}
 type PulseHazard = {Part: BasePart, Half: Vector3, IsCylinder: boolean, HalfX: number, RadiusSq: number, CycleOffset: number, Style: PulseStyle?, LastPhase: number, Damage: HazardDamage}
@@ -45,21 +46,22 @@ local STYLE_PULSE_LASER: PulseStyle = {Cycle = 4.4, WarnAt = 1.6, ActiveAt = 2.2
 local STYLE_GEYSER: PulseStyle = {Cycle = 4.4, WarnAt = 1.5, ActiveAt = 2.6, OffColor = Color3.fromRGB(168, 122, 235), OffTrans = 0.94, WarnColor = Color3.fromRGB(255, 214, 62), WarnTrans = 0.55, ActiveColor = Color3.fromRGB(255, 72, 168), ActiveTrans = 0.15}
 
 local GUARD_SPECS: {GuardSpec} = {
-	{Name = "StarterRookie_1", Rookie = true,  A = Vector3.new(-255, 3.6, -135),    B = Vector3.new(255, 3.6, -135),    Speed = 16.5, Phase = 0.00, HoverY = 3.6,  Radius = 5.5, VertTol = 10, Label = "Rookie Guard"},
-	{Name = "StarterRookie_2", Rookie = true,  A = Vector3.new(255, 3.6, -265),     B = Vector3.new(-255, 3.6, -265),   Speed = 16.5, Phase = 0.00, HoverY = 3.6,  Radius = 5.5, VertTol = 10, Label = "Rookie Guard"},
-	{Name = "CanyonGuard_1",   Rookie = false, A = Vector3.new(-66, 4.5, -420),     B = Vector3.new(-66, 4.5, -920),    Speed = 24.0, Phase = 0.00, HoverY = 4.5,  Radius = 6.8, VertTol = 12, Label = "Canyon Guard"},
-	{Name = "CanyonGuard_2",   Rookie = false, A = Vector3.new(66, 4.5, -920),      B = Vector3.new(66, 4.5, -420),     Speed = 24.0, Phase = 0.00, HoverY = 4.5,  Radius = 6.8, VertTol = 12, Label = "Canyon Guard"},
-	{Name = "CanyonGuard_3",   Rookie = false, A = Vector3.new(-240, 4.5, -580),    B = Vector3.new(240, 4.5, -580),    Speed = 22.0, Phase = 0.25, HoverY = 4.5,  Radius = 6.8, VertTol = 12, Label = "Canyon Guard"},
-	{Name = "CanyonGuard_4",   Rookie = false, A = Vector3.new(240, 4.5, -760),     B = Vector3.new(-240, 4.5, -760),   Speed = 22.0, Phase = 0.75, HoverY = 4.5,  Radius = 6.8, VertTol = 12, Label = "Canyon Guard"},
-	{Name = "BridgeGuard_1",   Rookie = false, A = Vector3.new(-123.5, 17.5, -1032),B = Vector3.new(-96.5, 17.5, -1032),Speed = 12.5, Phase = 0.00, HoverY = 17.5, Radius = 3.8, VertTol = 8,  Label = "Bridge Sentry"},
-	{Name = "BridgeGuard_2",   Rookie = false, A = Vector3.new(123.5, 17.5, -1182), B = Vector3.new(96.5, 17.5, -1182), Speed = 12.5, Phase = 0.50, HoverY = 17.5, Radius = 3.8, VertTol = 8,  Label = "Bridge Sentry"},
-	{Name = "CraterGuard_1",   Rookie = false, A = Vector3.new(-165, -5.8, -1352),  B = Vector3.new(165, -5.8, -1352),  Speed = 23.0, Phase = 0.00, HoverY = -5.8, Radius = 7.4, VertTol = 12, Label = "Crater Guard"},
-	{Name = "CraterGuard_2",   Rookie = false, A = Vector3.new(165, -5.8, -1508),   B = Vector3.new(-165, -5.8, -1508), Speed = 23.0, Phase = 0.50, HoverY = -5.8, Radius = 7.4, VertTol = 12, Label = "Crater Guard"},
-	{Name = "CraterGuard_3",   Rookie = false, A = Vector3.new(-125, -5.8, -1370),  B = Vector3.new(125, -5.8, -1490),  Speed = 23.0, Phase = 0.25, HoverY = -5.8, Radius = 7.4, VertTol = 12, Label = "Crater Guard"},
-	{Name = "CraterGuard_4",   Rookie = false, A = Vector3.new(125, -5.8, -1370),   B = Vector3.new(-125, -5.8, -1490), Speed = 23.0, Phase = 1.25, HoverY = -5.8, Radius = 7.4, VertTol = 12, Label = "Crater Guard"},
+	{Name = "StarterRookie_1", Rookie = true,  A = Vector3.new(-255, 3.6, -135),    B = Vector3.new(255, 3.6, -135),    Speed = 16.5, ChaseSpeed = 19.5, DetectRadius = 115, MinX = -275, MaxX = 275,   MinZ = -375,  MaxZ = -35,   Phase = 0.00, HoverY = 3.6,  Radius = 5.5, VertTol = 10, Label = "Rookie Guard"},
+	{Name = "StarterRookie_2", Rookie = true,  A = Vector3.new(255, 3.6, -265),     B = Vector3.new(-255, 3.6, -265),   Speed = 16.5, ChaseSpeed = 19.5, DetectRadius = 115, MinX = -275, MaxX = 275,   MinZ = -375,  MaxZ = -35,   Phase = 0.00, HoverY = 3.6,  Radius = 5.5, VertTol = 10, Label = "Rookie Guard"},
+	{Name = "CanyonGuard_1",   Rookie = false, A = Vector3.new(-66, 4.5, -420),     B = Vector3.new(-66, 4.5, -920),    Speed = 24.0, ChaseSpeed = 26.5, DetectRadius = 175, MinX = -275, MaxX = 275,   MinZ = -950,  MaxZ = -385,  Phase = 0.00, HoverY = 4.5,  Radius = 6.8, VertTol = 12, Label = "Canyon Guard"},
+	{Name = "CanyonGuard_2",   Rookie = false, A = Vector3.new(66, 4.5, -920),      B = Vector3.new(66, 4.5, -420),     Speed = 24.0, ChaseSpeed = 26.5, DetectRadius = 175, MinX = -275, MaxX = 275,   MinZ = -950,  MaxZ = -385,  Phase = 0.00, HoverY = 4.5,  Radius = 6.8, VertTol = 12, Label = "Canyon Guard"},
+	{Name = "CanyonGuard_3",   Rookie = false, A = Vector3.new(-240, 4.5, -580),    B = Vector3.new(240, 4.5, -580),    Speed = 22.0, ChaseSpeed = 26.5, DetectRadius = 175, MinX = -275, MaxX = 275,   MinZ = -950,  MaxZ = -385,  Phase = 0.25, HoverY = 4.5,  Radius = 6.8, VertTol = 12, Label = "Canyon Guard"},
+	{Name = "CanyonGuard_4",   Rookie = false, A = Vector3.new(240, 4.5, -760),     B = Vector3.new(-240, 4.5, -760),   Speed = 22.0, ChaseSpeed = 26.5, DetectRadius = 175, MinX = -275, MaxX = 275,   MinZ = -950,  MaxZ = -385,  Phase = 0.75, HoverY = 4.5,  Radius = 6.8, VertTol = 12, Label = "Canyon Guard"},
+	{Name = "BridgeGuard_1",   Rookie = false, A = Vector3.new(-123.5, 17.5, -1032),B = Vector3.new(-96.5, 17.5, -1032),Speed = 12.5, ChaseSpeed = 27.5, DetectRadius = 125, MinX = -123.5, MaxX = -96.5,MinZ = -1285, MaxZ = -975,  Phase = 0.00, HoverY = 17.5, Radius = 3.8, VertTol = 8,  Label = "Bridge Sentry"},
+	{Name = "BridgeGuard_2",   Rookie = false, A = Vector3.new(123.5, 17.5, -1182), B = Vector3.new(96.5, 17.5, -1182), Speed = 12.5, ChaseSpeed = 27.5, DetectRadius = 125, MinX = 96.5,  MaxX = 123.5, MinZ = -1285, MaxZ = -975,  Phase = 0.50, HoverY = 17.5, Radius = 3.8, VertTol = 8,  Label = "Bridge Sentry"},
+	{Name = "CraterGuard_1",   Rookie = false, A = Vector3.new(-165, -5.8, -1352),  B = Vector3.new(165, -5.8, -1352),  Speed = 23.0, ChaseSpeed = 30.5, DetectRadius = 185, MinX = -180, MaxX = 180,   MinZ = -1530, MaxZ = -1330, Phase = 0.00, HoverY = -5.8, Radius = 7.4, VertTol = 12, Label = "Crater Guard"},
+	{Name = "CraterGuard_2",   Rookie = false, A = Vector3.new(165, -5.8, -1508),   B = Vector3.new(-165, -5.8, -1508), Speed = 23.0, ChaseSpeed = 30.5, DetectRadius = 185, MinX = -180, MaxX = 180,   MinZ = -1530, MaxZ = -1330, Phase = 0.50, HoverY = -5.8, Radius = 7.4, VertTol = 12, Label = "Crater Guard"},
+	{Name = "CraterGuard_3",   Rookie = false, A = Vector3.new(-125, -5.8, -1370),  B = Vector3.new(125, -5.8, -1490),  Speed = 23.0, ChaseSpeed = 30.5, DetectRadius = 185, MinX = -180, MaxX = 180,   MinZ = -1530, MaxZ = -1330, Phase = 0.25, HoverY = -5.8, Radius = 7.4, VertTol = 12, Label = "Crater Guard"},
+	{Name = "CraterGuard_4",   Rookie = false, A = Vector3.new(125, -5.8, -1370),   B = Vector3.new(-125, -5.8, -1490), Speed = 23.0, ChaseSpeed = 30.5, DetectRadius = 185, MinX = -180, MaxX = 180,   MinZ = -1530, MaxZ = -1330, Phase = 1.25, HoverY = -5.8, Radius = 7.4, VertTol = 12, Label = "Crater Guard"},
 }
 
 local hitCooldown: {[number]: number} = {}
+local lastAlertNotify: {[number]: number} = {}
 local guards: {GuardAgent} = {}
 local bosses: {BossEntity} = {}
 local pulseHazards: {PulseHazard} = {}
@@ -183,6 +185,40 @@ local function spawnTelegraphedBossShockwave(boss: BossEntity, center: Vector3)
 	end)
 end
 
+local function createHoverChaseTag(model: Model): (BillboardGui?, TextLabel?)
+	local adornee = (model:FindFirstChild("Chassis") or model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart")) :: BasePart?
+	if not adornee then return nil, nil end
+	local bb = Instance.new("BillboardGui")
+	bb.Name = "ChaseAlertTag"
+	bb.Size = UDim2.new(7.5, 0, 2.0, 0)
+	bb.StudsOffset = Vector3.new(0, 4.8, 0)
+	bb.MaxDistance = 200
+	bb.Enabled = false
+	bb.Parent = adornee
+
+	local fr = Instance.new("Frame")
+	fr.Size = UDim2.fromScale(1, 1)
+	fr.BackgroundColor3 = Color3.fromRGB(130, 18, 28)
+	fr.BackgroundTransparency = 0.12
+	fr.Parent = bb
+	Instance.new("UICorner", fr).CornerRadius = UDim.new(0.25, 0)
+	local st = Instance.new("UIStroke", fr)
+	st.Color = Color3.fromRGB(255, 210, 65)
+	st.Thickness = 2
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Name = "StatusText"
+	lbl.Size = UDim2.fromScale(0.94, 0.84)
+	lbl.Position = UDim2.fromScale(0.03, 0.08)
+	lbl.BackgroundTransparency = 1
+	lbl.Font = Enum.Font.GothamBlack
+	lbl.Text = "! CHASING THIEF !"
+	lbl.TextColor3 = Color3.fromRGB(255, 235, 85)
+	lbl.TextScaled = true
+	lbl.Parent = fr
+	return bb, lbl
+end
+
 local function spawnEnemies()
 	table.clear(guards)
 	table.clear(bosses)
@@ -194,21 +230,47 @@ local function spawnEnemies()
 		local m = (sp.Rookie and rookieTpl or guardTpl):Clone() :: Model
 		m.Name = sp.Name
 		m:SetAttribute("TurnWarning", false)
+		m:SetAttribute("Chasing", false)
 		m:PivotTo(CFrame.new(sp.A))
 		m.Parent = hazardsFolder
 		local flashParts: {FlashPart} = {}
 		for _, d in m:GetDescendants() do
 			if d:IsA("BasePart") then table.insert(flashParts, {Part = d, BaseColor = d.Color}) end
 		end
+
+		local alertGui: BillboardGui? = nil
+		local alertLabel: TextLabel? = nil
+		local hideWhenIdle = true
+		local idleLabel = ""
+		local idleColor = Color3.fromRGB(255, 235, 85)
+		if sp.Rookie then
+			local torso = m:FindFirstChild("Torso")
+			local rTag = torso and torso:FindFirstChild("RookieTag") :: BillboardGui?
+			local rLbl = rTag and rTag:FindFirstChild("StatusText", true) :: TextLabel?
+			if rTag and rLbl then
+				alertGui = rTag
+				alertLabel = rLbl
+				hideWhenIdle = false
+				idleLabel = rLbl.Text
+				idleColor = rLbl.TextColor3
+			end
+		end
+		if not alertGui then
+			alertGui, alertLabel = createHoverChaseTag(m)
+		end
+
 		local delta = sp.B - sp.A
 		local horiz = Vector3.new(delta.X, 0, delta.Z)
 		table.insert(guards, {
 			Model = m, PointA = sp.A, PointB = sp.B,
 			DirAB = horiz.Magnitude > 0.01 and horiz.Unit or Vector3.new(1, 0, 0),
 			LegTime = math.max(1, delta.Magnitude) / sp.Speed, Phase = sp.Phase, HoverY = sp.HoverY,
+			CurrentPos = sp.A, ChaseSpeed = sp.ChaseSpeed, DetectRadiusSq = sp.DetectRadius * sp.DetectRadius,
+			MinX = sp.MinX, MaxX = sp.MaxX, MinZ = sp.MinZ, MaxZ = sp.MaxZ,
 			ContactRadiusSq = sp.Radius * sp.Radius, VerticalTolerance = sp.VertTol,
 			UseWaddle = sp.Rookie, IsZone1Rookie = sp.Rookie, ZoneLabel = sp.Label,
-			FlashParts = flashParts, WarnState = 0,
+			FlashParts = flashParts, WarnState = 0, IsChasing = false,
+			AlertGui = alertGui, AlertLabel = alertLabel, HideGuiWhenIdle = hideWhenIdle, IdleLabel = idleLabel, IdleColor = idleColor,
 		})
 	end
 
@@ -313,16 +375,89 @@ local function stepHazards(now: number, snaps: {PlayerSnapshot})
 end
 
 local function stepGuardsAndBosses(now: number, snaps: {PlayerSnapshot})
+	local vfxRe = RS.Remotes:FindFirstChild("VFXEvent") :: RemoteEvent?
 	for i, g in guards do
 		if not g.Model.Parent then continue end
 		local alpha, forward, remFrac = pingpong(now / g.LegTime + g.Phase)
-		local pos = g.PointA:Lerp(g.PointB, alpha)
-		local lookDir = forward and g.DirAB or -g.DirAB
+		local patrolPos = g.PointA:Lerp(g.PointB, alpha)
+		local patrolDir = forward and g.DirAB or -g.DirAB
+
+		-- Find closest carrying thief inside this guard's zone leash & DetectRadius
+		local targetSnap: PlayerSnapshot? = nil
+		local bestDistSq = g.DetectRadiusSq
+		for _, snap in snaps do
+			if not snap.Carrying or snap.Cloaked then continue end
+			if math.abs(snap.Pos.Y - g.HoverY) > g.VerticalTolerance then continue end
+			if snap.Pos.X < g.MinX or snap.Pos.X > g.MaxX or snap.Pos.Z < g.MinZ or snap.Pos.Z > g.MaxZ then continue end
+			local dx, dz = snap.Pos.X - g.CurrentPos.X, snap.Pos.Z - g.CurrentPos.Z
+			local dSq = dx * dx + dz * dz
+			if dSq <= bestDistSq then
+				bestDistSq = dSq
+				targetSnap = snap
+			end
+		end
+
+		local chasing = targetSnap ~= nil
+		local pos: Vector3
+		local lookDir: Vector3
+		if targetSnap then
+			local dx, dz = targetSnap.Pos.X - g.CurrentPos.X, targetSnap.Pos.Z - g.CurrentPos.Z
+			local dist = math.sqrt(dx * dx + dz * dz)
+			if dist > 0.2 then
+				local stepDist = math.min(dist, g.ChaseSpeed * TICK_INTERVAL)
+				local nx = math.clamp(g.CurrentPos.X + (dx / dist) * stepDist, g.MinX, g.MaxX)
+				local nz = math.clamp(g.CurrentPos.Z + (dz / dist) * stepDist, g.MinZ, g.MaxZ)
+				pos = Vector3.new(nx, g.HoverY, nz)
+				lookDir = Vector3.new(dx / dist, 0, dz / dist)
+			else
+				pos = g.CurrentPos
+				lookDir = patrolDir
+			end
+		else
+			local dx, dz = patrolPos.X - g.CurrentPos.X, patrolPos.Z - g.CurrentPos.Z
+			local dist = math.sqrt(dx * dx + dz * dz)
+			if dist > 1.5 then
+				local stepDist = math.min(dist, g.ChaseSpeed * 1.1 * TICK_INTERVAL)
+				pos = Vector3.new(g.CurrentPos.X + (dx / dist) * stepDist, g.HoverY, g.CurrentPos.Z + (dz / dist) * stepDist)
+				lookDir = Vector3.new(dx / dist, 0, dz / dist)
+			else
+				pos = patrolPos
+				lookDir = patrolDir
+			end
+		end
+		g.CurrentPos = pos
+
+		if chasing ~= g.IsChasing then
+			g.IsChasing = chasing
+			g.Model:SetAttribute("Chasing", chasing)
+			if g.AlertGui and g.AlertLabel then
+				if chasing then
+					g.AlertLabel.Text = "! CHASING THIEF !"
+					g.AlertLabel.TextColor3 = Color3.fromRGB(255, 75, 75)
+					g.AlertGui.Enabled = true
+				elseif g.HideGuiWhenIdle then
+					g.AlertGui.Enabled = false
+				else
+					g.AlertLabel.Text = g.IdleLabel
+					g.AlertLabel.TextColor3 = g.IdleColor
+				end
+			end
+			if chasing and targetSnap then
+				local uid = targetSnap.Player.UserId
+				if (now - (lastAlertNotify[uid] or 0)) >= 3.0 then
+					lastAlertNotify[uid] = now
+					if vfxRe then vfxRe:FireClient(targetSnap.Player, "GuardAlert", pos) end
+					DataProfileService.Notify(targetSnap.Player, "SPOTTED! " .. g.ZoneLabel .. " is chasing you - RUN!", "Warning", 2.5)
+				end
+			end
+		end
+
 		local y = g.HoverY + (g.UseWaddle and (math.abs(math.sin(now * 5.5 + i)) * 0.45) or (math.sin(now * 3.5 + i) * 0.7))
 		local cf = CFrame.lookAt(Vector3.new(pos.X, y, pos.Z), Vector3.new(pos.X + lookDir.X, y, pos.Z + lookDir.Z))
 		g.Model:PivotTo(g.UseWaddle and (cf * CFrame.Angles(0, 0, math.sin(now * 5.5 + i) * math.rad(7))) or cf)
 
-		local targetWarn = (remFrac * g.LegTime <= TURN_WARN_WINDOW) and ((math.floor(now * 10) % 2 == 0) and 1 or 2) or 0
+		local shouldFlash = chasing or (remFrac * g.LegTime <= TURN_WARN_WINDOW)
+		local targetWarn = shouldFlash and ((math.floor(now * 10) % 2 == 0) and 1 or 2) or 0
 		if targetWarn ~= g.WarnState then
 			g.WarnState = targetWarn
 			g.Model:SetAttribute("TurnWarning", targetWarn ~= 0)
@@ -354,15 +489,22 @@ local function stepGuardsAndBosses(now: number, snaps: {PlayerSnapshot})
 		if now >= b.NextAttackAt then
 			local closestPos: Vector3? = nil
 			local bestDist = b.AttackRadius * 2.2
+			local thiefPos: Vector3? = nil
+			local bestThiefDist = b.AttackRadius * 3.0
 			local bossOrigin = Vector3.new(bx, b.HomePos.Y, bz)
 			for _, snap in snaps do
 				if snap.Cloaked then continue end
 				local d = (snap.Pos - bossOrigin).Magnitude
-				if d < bestDist then bestDist, closestPos = d, snap.Pos end
+				if snap.Carrying and d < bestThiefDist then
+					bestThiefDist, thiefPos = d, snap.Pos
+				elseif d < bestDist then
+					bestDist, closestPos = d, snap.Pos
+				end
 			end
-			if closestPos then
-				b.NextAttackAt = now + b.AttackInterval
-				spawnTelegraphedBossShockwave(b, Vector3.new(closestPos.X, b.HomePos.Y, closestPos.Z))
+			local targetPos = thiefPos or closestPos
+			if targetPos then
+				b.NextAttackAt = now + (thiefPos and (b.AttackInterval * 0.8) or b.AttackInterval)
+				spawnTelegraphedBossShockwave(b, Vector3.new(targetPos.X, b.HomePos.Y, targetPos.Z))
 			else
 				b.NextAttackAt = now + 1.5
 			end
@@ -380,7 +522,10 @@ function PvEGuardService.Start()
 	hazardsFolder:ClearAllChildren()
 	spawnEnemies()
 	collectHazards(world)
-	Players.PlayerRemoving:Connect(function(player) hitCooldown[player.UserId] = nil end)
+	Players.PlayerRemoving:Connect(function(player)
+		hitCooldown[player.UserId] = nil
+		lastAlertNotify[player.UserId] = nil
+	end)
 
 	local accum = 0
 	RunService.Heartbeat:Connect(function(dt: number)
@@ -409,6 +554,7 @@ function PvEGuardService.Start()
 				Player = p, Pos = pos,
 				FeetOffset = math.clamp((hum.HipHeight > 0.1 and hum.HipHeight or 2.0) + root.Size.Y * 0.5, 2.2, 3.6),
 				HeadOffset = 1.8, Cloaked = now < meta.CloakedUntil, NewbieProtected = now < meta.NewbieEndTime,
+				Carrying = #CarryAndHatchService.GetCarried(p) > 0,
 			})
 		end
 		stepHazards(now, snaps)

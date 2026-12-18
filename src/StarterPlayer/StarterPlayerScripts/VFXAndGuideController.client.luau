@@ -455,6 +455,9 @@ VFXEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any)
 		playMeteorStrike(arg1)
 	elseif kind == "BossTelegraph" and typeof(arg1) == "Vector3" then
 		spawnBurstRing(arg1 + Vector3.new(0, 0.8, 0), (tonumber(arg2) or 32) * 0.65, Color3.fromRGB(255, 185, 50), 0.9)
+	elseif kind == "GuardAlert" and typeof(arg1) == "Vector3" then
+		spawnBurstRing(arg1 + Vector3.new(0, 1.5, 0), 14, Color3.fromRGB(255, 55, 65), 0.55)
+		spawnFloatingText(arg1 + Vector3.new(0, 6.5, 0), "! SPOTTED !", Color3.fromRGB(255, 75, 75))
 	elseif kind == "BossShockwave" and typeof(arg1) == "Vector3" then
 		spawnBurstRing(arg1 + Vector3.new(0, 1, 0), tonumber(arg2) or 32, Color3.fromRGB(255, 90, 35), 0.6)
 	elseif kind == "HazardHit" and typeof(arg1) == "Vector3" then
