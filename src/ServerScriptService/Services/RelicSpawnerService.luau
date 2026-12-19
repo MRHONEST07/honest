@@ -317,8 +317,8 @@ end
 function RelicSpawnerService.SpawnMeteorDrops(): number
 	local spawned = 0
 	for i = 1, 2 do
-		local angle = (i - 1) * math.pi + math.random() * 0.8
-		local pos = Vector3.new(math.cos(angle) * 18, -8.5, -1430 + math.sin(angle) * 18)
+		local side = (i == 1) and -1 or 1
+		local pos = Vector3.new(side * 108, 30.8, -3132)
 		local def, muts = RelicSpawnerService.RollRelicForZone("Meteor", 1.8, true)
 		RelicSpawnerService.SpawnWorldRelic("Meteor", pos, {
 			ForcedDef = def,
@@ -358,23 +358,64 @@ local function randomPointForZone(zone: string): Vector3
 		end
 		return Vector3.new(math.random(-55, 55), 0.5, math.random(-920, -420))
 	elseif zone == "Zone3" then
-		-- Spawn along West & East Elevated Bridges (Y=14) and Mid-Gap Floating Islands (shifted -360)!
-		local bx = (math.random() < 0.5) and -110 or 110
-		local pick = math.random(1, 5)
-		if pick == 1 then
-			return Vector3.new(bx + math.random(-5, 5), 13.5, -1130)
-		elseif pick <= 3 then
-			return Vector3.new(bx + math.random(-10, 10), 14.5, math.random(-1095, -1015))
+		-- Zone 3 Sky Twin Bridges (-960..-1560, Y=14.5) + 2 Floating Relay Islands (Y=12.5)
+		local pick = math.random(1, 8)
+		if pick == 1 or pick == 2 then
+			local cx = (pick == 1) and -12 or 12
+			local cz = (pick == 1) and -1172 or -1348
+			for _ = 1, 6 do
+				local ang = math.random() * math.pi * 2
+				local rad = math.random(12, 22)
+				local pt = Vector3.new(cx + math.cos(ang) * rad, 12.5, cz + math.sin(ang) * rad)
+				if isClearGroundPoint(pt) then return pt end
+			end
+			return Vector3.new(cx, 12.5, cz + 16)
 		else
-			return Vector3.new(bx + math.random(-10, 10), 14.5, math.random(-1245, -1165))
+			local bx = (math.random() < 0.5) and -110 or 110
+			local span = math.random(1, 3)
+			local z = span == 1 and math.random(-1142, -1024) or (span == 2 and math.random(-1318, -1202) or math.random(-1494, -1378))
+			return Vector3.new(bx + math.random(-10, 10), 14.5, z)
 		end
 	elseif zone == "Zone4" then
-		-- Zone 4 Sunken Meteor Crater floor (shifted -360: X=-180..+180, Z=-1340..-1520, Y=-10)
-		return Vector3.new(math.random(-175, 175), -9.6, math.random(-1520, -1345))
+		-- Zone 4 Concentric Meteor Crater (-1560..-2160, Center Z=-1860, 3 tiers: Y=-3.5 / -6.8 / -10.0)
+		for _ = 1, 6 do
+			local tier = math.random(1, 10)
+			local pt: Vector3
+			if tier <= 3 then
+				local q = math.random(0, 3)
+				local ang = q * math.pi * 0.5 + math.rad(22 + math.random() * 46)
+				local rad = math.random(188, 214)
+				pt = Vector3.new(math.cos(ang) * rad, -3.1, -1860 + math.sin(ang) * rad)
+			elseif tier <= 6 then
+				local q = math.random(0, 3)
+				local ang = q * math.pi * 0.5 + math.rad(22 + math.random() * 46)
+				local rad = math.random(152, 168)
+				pt = Vector3.new(math.cos(ang) * rad, -6.4, -1860 + math.sin(ang) * rad)
+			else
+				local ang = math.random() * math.pi * 2
+				local rad = math.random(44, 114)
+				pt = Vector3.new(math.cos(ang) * rad, -9.6, -1860 + math.sin(ang) * rad)
+			end
+			if isClearGroundPoint(pt) then return pt end
+		end
+		local ang = math.random() * math.pi * 2
+		return Vector3.new(math.cos(ang) * 75, -9.6, -1860 + math.sin(ang) * 75)
 	elseif zone == "Zone5" then
-		return Vector3.new(math.random(-240, 240), 0.5, math.random(-2755, -2185))
+		-- Zone 5 Void Rift 7 Floating Amethyst Islands (-2160..-2780, top Y=10.5)
+		local islands = {
+			Vector3.new(0, 10.5, -2285), Vector3.new(-165, 10.5, -2410), Vector3.new(165, 10.5, -2410),
+			Vector3.new(0, 10.5, -2470), Vector3.new(-155, 10.5, -2615), Vector3.new(155, 10.5, -2615),
+			Vector3.new(0, 10.5, -2715),
+		}
+		local c = islands[math.random(1, #islands)]
+		local ang = math.random() * math.pi * 2
+		local rad = math.random(14, 42)
+		return Vector3.new(c.X + math.cos(ang) * rad, 10.5, c.Z + math.sin(ang) * rad)
 	else
-		return Vector3.new(math.random(-240, 240), 0.5, math.random(-3375, -2805))
+		-- Zone 6 Singularity Vault Sanctuary Deck (-2780..-3400, Center Z=-3120, top Y=22.5)
+		local ang = math.random() * math.pi * 2
+		local rad = math.random(74, 185)
+		return Vector3.new(math.cos(ang) * rad, 22.5, -3120 + math.sin(ang) * rad)
 	end
 end
 

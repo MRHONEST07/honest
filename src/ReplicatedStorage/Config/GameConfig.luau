@@ -74,7 +74,7 @@ GameConfig.GlobalEvents = {
 			Name = "METEOR SECRET DROP",
 			Duration = 120,
 			BannerColor = Color3.fromRGB(255, 80, 210),
-			Description = "Meteor shower! 2 Mythic/Secret relics landed in Zone 4 AND all scanner hatches gain boosted Cosmic/DarkMatter mutation odds for 120s!",
+			Description = "Meteor shower! 2 Mythic/Secret relics landed in Zone 6 Singularity Vault AND all scanner hatches gain boosted Cosmic/DarkMatter mutation odds for 120s!",
 		},
 	},
 }

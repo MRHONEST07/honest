@@ -1,5 +1,5 @@
 --!strict
--- 10-Minute Server Global Meteor Event: Zone 4 Mythic/Secret Drops + Server-Wide Cosmic/DarkMatter Scan Boost
+-- 10-Minute Server Global Meteor Event: Zone 6 Mythic/Secret Drops + Server-Wide Cosmic/DarkMatter Scan Boost
 -- Event-driven state sync (broadcasts on transition/join only - zero 1Hz server spam!)
 
 local Players = game:GetService("Players")
@@ -62,7 +62,7 @@ function GlobalEventService.TriggerEvent(eventId: string, triggeredBy: string?)
 		Lighting.ClockTime = 16.5
 		Lighting.Ambient = Color3.fromRGB(165, 140, 195)
 		Lighting.OutdoorAmbient = Color3.fromRGB(190, 160, 220)
-		if vfx then vfx:FireAllClients("MeteorStrike", Vector3.new(0, -10, -1430)) end
+		if vfx then vfx:FireAllClients("MeteorStrike", Vector3.new(0, 26, -3120)) end
 		task.delay(1.8, function()
 			RelicSpawnerService.SpawnMeteorDrops()
 		end)
