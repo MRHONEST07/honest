@@ -1,6 +1,6 @@
 --!native
 --!strict
--- Hybrid PvE Patrol Guards (12 total + 2 Bosses) & 3 Unified Overlap Hazard Classes (Pulse / Sweeper / Rotator)
+-- Hybrid PvE Patrol Guards (18 total + 3 Bosses) & 3 Unified Overlap Hazard Classes (Pulse / Sweeper / Rotator)
 -- Empty-handed players see pure time-function Lerp + pingpong patrols; carrying thieves trigger leashed pursuit!
 -- 20Hz server tick; static/dynamic local-space overlap checks; chase/turnaround flash telegraph; 25% Cash Insurance on drop.
 
@@ -52,12 +52,18 @@ local GUARD_SPECS: {GuardSpec} = {
 	{Name = "CanyonGuard_2",   Rookie = false, A = Vector3.new(66, 4.5, -920),      B = Vector3.new(66, 4.5, -420),     Speed = 24.0, ChaseSpeed = 28.0, DetectRadius = 190, MinX = -280, MaxX = 280,   MinZ = -955,  MaxZ = -340,  Phase = 0.00, HoverY = 4.5,  Radius = 6.8, VertTol = 12, Label = "Canyon Guard"},
 	{Name = "CanyonGuard_3",   Rookie = false, A = Vector3.new(-240, 4.5, -580),    B = Vector3.new(240, 4.5, -580),    Speed = 22.0, ChaseSpeed = 28.0, DetectRadius = 190, MinX = -280, MaxX = 280,   MinZ = -955,  MaxZ = -340,  Phase = 0.25, HoverY = 4.5,  Radius = 6.8, VertTol = 12, Label = "Canyon Guard"},
 	{Name = "CanyonGuard_4",   Rookie = false, A = Vector3.new(240, 4.5, -760),     B = Vector3.new(-240, 4.5, -760),   Speed = 22.0, ChaseSpeed = 28.0, DetectRadius = 190, MinX = -280, MaxX = 280,   MinZ = -955,  MaxZ = -340,  Phase = 0.75, HoverY = 4.5,  Radius = 6.8, VertTol = 12, Label = "Canyon Guard"},
-	{Name = "BridgeGuard_1",   Rookie = false, A = Vector3.new(-123.5, 17.5, -1032),B = Vector3.new(-96.5, 17.5, -1032),Speed = 12.5, ChaseSpeed = 29.0, DetectRadius = 140, MinX = -123.5, MaxX = -96.5,MinZ = -1295, MaxZ = -965,  Phase = 0.00, HoverY = 17.5, Radius = 3.8, VertTol = 8,  Label = "Bridge Sentry"},
-	{Name = "BridgeGuard_2",   Rookie = false, A = Vector3.new(123.5, 17.5, -1182), B = Vector3.new(96.5, 17.5, -1182), Speed = 12.5, ChaseSpeed = 29.0, DetectRadius = 140, MinX = 96.5,  MaxX = 123.5, MinZ = -1295, MaxZ = -965,  Phase = 0.50, HoverY = 17.5, Radius = 3.8, VertTol = 8,  Label = "Bridge Sentry"},
-	{Name = "CraterGuard_1",   Rookie = false, A = Vector3.new(-165, -5.8, -1352),  B = Vector3.new(165, -5.8, -1352),  Speed = 23.0, ChaseSpeed = 32.0, DetectRadius = 200, MinX = -180, MaxX = 180,   MinZ = -1545, MaxZ = -1315, Phase = 0.00, HoverY = -5.8, Radius = 7.4, VertTol = 12, Label = "Crater Guard"},
-	{Name = "CraterGuard_2",   Rookie = false, A = Vector3.new(165, -5.8, -1508),   B = Vector3.new(-165, -5.8, -1508), Speed = 23.0, ChaseSpeed = 32.0, DetectRadius = 200, MinX = -180, MaxX = 180,   MinZ = -1545, MaxZ = -1315, Phase = 0.50, HoverY = -5.8, Radius = 7.4, VertTol = 12, Label = "Crater Guard"},
-	{Name = "CraterGuard_3",   Rookie = false, A = Vector3.new(-125, -5.8, -1370),  B = Vector3.new(125, -5.8, -1490),  Speed = 23.0, ChaseSpeed = 32.0, DetectRadius = 200, MinX = -180, MaxX = 180,   MinZ = -1545, MaxZ = -1315, Phase = 0.25, HoverY = -5.8, Radius = 7.4, VertTol = 12, Label = "Crater Guard"},
-	{Name = "CraterGuard_4",   Rookie = false, A = Vector3.new(125, -5.8, -1370),   B = Vector3.new(-125, -5.8, -1490), Speed = 23.0, ChaseSpeed = 32.0, DetectRadius = 200, MinX = -180, MaxX = 180,   MinZ = -1545, MaxZ = -1315, Phase = 1.25, HoverY = -5.8, Radius = 7.4, VertTol = 12, Label = "Crater Guard"},
+	{Name = "BridgeGuard_1",   Rookie = false, A = Vector3.new(-124, 17.5, -1084),  B = Vector3.new(-96, 17.5, -1084),  Speed = 12.5, ChaseSpeed = 29.0, DetectRadius = 150, MinX = -125, MaxX = -95,   MinZ = -1515, MaxZ = -1005, Phase = 0.00, HoverY = 17.5, Radius = 3.8, VertTol = 8,  Label = "Bridge Sentry"},
+	{Name = "BridgeGuard_2",   Rookie = false, A = Vector3.new(124, 17.5, -1260),   B = Vector3.new(96, 17.5, -1260),   Speed = 12.5, ChaseSpeed = 29.0, DetectRadius = 150, MinX = 95,   MaxX = 125,   MinZ = -1515, MaxZ = -1005, Phase = 0.50, HoverY = 17.5, Radius = 3.8, VertTol = 8,  Label = "Bridge Sentry"},
+	{Name = "BridgeGuard_3",   Rookie = false, A = Vector3.new(-124, 17.5, -1436),  B = Vector3.new(-96, 17.5, -1436),  Speed = 12.5, ChaseSpeed = 29.0, DetectRadius = 150, MinX = -125, MaxX = -95,   MinZ = -1515, MaxZ = -1005, Phase = 0.25, HoverY = 17.5, Radius = 3.8, VertTol = 8,  Label = "Bridge Sentry"},
+	{Name = "CraterGuard_1",   Rookie = false, A = Vector3.new(-165, -5.8, -1730),  B = Vector3.new(165, -5.8, -1730),  Speed = 24.0, ChaseSpeed = 32.0, DetectRadius = 210, MinX = -185, MaxX = 185,   MinZ = -2110, MaxZ = -1610, Phase = 0.00, HoverY = -5.8, Radius = 7.4, VertTol = 12, Label = "Crater Guard"},
+	{Name = "CraterGuard_2",   Rookie = false, A = Vector3.new(165, -5.8, -1990),   B = Vector3.new(-165, -5.8, -1990), Speed = 24.0, ChaseSpeed = 32.0, DetectRadius = 210, MinX = -185, MaxX = 185,   MinZ = -2110, MaxZ = -1610, Phase = 0.50, HoverY = -5.8, Radius = 7.4, VertTol = 12, Label = "Crater Guard"},
+	{Name = "CraterGuard_3",   Rookie = false, A = Vector3.new(-135, -5.8, -1760),  B = Vector3.new(135, -5.8, -1960),  Speed = 24.0, ChaseSpeed = 32.0, DetectRadius = 210, MinX = -185, MaxX = 185,   MinZ = -2110, MaxZ = -1610, Phase = 0.25, HoverY = -5.8, Radius = 7.4, VertTol = 12, Label = "Crater Guard"},
+	{Name = "CraterGuard_4",   Rookie = false, A = Vector3.new(135, -5.8, -1760),   B = Vector3.new(-135, -5.8, -1960), Speed = 24.0, ChaseSpeed = 32.0, DetectRadius = 210, MinX = -185, MaxX = 185,   MinZ = -2110, MaxZ = -1610, Phase = 1.25, HoverY = -5.8, Radius = 7.4, VertTol = 12, Label = "Crater Guard"},
+	{Name = "VoidGuard_1",     Rookie = false, A = Vector3.new(-165, 14.5, -2410),  B = Vector3.new(-155, 14.5, -2615), Speed = 26.0, ChaseSpeed = 34.0, DetectRadius = 210, MinX = -220, MaxX = -100,  MinZ = -2750, MaxZ = -2200, Phase = 0.00, HoverY = 14.5, Radius = 7.2, VertTol = 12, Label = "Void Guard"},
+	{Name = "VoidGuard_2",     Rookie = false, A = Vector3.new(165, 14.5, -2615),   B = Vector3.new(155, 14.5, -2410),  Speed = 26.0, ChaseSpeed = 34.0, DetectRadius = 210, MinX = 100,  MaxX = 220,   MinZ = -2750, MaxZ = -2200, Phase = 0.50, HoverY = 14.5, Radius = 7.2, VertTol = 12, Label = "Void Guard"},
+	{Name = "VoidGuard_3",     Rookie = false, A = Vector3.new(0, 14.5, -2290),     B = Vector3.new(0, 14.5, -2710),    Speed = 27.0, ChaseSpeed = 35.0, DetectRadius = 220, MinX = -210, MaxX = 210,   MinZ = -2750, MaxZ = -2200, Phase = 0.25, HoverY = 14.5, Radius = 7.2, VertTol = 12, Label = "Void Guard"},
+	{Name = "VaultGuard_1",    Rookie = false, A = Vector3.new(-150, 26.5, -3010),  B = Vector3.new(150, 26.5, -3010),  Speed = 28.0, ChaseSpeed = 36.0, DetectRadius = 220, MinX = -195, MaxX = 195,   MinZ = -3325, MaxZ = -2915, Phase = 0.00, HoverY = 26.5, Radius = 7.6, VertTol = 14, Label = "Vault Sentinel"},
+	{Name = "VaultGuard_2",    Rookie = false, A = Vector3.new(150, 26.5, -3230),   B = Vector3.new(-150, 26.5, -3230), Speed = 28.0, ChaseSpeed = 36.0, DetectRadius = 220, MinX = -195, MaxX = 195,   MinZ = -3325, MaxZ = -2915, Phase = 0.50, HoverY = 26.5, Radius = 7.6, VertTol = 14, Label = "Vault Sentinel"},
 }
 
 local hitCooldown: {[number]: number} = {}
@@ -284,9 +290,18 @@ local function spawnEnemies()
 
 	local abyssBoss = templates:WaitForChild("Boss_AbyssColossus"):Clone() :: Model
 	abyssBoss.Name = "AbyssColossusBoss"
-	abyssBoss:PivotTo(CFrame.new(0, -1.5, -1430))
+	abyssBoss:PivotTo(CFrame.new(0, -1.5, -1860))
 	abyssBoss.Parent = hazardsFolder
-	table.insert(bosses, {Name = "Abyss Colossus", Model = abyssBoss, HomePos = Vector3.new(0, -9.6, -1430), OrbitRadius = 46, AttackRadius = 42, NextAttackAt = now + 2.5, AttackInterval = 3.4})
+	table.insert(bosses, {Name = "Abyss Colossus", Model = abyssBoss, HomePos = Vector3.new(0, -9.6, -1860), OrbitRadius = 56, AttackRadius = 42, NextAttackAt = now + 2.5, AttackInterval = 3.4})
+
+	local overlordTpl = templates:FindFirstChild("Boss_SingularityOverlord")
+	if overlordTpl then
+		local vaultBoss = overlordTpl:Clone() :: Model
+		vaultBoss.Name = "SingularityOverlordBoss"
+		vaultBoss:PivotTo(CFrame.new(0, 34.5, -3120))
+		vaultBoss.Parent = hazardsFolder
+		table.insert(bosses, {Name = "Singularity Overlord", Model = vaultBoss, HomePos = Vector3.new(0, 22.0, -3120), OrbitRadius = 74, AttackRadius = 46, NextAttackAt = now + 3.0, AttackInterval = 3.2})
+	end
 end
 
 local function collectHazards(world: Instance)
@@ -299,6 +314,7 @@ local function collectHazards(world: Instance)
 		return z and z:FindFirstChild("Layout")
 	end
 	local z1, z2, z3, z4 = layoutOf("Zone1_OuterRuins"), layoutOf("Zone2_MidWreck"), layoutOf("Zone3_AbyssBridges"), layoutOf("Zone4_MeteorCrater")
+	local z5, z6 = layoutOf("Zone5_VoidRift"), layoutOf("Zone6_SingularityVault")
 	local oldSweep = z3 and z3:FindFirstChild("BridgeSweepers")
 	if oldSweep then oldSweep:Destroy() end
 
@@ -323,7 +339,23 @@ local function collectHazards(world: Instance)
 			local r = math.min(p.Size.Y, p.Size.Z) * 0.5 + 1.0
 			table.insert(pulseHazards, {Part = p, Half = p.Size * 0.5, IsCylinder = true, HalfX = p.Size.X * 0.5, RadiusSq = r * r, CycleOffset = tonumber(p:GetAttribute("CycleOffset")) or 0, Style = STYLE_GEYSER, LastPhase = -1, Damage = DMG_GEYSER})
 		elseif p.Name:find("CraterRotator_") then
-			table.insert(rotatorHazards, {Part = p, Half = p.Size * 0.5, CenterPos = Vector3.new(0, -7.6, -1430), SpinSpeed = tonumber(p:GetAttribute("SpinSpeed")) or 0.72, Phase = tonumber(p:GetAttribute("Phase")) or 0, Damage = DMG_ROTATOR})
+			local cp = p:GetAttribute("CenterPos")
+			table.insert(rotatorHazards, {Part = p, Half = p.Size * 0.5, CenterPos = typeof(cp) == "Vector3" and cp or Vector3.new(0, -7.6, -1860), SpinSpeed = tonumber(p:GetAttribute("SpinSpeed")) or 0.72, Phase = tonumber(p:GetAttribute("Phase")) or 0, Damage = DMG_ROTATOR})
+		end
+	end)
+	eachPart(z5 and z5:FindFirstChild("VoidPulseLasers"), function(p)
+		table.insert(pulseHazards, {Part = p, Half = p.Size * 0.5, IsCylinder = false, HalfX = 0, RadiusSq = 0, CycleOffset = tonumber(p:GetAttribute("CycleOffset")) or 0, Style = STYLE_PULSE_LASER, LastPhase = -1, Damage = DMG_PULSE})
+	end)
+	eachPart(z5 and z5:FindFirstChild("VoidSweepers"), function(p)
+		table.insert(sweeperHazards, {Part = p, Half = p.Size * 0.5, BaseX = tonumber(p:GetAttribute("BaseX")) or p.Position.X, BaseY = tonumber(p:GetAttribute("BaseY")) or 12.8, BaseZ = tonumber(p:GetAttribute("BaseZ")) or p.Position.Z, Phase = tonumber(p:GetAttribute("PhaseOffset")) or 0, YAmp = 1.6, YFreq = 2.8, ZAmp = 28, ZFreq = 1.85, Damage = DMG_SWEEP})
+	end)
+	eachPart(z6 and z6:FindFirstChild("VaultObstacles"), function(p)
+		if p.Name:find("VaultGeyser_") then
+			local r = math.min(p.Size.Y, p.Size.Z) * 0.5 + 1.0
+			table.insert(pulseHazards, {Part = p, Half = p.Size * 0.5, IsCylinder = true, HalfX = p.Size.X * 0.5, RadiusSq = r * r, CycleOffset = tonumber(p:GetAttribute("CycleOffset")) or 0, Style = STYLE_GEYSER, LastPhase = -1, Damage = DMG_GEYSER})
+		elseif p.Name:find("VaultRotator_") then
+			local cp = p:GetAttribute("CenterPos")
+			table.insert(rotatorHazards, {Part = p, Half = p.Size * 0.5, CenterPos = typeof(cp) == "Vector3" and cp or Vector3.new(0, 24.4, -3120), SpinSpeed = tonumber(p:GetAttribute("SpinSpeed")) or 0.78, Phase = tonumber(p:GetAttribute("Phase")) or 0, Damage = DMG_ROTATOR})
 		end
 	end)
 	eachPart(z2 and z2:FindFirstChild("SweepingLasers"), function(p)
@@ -579,7 +611,7 @@ local function stepGuardsAndBosses(now: number, snaps: {PlayerSnapshot})
 	for i, b in bosses do
 		local ang = now * (i == 1 and 0.78 or 0.65) + i * 2
 		local bx, bz = b.HomePos.X + math.cos(ang) * b.OrbitRadius, b.HomePos.Z + math.sin(ang) * b.OrbitRadius
-		local hoverY = b.HomePos.Y + (i == 1 and 5.2 or 7.5) + math.sin(now * 2.2) * 1.2
+		local hoverY = b.HomePos.Y + (i == 1 and 5.2 or (i == 2 and 8.5 or 12.5)) + math.sin(now * 2.2) * 1.4
 		b.Model:PivotTo(CFrame.lookAt(Vector3.new(bx, hoverY, bz), Vector3.new(b.HomePos.X + math.cos(ang + 0.3) * b.OrbitRadius, hoverY, b.HomePos.Z + math.sin(ang + 0.3) * b.OrbitRadius)))
 		if now >= b.NextAttackAt then
 			local closestPos: Vector3? = nil
