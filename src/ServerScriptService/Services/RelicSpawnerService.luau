@@ -413,6 +413,66 @@ local ZONE_DISPLAY_LABELS: {[string]: string} = {
 	Zone6 = "Vault",
 }
 
+local Z3_UPDRAFTS: {Vector3} = {
+	Vector3.new(0, -27, -1070),
+	Vector3.new(0, -27, -1450),
+	Vector3.new(-74, -27, -1180),
+	Vector3.new(74, -27, -1180),
+	Vector3.new(-74, -27, -1340),
+	Vector3.new(74, -27, -1340),
+}
+
+local Z3_LANDMARKS: {Vector3} = {
+	-- 4 Waterfall Pools
+	Vector3.new(-192, -27.5, -1110),
+	Vector3.new(192, -27.5, -1110),
+	Vector3.new(-192, -27.5, -1390),
+	Vector3.new(192, -27.5, -1390),
+	-- 2 Ruined Arches
+	Vector3.new(0, -27.2, -1052),
+	Vector3.new(0, -27.2, -1468),
+}
+
+local Z4_LANDMARKS: {Vector3} = {
+	Vector3.new(0, 2.0, -1844),
+}
+
+local Z5_UPDRAFTS: {Vector3} = {
+	Vector3.new(-90, -30, -2315),
+	Vector3.new(90, -30, -2315),
+	Vector3.new(-92, -30, -2495),
+	Vector3.new(92, -30, -2495),
+	Vector3.new(-245, -30, -2510),
+	Vector3.new(245, -30, -2510),
+	Vector3.new(-92, -30, -2745),
+	Vector3.new(92, -30, -2745),
+}
+
+local Z5_ABYSS_LANDMARKS: {Vector3} = {
+	Vector3.new(-95, -31.0, -2385),
+	Vector3.new(95, -31.0, -2385),
+	Vector3.new(-95, -31.0, -2565),
+	Vector3.new(95, -31.0, -2565),
+}
+
+local Z6_PAVILIONS: {Vector3} = {
+	Vector3.new(-148, 22.2, -3062),
+	Vector3.new(-148, 22.2, -3178),
+	Vector3.new(148, 22.2, -3062),
+	Vector3.new(148, 22.2, -3178),
+}
+
+local function isAwayFromPoints(pt: Vector3, avoid: {Vector3}, minDist: number): boolean
+	for _, a in avoid do
+		local dx = pt.X - a.X
+		local dz = pt.Z - a.Z
+		if (dx * dx + dz * dz) < (minDist * minDist) then
+			return false
+		end
+	end
+	return true
+end
+
 local function isClearGroundPoint(pt: Vector3): boolean
 	local params = OverlapParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
@@ -440,26 +500,44 @@ local function randomPointForZone(zone: string, meteorMode: boolean?): Vector3
 		end
 		return Vector3.new(math.random(-50, 50), 0.2, math.random(-860, -460))
 	elseif zone == "Zone3" then
-		-- Redesigned Zone 3: Continuous Twin Bridges (Y=14.0), Central Octagonal Sky-Plaza (0,14,-1260) & Sunken Riverbed Causeway (Y=-27.2)
-		local roll = meteorMode and math.random(1, 8) or math.random(1, 10)
-		if roll <= 5 then
-			local bx = (math.random() < 0.5) and -110 or 110
-			local z = math.random(-1490, -1030)
-			return Vector3.new(bx + math.random(-10, 10), 14.0, z)
-		elseif roll <= 8 then
-			if math.random() < 0.6 then
-				local ang = math.random() * math.pi * 2
-				local rad = math.random(14, 34)
-				return Vector3.new(math.cos(ang) * rad, 14.0, -1260 + math.sin(ang) * rad)
-			else
-				return Vector3.new(math.random(-82, 82), 14.0, -1260 + math.random(-9, 9))
+		-- Redesigned Zone 3: 50% high bridges/hub (75% for meteors), 50% Sunken Riverbed (25% for meteors)
+		local highRoll = meteorMode and (math.random() < 0.75) or (math.random() < 0.50)
+		if highRoll then
+			for _ = 1, 8 do
+				local pt: Vector3
+				if math.random() < 0.62 then
+					local bx = (math.random() < 0.5) and -110 or 110
+					pt = Vector3.new(bx + math.random(-10, 10), 14.0, math.random(-1490, -1030))
+				elseif math.random() < 0.6 then
+					local ang = math.random() * math.pi * 2
+					local rad = math.random(14, 34)
+					pt = Vector3.new(math.cos(ang) * rad, 14.0, -1260 + math.sin(ang) * rad)
+				else
+					pt = Vector3.new(math.random(-82, 82), 14.0, -1260 + math.random(-9, 9))
+				end
+				if isAwayFromPoints(pt, {Vector3.new(0, 14.0, -1260)}, 13) and isClearGroundPoint(pt) then
+					return pt
+				end
 			end
+			return Vector3.new(-110, 14.0, -1180)
 		else
-			for _ = 1, 6 do
-				local pt = Vector3.new(math.random(-42, 42), -27.2, math.random(-1450, -1070))
-				if isClearGroundPoint(pt) then return pt end
+			for _ = 1, 12 do
+				local pt: Vector3
+				if math.random() < 0.52 then
+					-- Causeway & Ruined Arches
+					pt = Vector3.new(math.random(-46, 46), -27.2, math.random(-1470, -1045))
+				else
+					-- Outer Sandbars & Crystal Shoals
+					local side = (math.random() < 0.5) and -1 or 1
+					pt = Vector3.new(side * math.random(62, 202), -27.8, math.random(-1465, -1055))
+				end
+				if isAwayFromPoints(pt, {Vector3.new(0, -27.2, -1260)}, 34)
+					and isAwayFromPoints(pt, Z3_UPDRAFTS, 18)
+					and isClearGroundPoint(pt) then
+					return pt
+				end
 			end
-			return Vector3.new(math.random(-30, 30), -27.2, -1380)
+			return Vector3.new(-16, -27.2, -1150)
 		end
 	elseif zone == "Zone4" then
 		-- Brand-new solid Sunken Crystal Temple (Z=-1560..-2160, ground Y=0.0, central Dais TopY=2.0)
@@ -473,16 +551,48 @@ local function randomPointForZone(zone: string, meteorMode: boolean?): Vector3
 		end
 		return Vector3.new(0, 0.0, -1680)
 	elseif zone == "Zone5" then
-		-- Zone 5 Void Rift 7 Floating Amethyst Islands (-2160..-2780, top Y=10.0)
+		-- Zone 5 Void Rift: 7 Floating Amethyst Islands (Y=10.0), bridges (Y=10.0) & lower Abyss Rift Floor (Y=-31.0)
 		local islands = {
 			Vector3.new(0, 10.0, -2285), Vector3.new(-165, 10.0, -2410), Vector3.new(165, 10.0, -2410),
 			Vector3.new(0, 10.0, -2470), Vector3.new(-155, 10.0, -2615), Vector3.new(155, 10.0, -2615),
 			Vector3.new(0, 10.0, -2715),
 		}
-		local c = islands[math.random(1, #islands)]
-		local ang = math.random() * math.pi * 2
-		local rad = math.random(14, 42)
-		return Vector3.new(c.X + math.cos(ang) * rad, 10.0, c.Z + math.sin(ang) * rad)
+		if meteorMode then
+			local c = islands[math.random(1, #islands)]
+			local ang = math.random() * math.pi * 2
+			local rad = math.random(14, 42)
+			return Vector3.new(c.X + math.cos(ang) * rad, 10.0, c.Z + math.sin(ang) * rad)
+		end
+		local r = math.random()
+		if r < 0.62 then
+			for _ = 1, 6 do
+				local c = islands[math.random(1, #islands)]
+				local ang = math.random() * math.pi * 2
+				local rad = math.random(14, 42)
+				local pt = Vector3.new(c.X + math.cos(ang) * rad, 10.0, c.Z + math.sin(ang) * rad)
+				if isClearGroundPoint(pt) then return pt end
+			end
+			return Vector3.new(0, 10.0, -2470)
+		elseif r < 0.75 then
+			-- Connecting bridges & new West/East Wing Entry Bridges
+			local bRoll = math.random(1, 3)
+			if bRoll == 1 then
+				return Vector3.new(-165 + math.random(-8, 8), 10.0, math.random(-2340, -2240))
+			elseif bRoll == 2 then
+				return Vector3.new(165 + math.random(-8, 8), 10.0, math.random(-2340, -2240))
+			else
+				return Vector3.new(math.random(-9, 9), 10.0, math.random(-2680, -2320))
+			end
+		else
+			-- Lower Abyss Rift Floor (Y=-31.0)
+			for _ = 1, 10 do
+				local pt = Vector3.new(math.random(-240, 240), -31.0, math.random(-2730, -2295))
+				if isAwayFromPoints(pt, Z5_UPDRAFTS, 22) and isClearGroundPoint(pt) then
+					return pt
+				end
+			end
+			return Vector3.new(-135, -31.0, -2440)
+		end
 	else
 		-- Zone 6 Singularity Vault Sanctuary Deck (-2780..-3400, Center Z=-3120, top Y=22.0)
 		for _ = 1, 6 do
@@ -529,10 +639,10 @@ end
 local ZONE_CAPS: {[string]: number} = {
 	Zone1 = 26,
 	Zone2 = 30,
-	Zone3 = 16,
-	Zone4 = 16,
-	Zone5 = 18,
-	Zone6 = 16,
+	Zone3 = 28,
+	Zone4 = 22,
+	Zone5 = 24,
+	Zone6 = 22,
 }
 
 local STARTER_POOL = {"r_cyber_egg", "r_sky_bunny", "r_gold_duck", "r_aqua_sword", "r_mint_ufo", "r_rift_spark"}
@@ -578,6 +688,7 @@ function RelicSpawnerService.EnsureStarterRelics()
 end
 
 function RelicSpawnerService.RefillAllZones()
+	ensureFolders()
 	RelicSpawnerService.EnsureStarterRelics()
 	local counts = {Zone1 = 0, Zone2 = 0, Zone3 = 0, Zone4 = 0, Zone5 = 0, Zone6 = 0}
 	for _, child in runtimeRelics:GetChildren() do
@@ -589,6 +700,51 @@ function RelicSpawnerService.RefillAllZones()
 		end
 	end
 	local world = workspace:FindFirstChild("World")
+
+	local function hasRelicNear(target: Vector3, maxDist: number): boolean
+		for _, child in runtimeRelics:GetChildren() do
+			if child:GetAttribute("Dropped") ~= true and child:IsA("Model") then
+				local p = child:GetPivot().Position
+				if (p - target).Magnitude <= maxDist then
+					return true
+				end
+			end
+		end
+		return false
+	end
+
+	local function ensureLandmark(zone: string, pos: Vector3, luckBoost: number)
+		local folderName = GameConfig.ZoneFolderById[zone]
+		if not world or not folderName or not world:FindFirstChild(folderName) then return end
+		if not hasRelicNear(pos, 10) then
+			local def, muts = RelicSpawnerService.RollRelicForZone(zone, luckBoost, false)
+			RelicSpawnerService.SpawnWorldRelic(zone, pos, {
+				ForcedDef = def,
+				ForcedMutations = muts,
+			})
+			counts[zone] += 1
+		end
+	end
+
+	-- 1) Guaranteed Landmark Spawns FIRST so caps are respected cleanly!
+	for _, pos in Z3_LANDMARKS do
+		ensureLandmark("Zone3", pos, 1.35)
+	end
+	for _, pos in Z4_LANDMARKS do
+		ensureLandmark("Zone4", pos, 1.6)
+	end
+	for _, pos in Z5_ABYSS_LANDMARKS do
+		ensureLandmark("Zone5", pos, 1.35)
+	end
+	ensureLandmark("Zone6", Vector3.new(0, 28.5, -3098), 2.5)
+	for _, side in {-1, 1} do
+		ensureLandmark("Zone6", Vector3.new(side * 108, 30.8, -3132), 1.5)
+	end
+	for _, pos in Z6_PAVILIONS do
+		ensureLandmark("Zone6", pos, 1.4)
+	end
+
+	-- 2) Top up remaining zone slots with weighted random spawns
 	for zone, cap in ZONE_CAPS do
 		local folderName = GameConfig.ZoneFolderById[zone]
 		if not world or not folderName or not world:FindFirstChild(folderName) then
@@ -597,39 +753,6 @@ function RelicSpawnerService.RefillAllZones()
 		while counts[zone] < cap do
 			RelicSpawnerService.SpawnWorldRelic(zone, randomPointForZone(zone, false))
 			counts[zone] += 1
-		end
-	end
-
-	-- Guaranteed Zone 6 Crown Vault Centerpiece & Twin Guardian Shrine Relics!
-	if world and world:FindFirstChild("Zone6_SingularityVault") then
-		local function hasRelicNear(target: Vector3, maxDist: number): boolean
-			for _, child in runtimeRelics:GetChildren() do
-				if child:GetAttribute("Dropped") ~= true and child:IsA("Model") then
-					local p = child:GetPivot().Position
-					if (p - target).Magnitude <= maxDist then
-						return true
-					end
-				end
-			end
-			return false
-		end
-		local crownPos = Vector3.new(0, 28.5, -3098)
-		if not hasRelicNear(crownPos, 10) then
-			local def, muts = RelicSpawnerService.RollRelicForZone("Zone6", 2.5, false)
-			RelicSpawnerService.SpawnWorldRelic("Zone6", crownPos, {
-				ForcedDef = def,
-				ForcedMutations = muts,
-			})
-		end
-		for _, side in {-1, 1} do
-			local shrinePos = Vector3.new(side * 108, 30.8, -3132)
-			if not hasRelicNear(shrinePos, 10) then
-				local def, muts = RelicSpawnerService.RollRelicForZone("Zone6", 1.5, false)
-				RelicSpawnerService.SpawnWorldRelic("Zone6", shrinePos, {
-					ForcedDef = def,
-					ForcedMutations = muts,
-				})
-			end
 		end
 	end
 end
