@@ -7,15 +7,13 @@
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local RS = game:GetService("ReplicatedStorage")
-local SSS = game:GetService("ServerScriptService")
 local Debris = game:GetService("Debris")
 
 local GameConfig = require(RS.Config.GameConfig)
 local FormatUtil = require(RS.Shared.FormatUtil)
 local DataProfileService = require(script.Parent.DataProfileService)
-local BaseService = require(script.Parent.BaseService)
 local CarryAndHatchService = require(script.Parent.CarryAndHatchService)
-local Analytics = require(SSS:WaitForChild("Analytics"))
+local Analytics = require(game:GetService("ServerScriptService"):WaitForChild("Analytics"))
 
 local PvEGuardService = {}
 
@@ -103,8 +101,7 @@ local function handleRelicDrop(player: Player, origin: Vector3, dropReason: stri
 		grantCashInsurance(player)
 		CarryAndHatchService.DropCarriedRelics(player, dropReason, true)
 	end
-	local vfx = RS.Remotes:FindFirstChild("VFXEvent") :: RemoteEvent?
-	if vfx then vfx:FireClient(player, "HazardHit", origin) end
+	DataProfileService.FireVFX(player, "HazardHit", origin)
 end
 
 local function killPlayerByNpc(player: Player, origin: Vector3, npcName: string)
@@ -164,8 +161,7 @@ local function spawnTelegraphedBossShockwave(boss: BossEntity, center: Vector3)
 	ring.CFrame = CFrame.new(center.X, center.Y + 0.35, center.Z) * CFrame.Angles(0, 0, math.rad(90))
 	ring.Parent = hazardsFolder
 
-	local vfx = RS.Remotes:FindFirstChild("VFXEvent") :: RemoteEvent?
-	if vfx then vfx:FireAllClients("BossTelegraph", center, boss.AttackRadius) end
+	DataProfileService.FireVFX(nil, "BossTelegraph", center, boss.AttackRadius)
 
 	task.spawn(function()
 		local steps, maxDia = 14, boss.AttackRadius * 2
@@ -181,7 +177,7 @@ local function spawnTelegraphedBossShockwave(boss: BossEntity, center: Vector3)
 			ring.Color, ring.Transparency = Color3.fromRGB(255, 220, 70), 0.05
 			Debris:AddItem(ring, 0.35)
 		end
-		if vfx then vfx:FireAllClients("BossShockwave", center, boss.AttackRadius) end
+		DataProfileService.FireVFX(nil, "BossShockwave", center, boss.AttackRadius)
 		for _, player in Players:GetPlayers() do
 			local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
 			if root and Vector3.new(root.Position.X - center.X, 0, root.Position.Z - center.Z).Magnitude <= boss.AttackRadius and math.abs(root.Position.Y - center.Y) <= 12 then
@@ -315,8 +311,6 @@ local function collectHazards(world: Instance)
 	end
 	local z1, z2, z3, z4 = layoutOf("Zone1_OuterRuins"), layoutOf("Zone2_MidWreck"), layoutOf("Zone3_AbyssBridges"), layoutOf("Zone4_MeteorCrater")
 	local z5, z6 = layoutOf("Zone5_VoidRift"), layoutOf("Zone6_SingularityVault")
-	local oldSweep = z3 and z3:FindFirstChild("BridgeSweepers")
-	if oldSweep then oldSweep:Destroy() end
 
 	local function eachPart(folder: Instance?, fn: (BasePart) -> ())
 		if not folder then return end
@@ -437,10 +431,7 @@ local function engageGuardOnPlayer(g: GuardAgent, player: Player, now: number, b
 	end
 
 	if not wasChasingThis then
-		local vfxRe = RS.Remotes:FindFirstChild("VFXEvent") :: RemoteEvent?
-		if vfxRe then
-			vfxRe:FireClient(player, "GuardAlert", g.CurrentPos)
-		end
+		DataProfileService.FireVFX(player, "GuardAlert", g.CurrentPos)
 		local uid = player.UserId
 		if (now - (lastAlertNotify[uid] or 0)) >= 1.0 then
 			lastAlertNotify[uid] = now
@@ -678,11 +669,9 @@ function PvEGuardService.Start()
 
 			local pos = root.Position
 			if prof and prof.OnboardingStep == 6 and pos.Z < -380 then
-				prof.OnboardingStep = 7
-				Analytics.LogOnboardingStep(p, 7)
-				local ob = RS.Remotes:FindFirstChild("OnboardingSync") :: RemoteEvent?
-				if ob then ob:FireClient(p, 7, BaseService.GetPlayerBaseIndex(p)) end
-				DataProfileService.SyncClient(p)
+				if DataProfileService.AdvanceOnboarding(p, 7) then
+					DataProfileService.SyncClient(p)
+				end
 			end
 			table.insert(snaps, {
 				Player = p, Pos = pos,

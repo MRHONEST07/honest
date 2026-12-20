@@ -45,6 +45,26 @@ function BaseService.GetPlayerBaseModel(player: Player): Model?
 	return idx and baseModels[idx] or nil
 end
 
+function BaseService.FindOwningBase(inst: Instance): Model?
+	local cur: Instance? = inst
+	while cur and cur ~= workspace do
+		if cur:IsA("Model") and (cur:GetAttribute("BaseIndex") ~= nil or string.sub(cur.Name, 1, 5) == "Base_") then
+			return cur
+		end
+		cur = cur.Parent
+	end
+	return nil
+end
+
+function BaseService.EnsureOwnBase(inst: Instance, player: Player, denyMsg: string): (boolean, Model?)
+	local base = BaseService.FindOwningBase(inst)
+	if base and base:GetAttribute("OwnerUserId") ~= player.UserId then
+		DataProfileService.Notify(player, denyMsg, "Warning", 2.5)
+		return false, base
+	end
+	return true, base
+end
+
 function BaseService.GetHeaderLabels(base: Model): (TextLabel?, TextLabel?)
 	local lintel = base:FindFirstChild("DoorLintel")
 	local sg = lintel and lintel:FindFirstChild("BaseHeaderSign")

@@ -103,15 +103,12 @@ local function wireJumpPads()
 						local now = workspace:GetServerTimeNow()
 						if (now - (lastLaunchPadAt[player.UserId] or 0)) < 0.7 then return end
 						lastLaunchPadAt[player.UserId] = now
-						local root = char:FindFirstChild("HumanoidRootPart") :: BasePart?
-						if root then
-							root.AssemblyLinearVelocity = launchVel
-							MovementAuthorityService.GrantLaunchGrace(player, 1.5)
-							local vfx = RS.Remotes:FindFirstChild("VFXEvent") :: RemoteEvent?
-							if vfx then
-								vfx:FireClient(player, "JumpPadBoost", pad.Position)
+							local root = char:FindFirstChild("HumanoidRootPart") :: BasePart?
+							if root then
+								root.AssemblyLinearVelocity = launchVel
+								MovementAuthorityService.GrantLaunchGrace(player, 1.5)
+								DataProfileService.FireVFX(player, "JumpPadBoost", pad.Position)
 							end
-						end
 					end)
 				end
 			end
@@ -119,23 +116,23 @@ local function wireJumpPads()
 	end
 end
 
+function MovementAuthorityService.SetSprint(player: Player, isSprinting: boolean)
+	local meta = DataProfileService.GetMeta(player)
+	if not meta then return end
+	meta.IsSprinting = isSprinting
+	MovementAuthorityService.ApplyAuthorizedStats(player)
+end
+
+function MovementAuthorityService.SetJetpack(player: Player, isJetpacking: boolean)
+	local meta = DataProfileService.GetMeta(player)
+	if not meta then return end
+	local prof = DataProfileService.GetProfile(player)
+	local jpLv = prof and (prof.Upgrades.Jetpack or 0) or 0
+	meta.IsJetpacking = isJetpacking and (jpLv >= 1)
+end
+
 function MovementAuthorityService.Start()
 	wireJumpPads()
-
-	-- Listen to client Sprint / Jetpack input intent (validated authoritatively on server!)
-	local actionRe = RS.Remotes:WaitForChild("ActionRequest") :: RemoteEvent
-	actionRe.OnServerEvent:Connect(function(player: Player, action: string, payload: any)
-		local meta = DataProfileService.GetMeta(player)
-		if not meta then return end
-		if action == "SetSprint" then
-			meta.IsSprinting = payload == true
-			MovementAuthorityService.ApplyAuthorizedStats(player)
-		elseif action == "SetJetpack" then
-			local prof = DataProfileService.GetProfile(player)
-			local jpLv = prof and (prof.Upgrades.Jetpack or 0) or 0
-			meta.IsJetpacking = (payload == true) and (jpLv >= 1)
-		end
-	end)
 
 	Players.PlayerRemoving:Connect(function(player)
 		lastValidPos[player.UserId] = nil

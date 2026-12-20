@@ -174,8 +174,7 @@ function BlackMarketService.Start()
 
 	ProximityPromptService.PromptTriggered:Connect(function(prompt: ProximityPrompt, player: Player)
 		if prompt.Name == "BlackMarketPrompt" then
-			local vfx = RS.Remotes:FindFirstChild("VFXEvent") :: RemoteEvent?
-			if vfx then vfx:FireClient(player, "OpenPanel", "BlackMarket") end
+			DataProfileService.FireVFX(player, "OpenPanel", "BlackMarket")
 		end
 	end)
 

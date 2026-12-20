@@ -87,34 +87,26 @@ local BaseService = require(Services:WaitForChild("BaseService"))
 local RelicSpawnerService = require(Services:WaitForChild("RelicSpawnerService"))
 local CarryAndHatchService = require(Services:WaitForChild("CarryAndHatchService"))
 local BaseIncomeService = require(Services:WaitForChild("BaseIncomeService"))
-local UpgradeShopService = require(Services:WaitForChild("UpgradeShopService"))
 local PvEGuardService = require(Services:WaitForChild("PvEGuardService"))
-local ShieldAndRaidService = require(Services:WaitForChild("ShieldAndRaidService"))
-local GadgetService = require(Services:WaitForChild("GadgetService"))
+local RaidAndGadgetService = require(Services:WaitForChild("RaidAndGadgetService"))
 local BlackMarketService = require(Services:WaitForChild("BlackMarketService"))
 local ProgressionService = require(Services:WaitForChild("ProgressionService"))
-local GlobalEventService = require(Services:WaitForChild("GlobalEventService"))
+local WorldCycleService = require(Services:WaitForChild("WorldCycleService"))
 local MonetizationAndRewardsService = require(Services:WaitForChild("MonetizationAndRewardsService"))
-local TreadmillService = require(Services:WaitForChild("TreadmillService"))
-local DayNightService = require(Services:WaitForChild("DayNightService"))
 local Analytics = require(SSS:WaitForChild("Analytics"))
 
--- Start all services in clean dependency order
+-- Start all 12 services in clean dependency order
 DataProfileService.Start()
 MovementAuthorityService.Start()
 BaseService.Start()
 RelicSpawnerService.Start()
 CarryAndHatchService.Start()
 BaseIncomeService.Start()
-UpgradeShopService.Start()
-TreadmillService.Start()
 PvEGuardService.Start()
-ShieldAndRaidService.Start()
-GadgetService.Start()
+RaidAndGadgetService.Start()
 BlackMarketService.Start()
 ProgressionService.Start()
-GlobalEventService.Start()
-DayNightService.Start()
+WorldCycleService.Start()
 MonetizationAndRewardsService.Start()
 
 local SHOP_DEBOUNCE_SECONDS = 0.15
@@ -135,7 +127,7 @@ end
 -- Central Shop & Progression RemoteEvent Router
 local shopHandlers: {[string]: (Player, any, any) -> ()} = {
 	BuyUpgrade = function(p, a1)
-		if isValidShortString(a1) then UpgradeShopService.HandleBuyUpgrade(p, a1) end
+		if isValidShortString(a1) then ProgressionService.HandleBuyUpgrade(p, a1) end
 	end,
 	InstantSell = function(p, a1)
 		if isValidShortString(a1) then BlackMarketService.HandleInstantSell(p, a1) end
@@ -171,30 +163,41 @@ shopRe.OnServerEvent:Connect(function(player: Player, action: any, arg1: any, ar
 	fn(player, arg1, arg2)
 end)
 
+local actionHandlers: {[string]: (Player) -> ()} = {
+	ClaimDaily = MonetizationAndRewardsService.HandleClaimDaily,
+	SpinWheel = MonetizationAndRewardsService.HandleSpinWheel,
+	TeleportHome = function(player: Player)
+		if #CarryAndHatchService.GetCarried(player) > 0 then
+			DataProfileService.Notify(player, "Run back to your Base while carrying relics!", "Info", 3)
+		else
+			BaseService.TeleportToOwnBase(player)
+		end
+	end,
+	DropRelic = function(player: Player)
+		CarryAndHatchService.DropCarriedRelics(player, "Dropped", false)
+	end,
+	LockShield = RaidAndGadgetService.HandleQuickLockShield,
+}
+
 local actionRe = RS.Remotes:WaitForChild("ActionRequest") :: RemoteEvent
-actionRe.OnServerEvent:Connect(function(player: Player, action: any)
+actionRe.OnServerEvent:Connect(function(player: Player, action: any, payload: any)
 	if typeof(action) ~= "string" then return end
-	if action ~= "ClaimDaily" and action ~= "SpinWheel" and action ~= "TeleportHome" then
+	-- Movement toggles bypass debounce so hold/release never gets dropped
+	if action == "SetSprint" then
+		MovementAuthorityService.SetSprint(player, payload == true)
+		return
+	elseif action == "SetJetpack" then
+		MovementAuthorityService.SetJetpack(player, payload == true)
 		return
 	end
+	local fn = actionHandlers[action]
+	if not fn then return end
 	local now = os.clock()
 	if (now - (lastActionRequestAt[player.UserId] or 0)) < ACTION_DEBOUNCE_SECONDS then
 		return
 	end
 	lastActionRequestAt[player.UserId] = now
-
-	if action == "ClaimDaily" then
-		MonetizationAndRewardsService.HandleClaimDaily(player)
-	elseif action == "SpinWheel" then
-		MonetizationAndRewardsService.HandleSpinWheel(player)
-	elseif action == "TeleportHome" then
-		local carried = CarryAndHatchService.GetCarried(player)
-		if #carried > 0 then
-			DataProfileService.Notify(player, "Run back to your Base while carrying relics!", "Info", 3)
-		else
-			BaseService.TeleportToOwnBase(player)
-		end
-	end
+	fn(player)
 end)
 
 -- Player Join Lifecycle (Respecting Player.Presence best practice!)
@@ -297,4 +300,4 @@ Players.PlayerRemoving:Connect(function(player: Player)
 	task.defer(DataProfileService.RefreshAllFriendCounts)
 end)
 
-print("[AbyssSteal] Server Bootstrap Online - All 16 Services Active!")
+print("[AbyssSteal] Server Bootstrap Online - All 12 Services Active!")

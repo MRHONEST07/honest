@@ -1,7 +1,20 @@
 --!strict
 -- Bright Cartoon HUD Theme Palette & Shared UI Builders
 
+local Players = game:GetService("Players")
+
 local UIKit = {}
+
+function UIKit.GetClientBus(): BindableEvent
+	local player = Players.LocalPlayer
+	local bus = player:FindFirstChild("ClientBus")
+	if not bus then
+		bus = Instance.new("BindableEvent")
+		bus.Name = "ClientBus"
+		bus.Parent = player
+	end
+	return bus :: BindableEvent
+end
 
 UIKit.Colors = {
 	DARK_BG = Color3.fromRGB(252, 249, 240),

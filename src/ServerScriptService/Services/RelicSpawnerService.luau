@@ -84,6 +84,18 @@ function RelicSpawnerService.RollRelicForZone(zone: string, luckMultiplier: numb
 	return def, muts
 end
 
+local function addMutationParticles(parent: BasePart, name: string, colorA: Color3, colorB: Color3, sizeStart: number, sizeEnd: number, rate: number, speedMin: number, speedMax: number, lifeMin: number, lifeMax: number)
+	local pe = Instance.new("ParticleEmitter")
+	pe.Name = name
+	pe.Color = ColorSequence.new(colorA, colorB)
+	pe.Size = NumberSequence.new({NumberSequenceKeypoint.new(0, sizeStart), NumberSequenceKeypoint.new(1, sizeEnd)})
+	pe.Rate = rate
+	pe.Speed = NumberRange.new(speedMin, speedMax)
+	pe.Lifetime = NumberRange.new(lifeMin, lifeMax)
+	pe.SpreadAngle = Vector2.new(180, 180)
+	pe.Parent = parent
+end
+
 -- Build a complete 3D Relic visual Model (shows actual unique cartoon egg/item silhouette right on the map!)
 function RelicSpawnerService.BuildRelicVisual(relicId: string, mutations: {string}?, isRustShell: boolean?, includeSkyBeam: boolean?): Model
 	local def = RelicConfig.ById[relicId] or RelicConfig.Relics[1]
@@ -125,25 +137,9 @@ function RelicSpawnerService.BuildRelicVisual(relicId: string, mutations: {strin
 				hl.OutlineTransparency = 0.1
 				hl.Parent = model
 			elseif mutId == "DarkMatter" then
-				local pe = Instance.new("ParticleEmitter")
-				pe.Name = "DarkMatterVFX"
-				pe.Color = ColorSequence.new(Color3.fromRGB(160, 40, 255), Color3.fromRGB(20, 5, 45))
-				pe.Size = NumberSequence.new({NumberSequenceKeypoint.new(0, 0.7), NumberSequenceKeypoint.new(1, 0)})
-				pe.Rate = 18
-				pe.Speed = NumberRange.new(1.5, 4)
-				pe.Lifetime = NumberRange.new(0.6, 1.1)
-				pe.SpreadAngle = Vector2.new(180, 180)
-				pe.Parent = primary
+				addMutationParticles(primary, "DarkMatterVFX", Color3.fromRGB(160, 40, 255), Color3.fromRGB(20, 5, 45), 0.7, 0, 18, 1.5, 4, 0.6, 1.1)
 			elseif mutId == "Glitch" then
-				local pe = Instance.new("ParticleEmitter")
-				pe.Name = "GlitchVFX"
-				pe.Color = ColorSequence.new(Color3.fromRGB(45, 255, 140), Color3.fromRGB(255, 45, 140))
-				pe.Size = NumberSequence.new({NumberSequenceKeypoint.new(0, 0.5), NumberSequenceKeypoint.new(1, 0.1)})
-				pe.Rate = 24
-				pe.Speed = NumberRange.new(3, 7)
-				pe.Lifetime = NumberRange.new(0.25, 0.45)
-				pe.SpreadAngle = Vector2.new(180, 180)
-				pe.Parent = primary
+				addMutationParticles(primary, "GlitchVFX", Color3.fromRGB(45, 255, 140), Color3.fromRGB(255, 45, 140), 0.5, 0.1, 24, 3, 7, 0.25, 0.45)
 			elseif mutId == "Cosmic" then
 				local ring = Instance.new("Part")
 				ring.Name = "CosmicHalo"
@@ -157,15 +153,7 @@ function RelicSpawnerService.BuildRelicVisual(relicId: string, mutations: {strin
 				ring.CanCollide = false
 				ring.Parent = model
 
-				local pe = Instance.new("ParticleEmitter")
-				pe.Name = "CosmicStarsVFX"
-				pe.Color = ColorSequence.new(Color3.fromRGB(255, 230, 110), Color3.fromRGB(110, 185, 255))
-				pe.Size = NumberSequence.new({NumberSequenceKeypoint.new(0, 0.55), NumberSequenceKeypoint.new(1, 0)})
-				pe.Rate = 22
-				pe.Speed = NumberRange.new(2, 5)
-				pe.Lifetime = NumberRange.new(0.7, 1.3)
-				pe.SpreadAngle = Vector2.new(180, 180)
-				pe.Parent = primary
+				addMutationParticles(primary, "CosmicStarsVFX", Color3.fromRGB(255, 230, 110), Color3.fromRGB(110, 185, 255), 0.55, 0, 22, 2, 5, 0.7, 1.3)
 			end
 		end
 	end
@@ -419,15 +407,6 @@ local function randomPointForZone(zone: string): Vector3
 	end
 end
 
-local ZONE_FOLDER_NAMES: {[string]: string} = {
-	Zone1 = "Zone1_OuterRuins",
-	Zone2 = "Zone2_MidWreck",
-	Zone3 = "Zone3_AbyssBridges",
-	Zone4 = "Zone4_MeteorCrater",
-	Zone5 = "Zone5_VoidRift",
-	Zone6 = "Zone6_SingularityVault",
-}
-
 local ZONE_CAPS: {[string]: number} = {
 	Zone1 = 26,
 	Zone2 = 30,
@@ -492,7 +471,7 @@ function RelicSpawnerService.RefillAllZones()
 	end
 	local world = workspace:FindFirstChild("World")
 	for zone, cap in ZONE_CAPS do
-		local folderName = ZONE_FOLDER_NAMES[zone]
+		local folderName = GameConfig.ZoneFolderById[zone]
 		if not world or not folderName or not world:FindFirstChild(folderName) then
 			continue
 		end

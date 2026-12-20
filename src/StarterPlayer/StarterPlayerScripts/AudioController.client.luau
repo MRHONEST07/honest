@@ -6,6 +6,7 @@ local RS = game:GetService("ReplicatedStorage")
 local SoundService = game:GetService("SoundService")
 
 local AudioConfig = require(RS:WaitForChild("Config"):WaitForChild("AudioConfig"))
+local UIKit = require(script.Parent:WaitForChild("HUD"):WaitForChild("UIKit"))
 
 local player = Players.LocalPlayer
 local Remotes = RS:WaitForChild("Remotes")
@@ -14,13 +15,7 @@ local FloatingCash = Remotes:WaitForChild("FloatingCash") :: RemoteEvent
 local Notify = Remotes:WaitForChild("Notify") :: RemoteEvent
 local DayNightSync = Remotes:WaitForChild("DayNightSync") :: RemoteEvent
 
-local existingBus = player:FindFirstChild("ClientBus")
-if not existingBus then
-	existingBus = Instance.new("BindableEvent")
-	existingBus.Name = "ClientBus"
-	existingBus.Parent = player
-end
-local clientBus = existingBus :: BindableEvent
+local clientBus = UIKit.GetClientBus()
 
 local gameAudio = SoundService:FindFirstChild("GameAudio")
 if not gameAudio then

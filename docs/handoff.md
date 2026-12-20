@@ -1,9 +1,9 @@
 ## Current State
-- In Progress (NOT merged / NOT pushed): PR-21 + PR-22 (`feat/pr-21-zone3-4-rebuild`, local commits `3048954`/`f3e9cbf`, Studio v34, PlaceId `117241834947833`)
-- Done so far: 6-zone parity (`PvEGuardService` 18 guards + 3 bosses, `CraterGuard` `HoverY=0.8`/`MinX=±215`, X-lane grab filter; `RelicSpawnerService` Zone 3 relay & Zone 4 3-tier spawns; `GlobalEventService` `-3120`/`-3132`; `GameConfig` Meteor text), split `TerrainDeck` walls (`+108..-3406`), 4 Zone 3 `ChasmEscapeRamps`, visual subtraction (`-1,788` clutter parts, `World` `4969->3206`, removed 5 `ZoneArch_*` + `ParkArch`/`CanyonArch` + neon micro-rings, added `ZoneThresholds`, fixed Forge sign)
-- Verified by: `rojo build` (0 errors), LF parity + `--!native` intact, Edit Raycast (`TOTAL_FAILS=0`, 18/18 guard tracks clear), Playtest (`0` errors, `18` guards / `3` bosses / `23` pulse / `8` sweeper / `8` rotator, `39/39` `LaunchVelocity` pads)
-- Key files: `PvEGuardService.luau`, `RelicSpawnerService.luau`, `GlobalEventService.luau`, `GameConfig.luau`
+- In Progress (NOT merged / NOT pushed): `feat/pr-21-zone3-4-rebuild` (Studio v34, PlaceId `117241834947833`) — completed repo slim-down on top of PR-21/22 (`3048954`/`f3e9cbf`/`ed6d405`)
+- Slim-down summary: pruned 10 merged local branches, removed obsolete `docs/AUDIT_AND_GAMEPLAY_DESIGN.md`, `docs/PARKED_FEATURES.md`, & `docs/concepts/*.jpg` (~1.3 MB), rewrote `README.md`, merged 16->12 server services (`WorldCycleService`, `ProgressionService`, `RaidAndGadgetService`) + 2->1 HUD panel module (`HUD/Panels.luau`), unified `ActionRequest` & shared helpers (`FireVFX`, `FireFloatingCash`, `AdvanceOnboarding`, `EnsureOwnBase`, `UIKit.GetClientBus`)
+- Verified by: `rojo build` (0 errors), 0 dangling refs, 0 legacy strings, `--!native` intact on `BaseIncomeService`/`PvEGuardService`/`BlackMarketService`, `PvEGuardService.GetSummary` intact
+- Key files: `GameBootstrap.server.luau`, `WorldCycleService.luau`, `ProgressionService.luau`, `RaidAndGadgetService.luau`, `HUD/Panels.luau`
 
 ## Next Step
-- Target: Continue iterating/polishing `feat/pr-21-zone3-4-rebuild` (Studio v34) per user's new feedback before pushing/merging; DO NOT start PR-23 or `git push` until user explicitly approves this PR
+- Target: Sync via Rojo into Studio (manually delete old removed ModuleScripts if not using full Rojo delete-sync: `DayNightService`, `GlobalEventService`, `UpgradeShopService`, `TreadmillService`, `ShieldAndRaidService`, `GadgetService`, `MarketForgePanels`, `ProgressionShopPanels`), then continue PR-21/22 polish before pushing/merging
 - Must NOT touch: `--!native` headers (`BaseIncomeService`, `PvEGuardService`, `BlackMarketService`) or `GameConfig.GamePasses`/`DevProducts` keys

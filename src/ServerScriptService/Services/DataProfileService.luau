@@ -6,10 +6,12 @@ local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local HttpService = game:GetService("HttpService")
+local SSS = game:GetService("ServerScriptService")
 
 local FormatUtil = require(RS.Shared.FormatUtil)
 local GameConfig = require(RS.Config.GameConfig)
 local UpgradeConfig = require(RS.Config.UpgradeConfig)
+local Analytics = require(SSS:WaitForChild("Analytics"))
 
 export type RelicItem = {
 	Uid: string,
@@ -155,8 +157,7 @@ local function reconcileProfile(raw: any): PlayerProfile
 	if typeof(raw.Upgrades.DualCarry) == "number" and raw.Upgrades.DualCarry > 0 then
 		raw.Upgrades.CarryCapacity = math.max(tonumber(raw.Upgrades.CarryCapacity) or 0, math.min(3, math.floor(raw.Upgrades.DualCarry)))
 	end
-	raw.Upgrades.DualCarry = nil
-	for _, oldId in {"AutoTurret", "TripwireTrap", "HoloDecoy", "RecallBeacon"} do
+	for _, oldId in {"DualCarry", "AutoTurret", "TripwireTrap", "HoloDecoy", "RecallBeacon"} do
 		raw.Upgrades[oldId] = nil
 	end
 	for _, id in UpgradeConfig.OrderedIds do
@@ -259,7 +260,7 @@ function DataProfileService.SyncClient(player: Player)
 			TotalEarned = prof.TotalEarned,
 			RebirthLevel = prof.RebirthLevel,
 			SpeedTrainXP = prof.SpeedTrainXP or 0,
-			SpeedTrainRequired = 10 + (prof.Upgrades.Speed or 0) * 8,
+			SpeedTrainRequired = UpgradeConfig.GetSpeedTrainRequired(prof.Upgrades.Speed or 0),
 			FirstDeRustDone = prof.FirstDeRustDone,
 			OnboardingStep = prof.OnboardingStep,
 			Upgrades = prof.Upgrades,
@@ -305,6 +306,36 @@ function DataProfileService.Broadcast(msg: string, kind: string?, duration: numb
 			Duration = duration or 5.0,
 		})
 	end
+end
+
+function DataProfileService.FireVFX(player: Player?, kind: string, ...: any)
+	local re = RS.Remotes:FindFirstChild("VFXEvent") :: RemoteEvent?
+	if not re then return end
+	if player ~= nil then
+		re:FireClient(player, kind, ...)
+	else
+		re:FireAllClients(kind, ...)
+	end
+end
+
+function DataProfileService.FireFloatingCash(player: Player, pos: Vector3, text: string)
+	local re = RS.Remotes:FindFirstChild("FloatingCash") :: RemoteEvent?
+	if re then
+		re:FireClient(player, pos, text)
+	end
+end
+
+function DataProfileService.AdvanceOnboarding(player: Player, step: number, displayStep: number?): boolean
+	local prof = profiles[player.UserId]
+	if not prof or prof.OnboardingStep >= step then return false end
+	prof.OnboardingStep = step
+	Analytics.LogOnboardingStep(player, step)
+	local re = RS.Remotes:FindFirstChild("OnboardingSync") :: RemoteEvent?
+	if re then
+		local meta = runtimeMeta[player.UserId]
+		re:FireClient(player, displayStep or step, meta and meta.BaseIndex or 0)
+	end
+	return true
 end
 
 function DataProfileService.ComputeFriendCount(player: Player): number

@@ -12,8 +12,7 @@ local FormatUtil = require(RS:WaitForChild("Shared"):WaitForChild("FormatUtil"))
 
 local HUDFolder = script.Parent:WaitForChild("HUD")
 local UIKit = require(HUDFolder:WaitForChild("UIKit"))
-local MarketForgePanels = require(HUDFolder:WaitForChild("MarketForgePanels"))
-local ProgressionShopPanels = require(HUDFolder:WaitForChild("ProgressionShopPanels"))
+local Panels = require(HUDFolder:WaitForChild("Panels"))
 
 local C = UIKit.Colors
 local player = Players.LocalPlayer
@@ -31,13 +30,7 @@ local UseGadget = Remotes:WaitForChild("UseGadget") :: RemoteEvent
 local GetInitialState = Remotes:WaitForChild("GetInitialState") :: RemoteFunction
 local GetMarketSnapshot = Remotes:WaitForChild("GetMarketSnapshot") :: RemoteFunction
 
-local existingBus = player:FindFirstChild("ClientBus")
-if not existingBus then
-	existingBus = Instance.new("BindableEvent")
-	existingBus.Name = "ClientBus"
-	existingBus.Parent = player
-end
-local clientBus = existingBus :: BindableEvent
+local clientBus = UIKit.GetClientBus()
 
 local state: any = {
 	Coins = 0, IncomePerSec = 0, RebirthLevel = 0,
@@ -188,13 +181,13 @@ modalBody.ZIndex = 11
 modalBody.Parent = modalBackdrop
 
 local PANEL_RENDERERS: {[string]: (any) -> ()} = {
-	Upgrades = ProgressionShopPanels.RenderUpgrades,
-	BlackMarket = MarketForgePanels.RenderBlackMarket,
-	Forge = MarketForgePanels.RenderForge,
-	Index = ProgressionShopPanels.RenderIndex,
-	Rebirth = ProgressionShopPanels.RenderRebirth,
-	Rewards = ProgressionShopPanels.RenderRewards,
-	Shop = ProgressionShopPanels.RenderShop,
+	Upgrades = Panels.RenderUpgrades,
+	BlackMarket = Panels.RenderBlackMarket,
+	Forge = Panels.RenderForge,
+	Index = Panels.RenderIndex,
+	Rebirth = Panels.RenderRebirth,
+	Rewards = Panels.RenderRewards,
+	Shop = Panels.RenderShop,
 }
 
 local function renderActiveModal()
@@ -401,7 +394,7 @@ local STEP_HINTS = {
 	[3] = "SCANNED! Place on Pedestal #1 & collect Cash!",
 	[4] = "STEP ON THE GREEN PAD in front of Pedestal #1!",
 	[5] = "JOG ON YOUR SPEED TREADMILL (FREE!) or Buy Speed Lv.1!",
-	[6] = "VENTURE NORTH into the Desert Canyon or Raid Rivals!",
+	[6] = "VENTURE NORTH into Pillar Canyon or Raid Rivals!",
 }
 
 local function refreshHUD()

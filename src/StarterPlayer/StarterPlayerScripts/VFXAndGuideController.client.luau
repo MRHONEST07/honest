@@ -1,5 +1,5 @@
 --!strict
--- 0-30s Dynamic 3D Guide Beam, Floating Cash Popups, Meteor Strike, Secret Nebula Aurora Sky & Turret/Gadget VFX
+-- 0-30s Dynamic 3D Guide Beam, Floating Cash Popups, Meteor Strike, Secret Nebula Aurora Sky & Gadget/Raid VFX
 
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
@@ -9,18 +9,14 @@ local Lighting = game:GetService("Lighting")
 local Debris = game:GetService("Debris")
 
 local player = Players.LocalPlayer
+local GameConfig = require(RS:WaitForChild("Config"):WaitForChild("GameConfig"))
+local UIKit = require(script.Parent:WaitForChild("HUD"):WaitForChild("UIKit"))
 local Remotes = RS:WaitForChild("Remotes")
 local VFXEvent = Remotes:WaitForChild("VFXEvent") :: RemoteEvent
 local FloatingCash = Remotes:WaitForChild("FloatingCash") :: RemoteEvent
 local OnboardingSync = Remotes:WaitForChild("OnboardingSync") :: RemoteEvent
 
-local existingBus = player:FindFirstChild("ClientBus")
-if not existingBus then
-	existingBus = Instance.new("BindableEvent")
-	existingBus.Name = "ClientBus"
-	existingBus.Parent = player
-end
-local clientBus = existingBus :: BindableEvent?
+local clientBus = UIKit.GetClientBus()
 
 -- === CAMERA SAFETY CONTROLLER (Never show blank blue sky while loading, always lock Custom onto Humanoid!) ===
 local function attachCameraToCharacter(char: Model)
@@ -36,7 +32,7 @@ player.CharacterAdded:Connect(attachCameraToCharacter)
 if player.Character then
 	task.spawn(attachCameraToCharacter, player.Character)
 else
-	-- Show a crisp live scenic view of Safe Avenue & Starter Meadow while avatar finishes spawning!
+	-- Show a crisp live scenic view of Safe Avenue & Sunny Starter Park while avatar finishes spawning!
 	task.spawn(function()
 		local cam = workspace.CurrentCamera
 		if cam and not player.Character then
@@ -98,12 +94,22 @@ local function ensureGuideBeam()
 	end
 end
 
+local cachedBasesFolder: Instance? = nil
+
+local function getBasesFolder(): Instance?
+	if cachedBasesFolder and cachedBasesFolder.Parent then
+		return cachedBasesFolder
+	end
+	local world = workspace:FindFirstChild("World")
+	cachedBasesFolder = world and world:FindFirstChild("Bases")
+	return cachedBasesFolder
+end
+
 local function computeGuideTarget(): (Vector3?, string?)
 	if myBaseIndex <= 0 or currentStep >= 7 then
 		return nil, nil
 	end
-	local world = workspace:FindFirstChild("World")
-	local bases = world and world:FindFirstChild("Bases")
+	local bases = getBasesFolder()
 	local base = bases and bases:FindFirstChild("Base_" .. myBaseIndex)
 	if not base then return nil, nil end
 	local baseX = -297 + (myBaseIndex - 1) * 54
@@ -361,9 +367,10 @@ local function playSecretSkyBurst()
 	task.delay(6.0, function()
 		-- Restore ambient matching current Day/Night state instead of stale pre-transition snapshot
 		local isNight = Lighting.ClockTime >= 18.5 or Lighting.ClockTime < 6.0
+		local target = isNight and GameConfig.Lighting.Night or GameConfig.Lighting.Day
 		TweenService:Create(Lighting, TweenInfo.new(1.5), {
-			Ambient = isNight and Color3.fromRGB(108, 124, 178) or Color3.fromRGB(145, 162, 188),
-			OutdoorAmbient = isNight and Color3.fromRGB(115, 132, 192) or Color3.fromRGB(165, 185, 215),
+			Ambient = target.Ambient,
+			OutdoorAmbient = target.OutdoorAmbient,
 		}):Play()
 	end)
 end
