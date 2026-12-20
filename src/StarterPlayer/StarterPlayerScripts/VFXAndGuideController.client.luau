@@ -334,26 +334,42 @@ local function playMeteorStrike(impactPos: Vector3)
 	meteor.Shape = Enum.PartType.Ball
 	meteor.Anchored = true
 	meteor.CanCollide = false
-	meteor.Material = Enum.Material.SmoothPlastic
-	meteor.Color = Color3.fromRGB(255, 132, 214)
-	meteor.Size = Vector3.new(18, 18, 18)
-	meteor.Position = impactPos + Vector3.new(140, 260, -120)
+	meteor.Material = Enum.Material.Neon
+	meteor.Color = Color3.fromRGB(255, 168, 72)
+	meteor.Size = Vector3.new(16, 16, 16)
+	meteor.Position = impactPos + Vector3.new(130, 280, -110)
 	meteor.Parent = workspace
 
 	local trail = Instance.new("ParticleEmitter")
-	trail.Color = ColorSequence.new(Color3.fromRGB(255, 210, 60), Color3.fromRGB(205, 45, 255))
-	trail.Size = NumberSequence.new({NumberSequenceKeypoint.new(0, 10), NumberSequenceKeypoint.new(1, 0)})
-	trail.Rate = 80
-	trail.Lifetime = NumberRange.new(0.5, 0.9)
+	trail.Color = ColorSequence.new(Color3.fromRGB(255, 220, 72), Color3.fromRGB(255, 58, 204))
+	trail.Size = NumberSequence.new({NumberSequenceKeypoint.new(0, 12), NumberSequenceKeypoint.new(1, 0)})
+	trail.Rate = 95
+	trail.Lifetime = NumberRange.new(0.45, 0.85)
 	trail.Parent = meteor
 
+	-- Brief sky flash beacon showing players across the whole map where the meteor is about to hit
+	local telegraph = Instance.new("Part")
+	telegraph.Shape = Enum.PartType.Cylinder
+	telegraph.Anchored = true
+	telegraph.CanCollide = false
+	telegraph.CastShadow = false
+	telegraph.Material = Enum.Material.Neon
+	telegraph.Color = Color3.fromRGB(255, 80, 210)
+	telegraph.Transparency = 0.65
+	telegraph.Size = Vector3.new(280, 4.5, 4.5)
+	telegraph.CFrame = CFrame.new(impactPos + Vector3.new(0, 140, 0)) * CFrame.Angles(0, 0, math.rad(90))
+	telegraph.Parent = workspace
+	TweenService:Create(telegraph, TweenInfo.new(1.75), {Transparency = 0.25}):Play()
+
 	local tw = TweenService:Create(meteor, TweenInfo.new(1.75, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
-		Position = impactPos + Vector3.new(0, 5, 0),
+		Position = impactPos + Vector3.new(0, 4, 0),
 	})
 	tw:Play()
 	tw.Completed:Connect(function()
-		spawnBurstRing(impactPos + Vector3.new(0, 1, 0), 85, Color3.fromRGB(255, 85, 220), 1.4)
-		spawnBurstRing(impactPos + Vector3.new(0, 2, 0), 55, Color3.fromRGB(255, 220, 60), 1.0)
+		spawnBurstRing(impactPos + Vector3.new(0, 0.8, 0), 72, Color3.fromRGB(255, 85, 220), 1.3)
+		spawnBurstRing(impactPos + Vector3.new(0, 1.5, 0), 46, Color3.fromRGB(255, 220, 60), 0.95)
+		TweenService:Create(telegraph, TweenInfo.new(0.65), {Transparency = 1, Size = Vector3.new(280, 12, 12)}):Play()
+		Debris:AddItem(telegraph, 0.7)
 		meteor:Destroy()
 	end)
 end
@@ -486,6 +502,10 @@ VFXEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any)
 		spawnBurstRing(arg1, 14, Color3.fromRGB(45, 255, 145), 0.6)
 	elseif kind == "JumpPadBoost" and typeof(arg1) == "Vector3" then
 		spawnBurstRing(arg1, 12, Color3.fromRGB(0, 255, 215), 0.5)
+	elseif kind == "OverdriveBoost" and typeof(arg1) == "Vector3" then
+		spawnBurstRing(arg1 + Vector3.new(0, 1.5, 0), 22, Color3.fromRGB(255, 218, 72), 0.75)
+		spawnBurstRing(arg1 + Vector3.new(0, 2.5, 0), 14, Color3.fromRGB(64, 226, 255), 0.6)
+		spawnFloatingText(arg1 + Vector3.new(0, 5.5, 0), "OVERDRIVE +35% SPEED!", Color3.fromRGB(255, 224, 84))
 	elseif kind == "UpgradeBought" then
 		local pos = getPlayerPos()
 		if pos then

@@ -1,5 +1,5 @@
 --!strict
--- Unified Day/Night Heist & Restock Cycle (240s/10s) + 10-Minute Global Meteor Event
+-- Unified Day/Night Heist & Restock Cycle (240s/10s) + Permanent 3.5-Min Global Meteor Egg Drop Event
 -- Event-driven global event sync (broadcasts on transition/join only).
 
 local Players = game:GetService("Players")
@@ -54,6 +54,7 @@ local function buildEventPayload()
 		EndsAt = activeEventEndsAt,
 		NextEventAt = nextEventAt,
 		ServerLuck = RelicSpawnerService.GetServerLuckMultiplier(),
+		DropCount = 4,
 	}
 end
 
@@ -127,32 +128,43 @@ local function endCurrentEvent()
 	if not activeEventId then return end
 	activeEventId = nil
 	activeEventEndsAt = 0
+	nextEventAt = workspace:GetServerTimeNow() + GameConfig.GlobalEvents.IntervalSeconds
 	RelicSpawnerService.SetMeteorBoost(false, 0)
 	WorldCycleService.ApplyCurrentLighting(1.5)
 	WorldCycleService.BroadcastEventState()
 end
 
-function WorldCycleService.TriggerEvent(eventId: string, triggeredBy: string?)
+function WorldCycleService.TriggerEvent(eventId: string)
 	local def = GameConfig.GlobalEvents.Events[eventId]
 	if not def then return end
 
-	endCurrentEvent()
+	if activeEventId then
+		activeEventId = nil
+		activeEventEndsAt = 0
+	end
+	local now = workspace:GetServerTimeNow()
 	activeEventId = eventId
-	activeEventEndsAt = workspace:GetServerTimeNow() + def.Duration
-
-	local prefix = triggeredBy and (triggeredBy .. " SUMMONED: ") or "GLOBAL EVENT: "
-	DataProfileService.Broadcast(prefix .. def.Name .. " - " .. def.Description, "Banner", 6.5)
+	activeEventEndsAt = now + def.Duration
+	nextEventAt = activeEventEndsAt + GameConfig.GlobalEvents.IntervalSeconds
 
 	if eventId == "MeteorSecret" then
 		RelicSpawnerService.SetMeteorBoost(true, def.Duration)
 		local ml = GameConfig.Lighting.Meteor
-		Lighting.ClockTime = ml.ClockTime
-		Lighting.Ambient = ml.Ambient
-		Lighting.OutdoorAmbient = ml.OutdoorAmbient
-		DataProfileService.FireVFX(nil, "MeteorStrike", Vector3.new(0, 26, -3120))
-		task.delay(1.8, function()
-			RelicSpawnerService.SpawnMeteorDrops()
+		TweenService:Create(Lighting, TweenInfo.new(1.5), {
+			ClockTime = ml.ClockTime,
+			Ambient = ml.Ambient,
+			OutdoorAmbient = ml.OutdoorAmbient,
+		}):Play()
+		local count, labels = RelicSpawnerService.SpawnMeteorDrops(function(pos: Vector3)
+			DataProfileService.FireVFX(nil, "MeteorStrike", pos)
 		end)
+		DataProfileService.Broadcast(
+			string.format("☄ %d METEOR EGGS LANDED in %s! Race to grab them (+Cosmic/DM scan boost for %ds)!", count, table.concat(labels, ", "), def.Duration),
+			"Banner",
+			6.5
+		)
+	else
+		DataProfileService.Broadcast("GLOBAL EVENT: " .. def.Name .. " - " .. def.Description, "Banner", 6.5)
 	end
 
 	WorldCycleService.BroadcastEventState()
@@ -219,8 +231,13 @@ function WorldCycleService.Start()
 				endCurrentEvent()
 			end
 			if not activeEventId and t >= nextEventAt then
-				nextEventAt = t + GameConfig.GlobalEvents.IntervalSeconds
-				WorldCycleService.TriggerEvent("MeteorSecret")
+				if isNight then
+					-- Defer meteor wave until daytime resumes + 5s grace
+					nextEventAt = math.max(nextEventAt, phaseEndsAt + 5)
+					WorldCycleService.BroadcastEventState()
+				else
+					WorldCycleService.TriggerEvent("MeteorSecret")
+				end
 			end
 		end
 	end)

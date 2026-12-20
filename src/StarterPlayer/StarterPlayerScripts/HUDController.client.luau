@@ -91,6 +91,21 @@ UIKit.StyleCard(centerPill, C.OUTLINE, 16)
 local eventTitleLbl = UIKit.MakeLabel(centerPill, "NEXT EVENT: 4:00", UDim2.new(0.94, 0, 0.52, 0), UDim2.new(0.03, 0, 0.05, 0), C.GOLD)
 local guideSubLbl = UIKit.MakeLabel(centerPill, "GRAB YOUR FIRST EGG & OUTRUN ROOKIE GUARDS!", UDim2.new(0.94, 0, 0.38, 0), UDim2.new(0.03, 0, 0.57, 0), C.CYAN, {Bold = false})
 
+local meteorPill = Instance.new("Frame")
+meteorPill.Name = "MeteorEventPill"
+meteorPill.AnchorPoint = Vector2.new(0.5, 0)
+meteorPill.Size = UDim2.new(0, 326, 0, 28)
+meteorPill.Position = UDim2.new(0.5, 0, 0, 70)
+meteorPill.BackgroundColor3 = C.DARK_BG
+meteorPill.BackgroundTransparency = 0.08
+meteorPill.Parent = gui
+local meteorStroke = Instance.new("UIStroke")
+meteorStroke.Color = C.MAGENTA
+meteorStroke.Thickness = 2
+meteorStroke.Parent = meteorPill
+Instance.new("UICorner", meteorPill).CornerRadius = UDim.new(0, 12)
+local meteorLbl = UIKit.MakeLabel(meteorPill, "METEOR EGG DROP: 1:30", UDim2.new(0.94, 0, 0.84, 0), UDim2.new(0.03, 0, 0.08, 0), C.MAGENTA)
+
 local rightPill = Instance.new("Frame")
 rightPill.Name = "ShieldStatusPill"
 rightPill.Size = UDim2.new(0, 295, 0, 38)
@@ -301,7 +316,7 @@ UIKit.StyleCard(fuelFill, nil, 7)
 local toastStack = Instance.new("Frame")
 toastStack.AnchorPoint = Vector2.new(0.5, 0)
 toastStack.Size = UDim2.new(0, 520, 0, 190)
-toastStack.Position = UDim2.new(0.5, 0, 0, 74)
+toastStack.Position = UDim2.new(0.5, 0, 0, 106)
 toastStack.BackgroundTransparency = 1
 toastStack.ZIndex = 20
 toastStack.Parent = gui
@@ -451,11 +466,11 @@ MarketSync.OnClientEvent:Connect(function(snap: any)
 end)
 
 local function refreshTopCenterBanner()
-	local meteorRem = math.max(0, (eventState.EndsAt or 0) - workspace:GetServerTimeNow())
-	if eventState.ActiveName and meteorRem > 0 then
-		eventTitleLbl.Text = string.format("%s (COSMIC/DM BOOST!) - %s", eventState.ActiveName, FormatUtil.Time(meteorRem))
-		eventTitleLbl.TextColor3 = C.MAGENTA
-	elseif dayNightState.IsNight then
+	local now = workspace:GetServerTimeNow()
+	local meteorRem = math.max(0, (eventState.EndsAt or 0) - now)
+	local nextRem = math.max(0, (eventState.NextEventAt or 0) - now)
+
+	if dayNightState.IsNight then
 		eventTitleLbl.Text = string.format("NIGHT LOCKDOWN (RESTOCKING) - %s", FormatUtil.Time(dayNightState.Remaining or 0))
 		eventTitleLbl.TextColor3 = Color3.fromRGB(64, 98, 224)
 	else
@@ -463,14 +478,34 @@ local function refreshTopCenterBanner()
 		eventTitleLbl.Text = string.format("DAY #%d STEAL OPEN - %s%s", dayNightState.DayNumber or 1, FormatUtil.Time(dayNightState.Remaining or 0), luckTag)
 		eventTitleLbl.TextColor3 = C.GOLD
 	end
+
+	if eventState.ActiveName and meteorRem > 0 then
+		meteorLbl.Text = string.format("METEOR EGG DROP LIVE! %d EGGS - %s", eventState.DropCount or 4, FormatUtil.Time(meteorRem))
+		meteorLbl.TextColor3 = C.GOLD
+		meteorStroke.Color = C.GOLD
+		meteorPill.BackgroundColor3 = Color3.fromRGB(48, 16, 56)
+	elseif nextRem > 0 and nextRem <= 15 then
+		meteorLbl.Text = string.format("METEOR EGGS INCOMING: %s!", FormatUtil.Time(nextRem))
+		meteorLbl.TextColor3 = C.GOLD
+		meteorStroke.Color = C.MAGENTA
+		meteorPill.BackgroundColor3 = C.DARK_BG
+	elseif nextRem > 0 then
+		meteorLbl.Text = string.format("NEXT METEOR EGG DROP: %s", FormatUtil.Time(nextRem))
+		meteorLbl.TextColor3 = C.CYAN
+		meteorStroke.Color = C.MAGENTA
+		meteorPill.BackgroundColor3 = C.DARK_BG
+	else
+		meteorLbl.Text = "METEOR EGG DROP: READY"
+		meteorLbl.TextColor3 = C.MAGENTA
+		meteorStroke.Color = C.MAGENTA
+		meteorPill.BackgroundColor3 = C.DARK_BG
+	end
 end
 
 task.spawn(function()
 	while true do
 		task.wait(1)
-		if eventState.ActiveName and (eventState.EndsAt or 0) > workspace:GetServerTimeNow() then
-			refreshTopCenterBanner()
-		end
+		refreshTopCenterBanner()
 	end
 end)
 

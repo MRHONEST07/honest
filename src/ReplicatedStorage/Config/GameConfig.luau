@@ -15,7 +15,7 @@ GameConfig.Zones = {
 	{Id = "Zone1", Folder = "Zone1_OuterRuins", Name = "Sunny Starter Park", MinZ = -380, MaxZ = 0},
 	{Id = "Zone2", Folder = "Zone2_MidWreck", Name = "Pillar Canyon", MinZ = -960, MaxZ = -380},
 	{Id = "Zone3", Folder = "Zone3_AbyssBridges", Name = "Sky Twin Bridges", MinZ = -1560, MaxZ = -960},
-	{Id = "Zone4", Folder = "Zone4_MeteorCrater", Name = "Concentric Meteor Crater", MinZ = -2160, MaxZ = -1560},
+	{Id = "Zone4", Folder = "Zone4_SunkenTemple", Name = "Sunken Crystal Temple", MinZ = -2160, MaxZ = -1560},
 	{Id = "Zone5", Folder = "Zone5_VoidRift", Name = "Void Rift", MinZ = -2780, MaxZ = -2160},
 	{Id = "Zone6", Folder = "Zone6_SingularityVault", Name = "Singularity Vault", MinZ = -3400, MaxZ = -2780},
 }
@@ -74,17 +74,17 @@ GameConfig.BlackMarket = {
 	MaxHotMult = 2.5,
 }
 
--- 10-Minute Global Server Events (First event fires at 240s so new sessions experience excitement early!)
+-- Permanent Automatic Global Meteor Egg Drop Event (Every 3.5 minutes, no Robux summon!)
 GameConfig.GlobalEvents = {
-	FirstEventDelay = 240,
-	IntervalSeconds = 600, -- Every 10 minutes
+	FirstEventDelay = 90,
+	IntervalSeconds = 210, -- Every 3.5 minutes ("Steal an Egg" style frequent live event)
 	Events = {
 		MeteorSecret = {
 			Id = "MeteorSecret",
-			Name = "METEOR SECRET DROP",
-			Duration = 120,
+			Name = "METEOR EGG DROP",
+			Duration = 90,
 			BannerColor = Color3.fromRGB(255, 80, 210),
-			Description = "Meteor shower! 2 Mythic/Secret relics landed in Zone 6 Singularity Vault AND all scanner hatches gain boosted Cosmic/DarkMatter mutation odds for 120s!",
+			Description = "Meteor shower! 4 special Meteor Eggs landed across Zones 2-6 AND all base scans gain boosted Cosmic/DarkMatter odds for 90s!",
 		},
 	},
 }
@@ -126,7 +126,6 @@ GameConfig.DevProducts = {
 	SaveMyLoot = {Id = 0, Key = "SaveMyLoot", Name = "Save My Loot!", PriceRobux = 29, IsRandomItem = false, Description = "Instantly rescue your dropped relic & teleport safely back to your base!"},
 	ShieldExtend = {Id = 0, Key = "ShieldExtend", Name = "Mega Shield (+180s)", PriceRobux = 39, IsRandomItem = false, Description = "Instantly lock & extend your base laser shield by +3 minutes!"},
 	ServerLuck2x = {Id = 0, Key = "ServerLuck2x", Name = "Server 2x Luck (15m)", PriceRobux = 99, IsRandomItem = true, Description = "Boosts Luck 2x for EVERY player in the server for 15 minutes with global shoutout!"},
-	SummonMeteor = {Id = 0, Key = "SummonMeteor", Name = "Summon Meteor Event", PriceRobux = 199, IsRandomItem = true, Description = "Immediately triggers a Meteor Shower: 2 Zone 6 Mythic/Secret drops + server-wide Cosmic/DarkMatter scan boost!"},
 	ShieldBreaker = {Id = 0, Key = "ShieldBreaker", Name = "Tactical Shield Pulse", PriceRobux = 59, IsRandomItem = false, Description = "Disables nearest non-newbie rival shield (15m target immunity enforced for fairness!)."},
 }
 

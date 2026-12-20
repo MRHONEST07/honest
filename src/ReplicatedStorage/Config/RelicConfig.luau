@@ -78,7 +78,7 @@ RelicConfig.Relics = {
 	{Id="s_omega_duck", Name="Omega Rainbow Duck Egg", Rarity="Secret", Series="Plasma", BaseIncome=15500, BaseValue=400000, WeightSlow=0.25, ModelKey="GoldenDuckEgg", Color=Color3.fromRGB(255, 224, 68)},
 	{Id="s_infinity_crown", Name="Infinity Toy Crown", Rarity="Secret", Series="Cyber", BaseIncome=18500, BaseValue=490000, WeightSlow=0.25, ModelKey="PlasmaCrown", Color=Color3.fromRGB(255, 108, 236)},
 	{Id="s_rainbow_king", Name="Mythical Rainbow Egg", Rarity="Secret", Series="Astral", BaseIncome=22500, BaseValue=610000, WeightSlow=0.25, ModelKey="RainbowStarEgg", Color=Color3.fromRGB(98, 224, 255)},
-	{Id="s_abyss_godcore", Name="Heart of the Crystal Crater", Rarity="Secret", Series="Void", BaseIncome=27500, BaseValue=760000, WeightSlow=0.25, ModelKey="DiamondTrophy", Color=Color3.fromRGB(255, 218, 76)},
+	{Id="s_abyss_godcore", Name="Heart of the Sunken Temple", Rarity="Secret", Series="Void", BaseIncome=27500, BaseValue=760000, WeightSlow=0.25, ModelKey="DiamondTrophy", Color=Color3.fromRGB(255, 218, 76)},
 }
 
 RelicConfig.ById = {} :: {[string]: RelicDef}
@@ -104,6 +104,7 @@ RelicConfig.ZoneRarityWeights = {
 	Zone4 = {Common = 0, Rare = 0, Epic = 48, Legendary = 34, Mythic = 15, Secret = 3},
 	Zone5 = {Common = 0, Rare = 0, Epic = 38, Legendary = 34, Mythic = 22, Secret = 6},
 	Zone6 = {Common = 0, Rare = 0, Epic = 0, Legendary = 54, Mythic = 34, Secret = 12},
+	MeteorMid = {Common = 0, Rare = 0, Epic = 0, Legendary = 55, Mythic = 38, Secret = 7},
 	Meteor = {Common = 0, Rare = 0, Epic = 0, Legendary = 0, Mythic = 75, Secret = 25},
 }
 

@@ -292,7 +292,7 @@ function Panels.RenderShop(ctx: any)
 		end
 	end
 
-	for _, prodKey in {"ShieldExtend", "ServerLuck2x", "SummonMeteor", "ShieldBreaker"} do
+	for _, prodKey in {"ShieldExtend", "ServerLuck2x", "ShieldBreaker"} do
 		local def = GameConfig.DevProducts[prodKey]
 		if not def or (def.IsRandomItem and state.PolicyRestrictedRandom) then continue end
 		local row = UIKit.MakeRowCard(ctx.ModalBody, nextOrder, 66, C.MAGENTA)

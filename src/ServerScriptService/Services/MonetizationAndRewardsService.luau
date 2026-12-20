@@ -82,10 +82,6 @@ local function fulfillDevProduct(player: Player, productKey: string): boolean
 		DataProfileService.Broadcast("THANK YOU " .. player.DisplayName .. "! SERVER 2x LUCK ACTIVE FOR 15 MINUTES!", "Secret", 6)
 		return true
 
-	elseif productKey == "SummonMeteor" then
-		WorldCycleService.TriggerEvent("MeteorSecret", player.DisplayName)
-		return true
-
 	elseif productKey == "ShieldBreaker" then
 		return RaidAndGadgetService.BreakNearestRivalShield(player)
 	end

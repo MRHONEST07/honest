@@ -21,6 +21,21 @@ local serverLuckUntil = 0
 local meteorBoostUntil = 0
 local starterRestockTokens: {[number]: number} = {}
 
+local function ensureFolders()
+	if not runtimeRelics or not runtimeRelics.Parent then
+		local world = workspace:FindFirstChild("World")
+		if world then
+			runtimeRelics = world:FindFirstChild("RuntimeRelics") :: Folder
+		end
+	end
+	if not relicTemplates or not relicTemplates.Parent then
+		local assets = RS:FindFirstChild("AssetModels")
+		if assets then
+			relicTemplates = assets:FindFirstChild("Relics") :: Folder
+		end
+	end
+end
+
 function RelicSpawnerService.SetServerLuck(mult: number, durationSec: number)
 	serverLuckMultiplier = math.max(1, mult)
 	serverLuckUntil = workspace:GetServerTimeNow() + durationSec
@@ -98,6 +113,7 @@ end
 
 -- Build a complete 3D Relic visual Model (shows actual unique cartoon egg/item silhouette right on the map!)
 function RelicSpawnerService.BuildRelicVisual(relicId: string, mutations: {string}?, isRustShell: boolean?, includeSkyBeam: boolean?): Model
+	ensureFolders()
 	local def = RelicConfig.ById[relicId] or RelicConfig.Relics[1]
 	local rarityColor = GameConfig.RarityColors[def.Rarity] or Color3.fromRGB(62, 188, 255)
 	-- Show each egg & treasure item's REAL unique 3D cartoon shape right in the world!
@@ -180,33 +196,96 @@ function RelicSpawnerService.BuildRelicVisual(relicId: string, mutations: {strin
 	return model
 end
 
-local function attachPickupBillboardAndPrompt(model: Model, def: RelicConfig.RelicDef, mutations: {string}, isStarter: boolean, isRustShell: boolean)
+local function attachTemporaryCrater(model: Model, groundPos: Vector3)
+	-- Non-collidable temporary impact crater attached to the Meteor Egg model so stealing or despawning cleans it up automatically!
+	local outer = Instance.new("Part")
+	outer.Name = "MeteorCraterOuter"
+	outer.Shape = Enum.PartType.Cylinder
+	outer.Size = Vector3.new(0.45, 19.0, 19.0)
+	outer.CFrame = CFrame.new(groundPos.X, groundPos.Y + 0.12, groundPos.Z) * CFrame.Angles(0, 0, math.rad(90))
+	outer.Material = Enum.Material.Basalt
+	outer.Color = Color3.fromRGB(36, 28, 48)
+	outer.Anchored = true
+	outer.CanCollide = false
+	outer.CastShadow = false
+	outer.Parent = model
+
+	local inner = Instance.new("Part")
+	inner.Name = "MeteorCraterGlow"
+	inner.Shape = Enum.PartType.Cylinder
+	inner.Size = Vector3.new(0.55, 13.0, 13.0)
+	inner.CFrame = CFrame.new(groundPos.X, groundPos.Y + 0.14, groundPos.Z) * CFrame.Angles(0, 0, math.rad(90))
+	inner.Material = Enum.Material.Neon
+	inner.Color = Color3.fromRGB(255, 78, 204)
+	inner.Transparency = 0.25
+	inner.Anchored = true
+	inner.CanCollide = false
+	inner.CastShadow = false
+	inner.Parent = model
+
+	local coreRing = Instance.new("Part")
+	coreRing.Name = "MeteorCraterGold"
+	coreRing.Shape = Enum.PartType.Cylinder
+	coreRing.Size = Vector3.new(0.62, 7.2, 7.2)
+	coreRing.CFrame = CFrame.new(groundPos.X, groundPos.Y + 0.16, groundPos.Z) * CFrame.Angles(0, 0, math.rad(90))
+	coreRing.Material = Enum.Material.Neon
+	coreRing.Color = Color3.fromRGB(255, 214, 72)
+	coreRing.Transparency = 0.15
+	coreRing.Anchored = true
+	coreRing.CanCollide = false
+	coreRing.CastShadow = false
+	coreRing.Parent = model
+
+	for i = 1, 4 do
+		local ang = (i - 1) * (math.pi * 0.5) + math.rad(28)
+		local sx = groundPos.X + math.cos(ang) * 7.8
+		local sz = groundPos.Z + math.sin(ang) * 7.8
+		local shard = Instance.new("Part")
+		shard.Name = "MeteorShard_" .. i
+		shard.Size = Vector3.new(2.2, 1.4, 3.2)
+		shard.CFrame = CFrame.new(sx, groundPos.Y + 0.55, sz) * CFrame.Angles(math.rad(-26), -ang + math.pi * 0.5, 0)
+		shard.Material = Enum.Material.Basalt
+		shard.Color = Color3.fromRGB(48, 34, 62)
+		shard.Anchored = true
+		shard.CanCollide = false
+		shard.CastShadow = false
+		shard.Parent = model
+	end
+end
+
+local function attachPickupBillboardAndPrompt(model: Model, def: RelicConfig.RelicDef, mutations: {string}, isStarter: boolean, isRustShell: boolean, isMeteorDrop: boolean?)
 	local primary = model.PrimaryPart :: BasePart
-	local rarityColor = GameConfig.RarityColors[def.Rarity] or Color3.fromRGB(0, 235, 255)
+	local rarityColor = isMeteorDrop and Color3.fromRGB(255, 92, 224) or (GameConfig.RarityColors[def.Rarity] or Color3.fromRGB(0, 235, 255))
 
 	local bb = Instance.new("BillboardGui")
 	bb.Name = "RelicLabel"
-	bb.Size = UDim2.new(8.5, 0, 2.8, 0)
-	bb.StudsOffset = Vector3.new(0, 3.6, 0)
-	bb.MaxDistance = isStarter and 220 or 140
+	bb.Size = isMeteorDrop and UDim2.new(10.5, 0, 3.2, 0) or UDim2.new(8.5, 0, 2.8, 0)
+	bb.StudsOffset = Vector3.new(0, isMeteorDrop and 4.4 or 3.6, 0)
+	bb.MaxDistance = isMeteorDrop and 280 or (isStarter and 220 or 140)
 	bb.Parent = primary
 
 	local bg = Instance.new("Frame")
 	bg.Size = UDim2.fromScale(1, 1)
-	bg.BackgroundColor3 = Color3.fromRGB(10, 14, 28)
-	bg.BackgroundTransparency = 0.25
+	bg.BackgroundColor3 = isMeteorDrop and Color3.fromRGB(32, 12, 46) or Color3.fromRGB(10, 14, 28)
+	bg.BackgroundTransparency = isMeteorDrop and 0.14 or 0.25
 	bg.Parent = bb
 	Instance.new("UICorner", bg).CornerRadius = UDim.new(0.22, 0)
 	local st = Instance.new("UIStroke", bg)
-	st.Color = rarityColor
-	st.Thickness = 2.2
+	st.Color = isMeteorDrop and Color3.fromRGB(255, 212, 72) or rarityColor
+	st.Thickness = isMeteorDrop and 2.8 or 2.2
 
 	local t1 = Instance.new("TextLabel")
 	t1.Size = UDim2.fromScale(0.96, 0.54)
 	t1.Position = UDim2.fromScale(0.02, 0.04)
 	t1.BackgroundTransparency = 1
 	t1.Font = Enum.Font.GothamBlack
-	t1.Text = isStarter and ("STARTER: " .. def.Name:upper()) or (def.Name .. " [" .. def.Rarity:upper() .. "]")
+	if isMeteorDrop then
+		t1.Text = "★ METEOR EGG: " .. def.Name:upper() .. " [" .. def.Rarity:upper() .. "]"
+	elseif isStarter then
+		t1.Text = "STARTER: " .. def.Name:upper()
+	else
+		t1.Text = def.Name .. " [" .. def.Rarity:upper() .. "]"
+	end
 	t1.TextColor3 = rarityColor
 	t1.TextScaled = true
 	t1.Parent = bg
@@ -217,23 +296,25 @@ local function attachPickupBillboardAndPrompt(model: Model, def: RelicConfig.Rel
 	t2.BackgroundTransparency = 1
 	t2.Font = Enum.Font.GothamBold
 	local mutText = FormatUtil.FormatMutations(mutations)
-	if isStarter then
+	if isMeteorDrop then
+		t2.Text = "LIMITED EVENT DROP! GRAB & SCAN NOW!"
+	elseif isStarter then
 		t2.Text = "GRAB & CARRY TO BASE (+$15/s)"
 	elseif isRustShell then
 		t2.Text = "Carry to Base -> 3s Scanner for Mutations!"
 	else
 		t2.Text = string.format("%s %s", def.Rarity, mutText)
 	end
-	t2.TextColor3 = Color3.fromRGB(238, 245, 255)
+	t2.TextColor3 = isMeteorDrop and Color3.fromRGB(255, 224, 96) or Color3.fromRGB(238, 245, 255)
 	t2.TextScaled = true
 	t2.Parent = bg
 
 	local prompt = Instance.new("ProximityPrompt")
 	prompt.Name = "GrabRelicPrompt"
-	prompt.ActionText = "Steal / Grab"
+	prompt.ActionText = isMeteorDrop and "Grab Meteor Egg" or "Steal / Grab"
 	prompt.ObjectText = def.Name .. " (" .. def.Rarity .. ")"
 	prompt.HoldDuration = 0
-	prompt.MaxActivationDistance = 12
+	prompt.MaxActivationDistance = isMeteorDrop and 14 or 12
 	prompt.RequiresLineOfSight = false
 	prompt.Parent = primary
 end
@@ -247,8 +328,10 @@ function RelicSpawnerService.SpawnWorldRelic(zone: string, pos: Vector3, opts: {
 	DespawnSeconds: number?,
 	InsurancePaid: boolean?,
 	IsDropped: boolean?,
+	IsMeteorDrop: boolean?,
 }?): Model
 	local o = opts or {}
+	ensureFolders()
 	local def: RelicConfig.RelicDef
 	local muts: {string}
 
@@ -259,13 +342,14 @@ function RelicSpawnerService.SpawnWorldRelic(zone: string, pos: Vector3, opts: {
 		def = RelicConfig.ById["r_cyber_egg"] or RelicConfig.Relics[7]
 		muts = {"Neon"}
 	else
-		def, muts = RelicSpawnerService.RollRelicForZone(zone, 1.0, zone == "Meteor")
+		def, muts = RelicSpawnerService.RollRelicForZone(zone, 1.0, zone == "Meteor" or zone == "MeteorMid")
 	end
 
 	local isRust = not o.AlreadyHatched
-	local model = RelicSpawnerService.BuildRelicVisual(def.Id, muts, isRust, true)
-	model.Name = "WorldRelic_" .. HttpService:GenerateGUID(false):sub(1, 8)
-	model:PivotTo(CFrame.new(pos + Vector3.new(0, 2.2, 0)))
+	local isMeteorDrop = o.IsMeteorDrop == true
+	local model = RelicSpawnerService.BuildRelicVisual(def.Id, muts, isRust, not isMeteorDrop)
+	model.Name = (isMeteorDrop and "MeteorRelic_" or "WorldRelic_") .. HttpService:GenerateGUID(false):sub(1, 8)
+	model:PivotTo(CFrame.new(pos + Vector3.new(0, isMeteorDrop and 2.5 or 2.2, 0)))
 
 	model:SetAttribute("RelicUid", HttpService:GenerateGUID(false))
 	model:SetAttribute("RelicId", def.Id)
@@ -276,11 +360,30 @@ function RelicSpawnerService.SpawnWorldRelic(zone: string, pos: Vector3, opts: {
 	model:SetAttribute("IsStarter", o.IsStarter == true)
 	model:SetAttribute("InsurancePaid", o.InsurancePaid == true)
 	model:SetAttribute("Dropped", o.IsDropped == true)
+	model:SetAttribute("IsMeteorDrop", isMeteorDrop)
 	if o.StarterPadIndex then
 		model:SetAttribute("StarterPadIndex", o.StarterPadIndex)
 	end
 
-	attachPickupBillboardAndPrompt(model, def, muts, o.IsStarter == true, isRust)
+	if isMeteorDrop then
+		local primary = model.PrimaryPart :: BasePart
+		local beam = Instance.new("Part")
+		beam.Name = "RarityBeaconBeam"
+		beam.Shape = Enum.PartType.Cylinder
+		beam.Size = Vector3.new(260, 3.8, 3.8)
+		beam.CFrame = primary.CFrame * CFrame.new(0, 130, 0) * CFrame.Angles(0, 0, math.rad(90))
+		beam.Color = Color3.fromRGB(255, 80, 210)
+		beam.Material = Enum.Material.Neon
+		beam.Transparency = 0.45
+		beam.Anchored = true
+		beam.CanCollide = false
+		beam.CastShadow = false
+		beam.Parent = model
+
+		attachTemporaryCrater(model, pos)
+	end
+
+	attachPickupBillboardAndPrompt(model, def, muts, o.IsStarter == true, isRust, isMeteorDrop)
 	model.Parent = runtimeRelics
 
 	if o.DespawnSeconds and o.DespawnSeconds > 0 then
@@ -302,22 +405,13 @@ function RelicSpawnerService.SpawnDroppedRelic(pos: Vector3, item: {Uid: string,
 	})
 end
 
-function RelicSpawnerService.SpawnMeteorDrops(): number
-	local spawned = 0
-	for i = 1, 2 do
-		local side = (i == 1) and -1 or 1
-		local pos = Vector3.new(side * 108, 30.8, -3132)
-		local def, muts = RelicSpawnerService.RollRelicForZone("Meteor", 1.8, true)
-		RelicSpawnerService.SpawnWorldRelic("Meteor", pos, {
-			ForcedDef = def,
-			ForcedMutations = muts,
-			AlreadyHatched = false,
-			DespawnSeconds = 180,
-		})
-		spawned += 1
-	end
-	return spawned
-end
+local ZONE_DISPLAY_LABELS: {[string]: string} = {
+	Zone2 = "Canyon",
+	Zone3 = "Sky Bridges",
+	Zone4 = "Sunken Temple",
+	Zone5 = "Void Rift",
+	Zone6 = "Vault",
+}
 
 local function isClearGroundPoint(pt: Vector3): boolean
 	local params = OverlapParams.new()
@@ -332,7 +426,7 @@ local function isClearGroundPoint(pt: Vector3): boolean
 	return true
 end
 
-local function randomPointForZone(zone: string): Vector3
+local function randomPointForZone(zone: string, meteorMode: boolean?): Vector3
 	if zone == "Zone1" then
 		for _ = 1, 6 do
 			local pt = Vector3.new(math.random(-280, 280), 0.5, math.random(-360, -52))
@@ -341,70 +435,95 @@ local function randomPointForZone(zone: string): Vector3
 		return Vector3.new(math.random(-40, 40), 0.5, math.random(-350, -60))
 	elseif zone == "Zone2" then
 		for _ = 1, 6 do
-			local pt = Vector3.new(math.random(-265, 265), 0.5, math.random(-940, -405))
+			local pt = Vector3.new(math.random(-250, 250), 0.2, math.random(-920, -420))
 			if isClearGroundPoint(pt) then return pt end
 		end
-		return Vector3.new(math.random(-55, 55), 0.5, math.random(-920, -420))
+		return Vector3.new(math.random(-50, 50), 0.2, math.random(-860, -460))
 	elseif zone == "Zone3" then
-		-- Zone 3 Sky Twin Bridges (-960..-1560, Y=14.5) + 2 Floating Relay Islands (Y=12.5)
-		local pick = math.random(1, 8)
-		if pick == 1 or pick == 2 then
-			local cx = (pick == 1) and -12 or 12
-			local cz = (pick == 1) and -1172 or -1348
-			for _ = 1, 6 do
+		-- Redesigned Zone 3: Continuous Twin Bridges (Y=14.0), Central Octagonal Sky-Plaza (0,14,-1260) & Sunken Riverbed Causeway (Y=-27.2)
+		local roll = meteorMode and math.random(1, 8) or math.random(1, 10)
+		if roll <= 5 then
+			local bx = (math.random() < 0.5) and -110 or 110
+			local z = math.random(-1490, -1030)
+			return Vector3.new(bx + math.random(-10, 10), 14.0, z)
+		elseif roll <= 8 then
+			if math.random() < 0.6 then
 				local ang = math.random() * math.pi * 2
-				local rad = math.random(12, 22)
-				local pt = Vector3.new(cx + math.cos(ang) * rad, 12.5, cz + math.sin(ang) * rad)
+				local rad = math.random(14, 34)
+				return Vector3.new(math.cos(ang) * rad, 14.0, -1260 + math.sin(ang) * rad)
+			else
+				return Vector3.new(math.random(-82, 82), 14.0, -1260 + math.random(-9, 9))
+			end
+		else
+			for _ = 1, 6 do
+				local pt = Vector3.new(math.random(-42, 42), -27.2, math.random(-1450, -1070))
 				if isClearGroundPoint(pt) then return pt end
 			end
-			return Vector3.new(cx, 12.5, cz + 16)
-		else
-			local bx = (math.random() < 0.5) and -110 or 110
-			local span = math.random(1, 3)
-			local z = span == 1 and math.random(-1142, -1024) or (span == 2 and math.random(-1318, -1202) or math.random(-1494, -1378))
-			return Vector3.new(bx + math.random(-10, 10), 14.5, z)
+			return Vector3.new(math.random(-30, 30), -27.2, -1380)
 		end
 	elseif zone == "Zone4" then
-		-- Zone 4 Concentric Meteor Crater (-1560..-2160, Center Z=-1860, 3 tiers: Y=-3.5 / -6.8 / -10.0)
-		for _ = 1, 6 do
-			local tier = math.random(1, 10)
-			local pt: Vector3
-			if tier <= 3 then
-				local q = math.random(0, 3)
-				local ang = q * math.pi * 0.5 + math.rad(22 + math.random() * 46)
-				local rad = math.random(188, 214)
-				pt = Vector3.new(math.cos(ang) * rad, -3.1, -1860 + math.sin(ang) * rad)
-			elseif tier <= 6 then
-				local q = math.random(0, 3)
-				local ang = q * math.pi * 0.5 + math.rad(22 + math.random() * 46)
-				local rad = math.random(152, 168)
-				pt = Vector3.new(math.cos(ang) * rad, -6.4, -1860 + math.sin(ang) * rad)
-			else
-				local ang = math.random() * math.pi * 2
-				local rad = math.random(44, 114)
-				pt = Vector3.new(math.cos(ang) * rad, -9.6, -1860 + math.sin(ang) * rad)
-			end
+		-- Brand-new solid Sunken Crystal Temple (Z=-1560..-2160, ground Y=0.0, central Dais TopY=2.0)
+		for _ = 1, 8 do
+			local x = math.random(-225, 225)
+			local z = math.random(-2110, -1610)
+			local distCenter = math.sqrt(x * x + (z + 1860) * (z + 1860))
+			local y = distCenter <= 44 and 2.0 or 0.0
+			local pt = Vector3.new(x, y, z)
 			if isClearGroundPoint(pt) then return pt end
 		end
-		local ang = math.random() * math.pi * 2
-		return Vector3.new(math.cos(ang) * 75, -9.6, -1860 + math.sin(ang) * 75)
+		return Vector3.new(0, 0.0, -1680)
 	elseif zone == "Zone5" then
-		-- Zone 5 Void Rift 7 Floating Amethyst Islands (-2160..-2780, top Y=10.5)
+		-- Zone 5 Void Rift 7 Floating Amethyst Islands (-2160..-2780, top Y=10.0)
 		local islands = {
-			Vector3.new(0, 10.5, -2285), Vector3.new(-165, 10.5, -2410), Vector3.new(165, 10.5, -2410),
-			Vector3.new(0, 10.5, -2470), Vector3.new(-155, 10.5, -2615), Vector3.new(155, 10.5, -2615),
-			Vector3.new(0, 10.5, -2715),
+			Vector3.new(0, 10.0, -2285), Vector3.new(-165, 10.0, -2410), Vector3.new(165, 10.0, -2410),
+			Vector3.new(0, 10.0, -2470), Vector3.new(-155, 10.0, -2615), Vector3.new(155, 10.0, -2615),
+			Vector3.new(0, 10.0, -2715),
 		}
 		local c = islands[math.random(1, #islands)]
 		local ang = math.random() * math.pi * 2
 		local rad = math.random(14, 42)
-		return Vector3.new(c.X + math.cos(ang) * rad, 10.5, c.Z + math.sin(ang) * rad)
+		return Vector3.new(c.X + math.cos(ang) * rad, 10.0, c.Z + math.sin(ang) * rad)
 	else
-		-- Zone 6 Singularity Vault Sanctuary Deck (-2780..-3400, Center Z=-3120, top Y=22.5)
-		local ang = math.random() * math.pi * 2
-		local rad = math.random(74, 185)
-		return Vector3.new(math.cos(ang) * rad, 22.5, -3120 + math.sin(ang) * rad)
+		-- Zone 6 Singularity Vault Sanctuary Deck (-2780..-3400, Center Z=-3120, top Y=22.0)
+		for _ = 1, 6 do
+			local ang = math.random() * math.pi * 2
+			local rad = math.random(76, 175)
+			local pt = Vector3.new(math.cos(ang) * rad, 22.0, -3120 + math.sin(ang) * rad)
+			if isClearGroundPoint(pt) then return pt end
+		end
+		return Vector3.new(0, 22.0, -2965)
 	end
+end
+
+function RelicSpawnerService.SpawnMeteorDrops(onStrike: ((Vector3) -> ())?): (number, {string})
+	ensureFolders()
+	local deepZone = (math.random() < 0.5) and "Zone5" or "Zone6"
+	local targetZones = {"Zone2", "Zone3", "Zone4", deepZone}
+	local labels: {string} = {}
+	for i, z in targetZones do
+		table.insert(labels, ZONE_DISPLAY_LABELS[z] or z)
+		local pos = randomPointForZone(z, true)
+		local poolZone = (z == "Zone5" or z == "Zone6") and "Meteor" or "MeteorMid"
+		local def, muts = RelicSpawnerService.RollRelicForZone(poolZone, 1.8, true)
+		local delaySec = (i - 1) * 0.7
+		task.delay(delaySec, function()
+			if not runtimeRelics or not runtimeRelics.Parent then return end
+			if onStrike then
+				onStrike(pos)
+			end
+			task.delay(1.75, function()
+				if not runtimeRelics or not runtimeRelics.Parent then return end
+				RelicSpawnerService.SpawnWorldRelic("Meteor", pos, {
+					ForcedDef = def,
+					ForcedMutations = muts,
+					AlreadyHatched = false,
+					DespawnSeconds = 120,
+					IsMeteorDrop = true,
+				})
+			end)
+		end)
+	end
+	return #targetZones, labels
 end
 
 local ZONE_CAPS: {[string]: number} = {
@@ -476,8 +595,41 @@ function RelicSpawnerService.RefillAllZones()
 			continue
 		end
 		while counts[zone] < cap do
-			RelicSpawnerService.SpawnWorldRelic(zone, randomPointForZone(zone))
+			RelicSpawnerService.SpawnWorldRelic(zone, randomPointForZone(zone, false))
 			counts[zone] += 1
+		end
+	end
+
+	-- Guaranteed Zone 6 Crown Vault Centerpiece & Twin Guardian Shrine Relics!
+	if world and world:FindFirstChild("Zone6_SingularityVault") then
+		local function hasRelicNear(target: Vector3, maxDist: number): boolean
+			for _, child in runtimeRelics:GetChildren() do
+				if child:GetAttribute("Dropped") ~= true and child:IsA("Model") then
+					local p = child:GetPivot().Position
+					if (p - target).Magnitude <= maxDist then
+						return true
+					end
+				end
+			end
+			return false
+		end
+		local crownPos = Vector3.new(0, 28.5, -3098)
+		if not hasRelicNear(crownPos, 10) then
+			local def, muts = RelicSpawnerService.RollRelicForZone("Zone6", 2.5, false)
+			RelicSpawnerService.SpawnWorldRelic("Zone6", crownPos, {
+				ForcedDef = def,
+				ForcedMutations = muts,
+			})
+		end
+		for _, side in {-1, 1} do
+			local shrinePos = Vector3.new(side * 108, 30.8, -3132)
+			if not hasRelicNear(shrinePos, 10) then
+				local def, muts = RelicSpawnerService.RollRelicForZone("Zone6", 1.5, false)
+				RelicSpawnerService.SpawnWorldRelic("Zone6", shrinePos, {
+					ForcedDef = def,
+					ForcedMutations = muts,
+				})
+			end
 		end
 	end
 end

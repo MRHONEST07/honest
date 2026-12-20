@@ -17,6 +17,8 @@ local stolenCarryProvider: ((Player) -> boolean)? = nil
 local jetpackFuel: {[number]: number} = {}
 local lastLaunchPadAt: {[number]: number} = {}
 local launchGraceUntil: {[number]: number} = {}
+local overdriveUntil: {[number]: number} = {}
+local overdriveCooldownUntil: {[number]: number} = {}
 
 function MovementAuthorityService.SetCarryPenaltyProvider(fn: (Player) -> number)
 	carryPenaltyProvider = fn
@@ -57,6 +59,10 @@ function MovementAuthorityService.ComputeAuthorizedSpeed(player: Player): number
 		speed *= 0.55
 	end
 
+	if now < (overdriveUntil[player.UserId] or 0) then
+		speed *= 1.35
+	end
+
 	return math.clamp(speed, 6, 130)
 end
 
@@ -81,6 +87,34 @@ end
 function MovementAuthorityService.GrantLaunchGrace(player: Player, durationSec: number?)
 	local deadline = workspace:GetServerTimeNow() + (durationSec or 1.5)
 	launchGraceUntil[player.UserId] = math.max(launchGraceUntil[player.UserId] or 0, deadline)
+end
+
+function MovementAuthorityService.GrantOverdrive(player: Player, durationSec: number?)
+	local deadline = workspace:GetServerTimeNow() + (durationSec or 12)
+	overdriveUntil[player.UserId] = math.max(overdriveUntil[player.UserId] or 0, deadline)
+	MovementAuthorityService.ApplyAuthorizedStats(player)
+end
+
+local function wireOverdriveGates()
+	local world = workspace:FindFirstChild("World")
+	local z6 = world and world:FindFirstChild("Zone6_SingularityVault")
+	local layout = z6 and z6:FindFirstChild("Layout")
+	local trigger = layout and layout:FindFirstChild("OverdriveGateTrigger", true)
+	local prompt = trigger and trigger:FindFirstChild("OverdriveGatePrompt") :: ProximityPrompt?
+	if not prompt or not trigger:IsA("BasePart") then return end
+
+	prompt.Triggered:Connect(function(player: Player)
+		local now = workspace:GetServerTimeNow()
+		local cd = overdriveCooldownUntil[player.UserId] or 0
+		if now < cd then
+			DataProfileService.Notify(player, string.format("Singularity Gate recharging (%ds left)!", math.ceil(cd - now)), "Info", 2.5)
+			return
+		end
+		overdriveCooldownUntil[player.UserId] = now + 45
+		MovementAuthorityService.GrantOverdrive(player, 12)
+		DataProfileService.FireVFX(player, "OverdriveBoost", trigger.Position)
+		DataProfileService.Notify(player, "SINGULARITY OVERDRIVE! +35% Escape Speed for 12s - SPRINT HOME!", "Success", 4.5)
+	end)
 end
 
 local function wireJumpPads()
@@ -133,12 +167,15 @@ end
 
 function MovementAuthorityService.Start()
 	wireJumpPads()
+	wireOverdriveGates()
 
 	Players.PlayerRemoving:Connect(function(player)
 		lastValidPos[player.UserId] = nil
 		jetpackFuel[player.UserId] = nil
 		lastLaunchPadAt[player.UserId] = nil
 		launchGraceUntil[player.UserId] = nil
+		overdriveUntil[player.UserId] = nil
+		overdriveCooldownUntil[player.UserId] = nil
 	end)
 
 	-- Server-Authoritative Heartbeat enforcement (speed cap, jetpack lift, anti-teleport, shield intrusion check)
