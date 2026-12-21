@@ -189,7 +189,6 @@ local function spawnTelegraphedBossShockwave(boss: BossEntity, center: Vector3)
 		for _, player in Players:GetPlayers() do
 			local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
 			if root
-				and root:GetAttribute("InReturnChute") ~= true
 				and TsunamiConfig.FindContainingShelter(root.Position) == nil
 				and Vector3.new(root.Position.X - center.X, 0, root.Position.Z - center.Z).Magnitude <= boss.AttackRadius
 				and math.abs(root.Position.Y - center.Y) <= 12
@@ -421,10 +420,6 @@ local function stepHazards(now: number, snaps: {PlayerSnapshot})
 end
 
 local function isSnapSafeHaven(snap: PlayerSnapshot): boolean
-	local root = snap.Player.Character and snap.Player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
-	if root and root:GetAttribute("InReturnChute") == true then
-		return true
-	end
 	return TsunamiConfig.FindContainingShelter(snap.Pos) ~= nil
 end
 

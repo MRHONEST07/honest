@@ -586,7 +586,7 @@ function BountyService.Start()
 					syncPlayer(player, rec)
 				end
 
-				local sheltered = (TsunamiConfig.FindContainingShelter(pos) ~= nil) or (root:GetAttribute("InReturnChute") == true)
+				local sheltered = TsunamiConfig.FindContainingShelter(pos) ~= nil
 				local cloaked = rec.CloakJammed
 
 				for i, d in rec.Drones do
@@ -656,7 +656,7 @@ function BountyService.Start()
 							end
 							local cPos = cRoot.Position
 							if cPos.Z >= -4 then return end
-							if TsunamiConfig.FindContainingShelter(cPos) ~= nil or cRoot:GetAttribute("InReturnChute") == true then
+							if TsunamiConfig.FindContainingShelter(cPos) ~= nil then
 								return
 							end
 							local hDist = Vector3.new(cPos.X - strikePos.X, 0, cPos.Z - strikePos.Z).Magnitude

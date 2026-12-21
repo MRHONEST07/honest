@@ -283,10 +283,6 @@ local drownOverlayActive = false
 local washToken = 0
 local currentWashLV: LinearVelocity? = nil
 local currentWashAtt: Attachment? = nil
-local chuteActive = false
-local chuteLV: LinearVelocity? = nil
-local chuteAtt: Attachment? = nil
-local chuteTrail: ParticleEmitter? = nil
 local cachedHoloEgg: Model? = nil
 local cachedHoloInner: BasePart? = nil
 local cachedHoloOuter: BasePart? = nil
@@ -297,98 +293,6 @@ local function clearWashConstraints()
 	if currentWashAtt and currentWashAtt.Parent then currentWashAtt:Destroy() end
 	currentWashLV = nil
 	currentWashAtt = nil
-end
-
-local function stopChuteRide(dismountHop: boolean)
-	if chuteLV and chuteLV.Parent then chuteLV:Destroy() end
-	if chuteAtt and chuteAtt.Parent then chuteAtt:Destroy() end
-	if chuteTrail and chuteTrail.Parent then chuteTrail:Destroy() end
-	chuteLV = nil
-	chuteAtt = nil
-	chuteTrail = nil
-	if not chuteActive then return end
-	chuteActive = false
-	local char = player.Character
-	local hum = char and char:FindFirstChildOfClass("Humanoid")
-	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
-	if dismountHop and root then
-		local lp = TsunamiConfig.Chute.LandingPos
-		root.CFrame = CFrame.lookAt(Vector3.new(lp.X, 2.5, lp.Z), Vector3.new(lp.X, 2.5, 0))
-		root.AssemblyLinearVelocity = Vector3.new(0, 12, 22)
-	end
-	if hum and hum.Health > 0 then
-		hum.PlatformStand = false
-	end
-	local cam = workspace.CurrentCamera
-	if cam then
-		TweenService:Create(cam, TweenInfo.new(0.4, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {FieldOfView = 70}):Play()
-	end
-end
-
-local function startChuteRide()
-	local char = player.Character
-	local hum = char and char:FindFirstChildOfClass("Humanoid")
-	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
-	if not hum or not root or hum.Health <= 0 then return end
-	stopChuteRide(false)
-	clearWashConstraints()
-	chuteActive = true
-	hum.PlatformStand = false
-	local ch = TsunamiConfig.Chute
-	local startZ = math.clamp(root.Position.Z, ch.EntryZ + 6, -1448)
-	root.CFrame = CFrame.lookAt(Vector3.new(ch.CenterX, ch.EntryY + 3.5, startZ), Vector3.new(ch.CenterX, ch.EntryY + 3.5, startZ + 100))
-	root.AssemblyLinearVelocity = Vector3.new(0, 0, ch.RideSpeed)
-
-	local att = Instance.new("Attachment")
-	att.Name = "ReturnChuteAtt"
-	att.Parent = root
-	local lv = Instance.new("LinearVelocity")
-	lv.Name = "ReturnChuteLV"
-	lv.Attachment0 = att
-	lv.RelativeTo = Enum.ActuatorRelativeTo.World
-	lv.MaxForce = 1e6
-	lv.VectorVelocity = Vector3.new(0, -3, TsunamiConfig.Chute.RideSpeed)
-	lv.Parent = root
-	chuteAtt = att
-	chuteLV = lv
-
-	local pe = Instance.new("ParticleEmitter")
-	pe.Name = "ChuteSpeedTrail"
-	pe.Color = ColorSequence.new(Color3.fromRGB(0, 240, 255), Color3.fromRGB(255, 212, 60))
-	pe.Size = NumberSequence.new({NumberSequenceKeypoint.new(0, 1.8), NumberSequenceKeypoint.new(1, 0)})
-	pe.Rate = 65
-	pe.Speed = NumberRange.new(2, 8)
-	pe.Lifetime = NumberRange.new(0.25, 0.5)
-	pe.Parent = root
-	chuteTrail = pe
-
-	local cam = workspace.CurrentCamera
-	if cam then
-		TweenService:Create(cam, TweenInfo.new(0.28, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {FieldOfView = 88}):Play()
-	end
-end
-
-local function stepChuteRide()
-	if not chuteActive then return end
-	local char = player.Character
-	local hum = char and char:FindFirstChildOfClass("Humanoid")
-	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
-	if not hum or not root or hum.Health <= 0 then
-		stopChuteRide(false)
-		return
-	end
-	local ch = TsunamiConfig.Chute
-	local z = root.Position.Z
-	if z >= -52 then
-		stopChuteRide(true)
-		return
-	end
-	local targetY = TsunamiConfig.GetChuteYAtZ(z) + 3.2
-	local dx = (ch.CenterX - root.Position.X) * 14
-	local dy = (targetY - root.Position.Y) * 16
-	if chuteLV and chuteLV.Parent then
-		chuteLV.VectorVelocity = Vector3.new(math.clamp(dx, -65, 65), math.clamp(dy, -55, 45), ch.RideSpeed)
-	end
 end
 
 local function updateHoloEgg(now: number)
@@ -432,7 +336,6 @@ local function resetWaveFeedbackVisuals()
 end
 
 player.CharacterAdded:Connect(function()
-	stopChuteRide(false)
 	resetWaveFeedbackVisuals()
 end)
 
@@ -822,7 +725,6 @@ RunService.RenderStepped:Connect(function()
 	end
 
 	updateClientWave()
-	stepChuteRide()
 	updateHoloEgg(os.clock())
 
 	local target, _ = computeGuideTarget()
@@ -1183,12 +1085,6 @@ VFXEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any, arg3
 		Debris:AddItem(pillar, 0.5)
 		spawnBurstRing(arg1 + Vector3.new(0, 0.8, 0), rad * 1.5, Color3.fromRGB(255, 65, 85), 0.55)
 		spawnBurstRing(arg1 + Vector3.new(0, 1.8, 0), rad * 0.95, Color3.fromRGB(255, 224, 72), 0.45)
-	elseif kind == "ReturnChuteStart" then
-		startChuteRide()
-		local pos = typeof(arg1) == "Vector3" and arg1 or getPlayerPos()
-		if pos then
-			spawnFloatingText(pos + Vector3.new(0, 5, 0), "EXPRESS RETURN!", Color3.fromRGB(0, 245, 255))
-		end
 	elseif kind == "TsunamiDeal" and typeof(arg1) == "number" then
 		local seg = TsunamiConfig.Segments[arg1]
 		local tier = typeof(arg2) == "string" and TsunamiConfig.Tiers[arg2] or TsunamiConfig.Tiers.Aqua

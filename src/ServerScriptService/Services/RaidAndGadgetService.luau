@@ -10,6 +10,7 @@ local ProximityPromptService = game:GetService("ProximityPromptService")
 local RelicConfig = require(RS.Config.RelicConfig)
 local UpgradeConfig = require(RS.Config.UpgradeConfig)
 local BountyConfig = require(RS.Config.BountyConfig)
+local TsunamiConfig = require(RS.Config.TsunamiConfig)
 local FormatUtil = require(RS.Shared.FormatUtil)
 
 local DataProfileService = require(script.Parent.DataProfileService)
@@ -335,6 +336,7 @@ local function useStunBaton(player: Player)
 	local bestTarget: Player? = nil
 	local bestDist = 17
 	local blockedBySafeZone = false
+	local blockedByShelter = false
 
 	for _, other in Players:GetPlayers() do
 		if other == player then continue end
@@ -344,8 +346,12 @@ local function useStunBaton(player: Player)
 		if d < bestDist then
 			local isThief = CarryAndHatchService.IsCarryingStolen(other)
 			local inMyBase = myBaseIdx > 0 and BaseService.IsPointInsideBase(myBaseIdx, oRoot.Position)
-			if oRoot.Position.Z >= -2 and not isThief and not inMyBase then
+			if oRoot.Position.Z >= TsunamiConfig.Track.EndZ and not isThief and not inMyBase then
 				blockedBySafeZone = true
+				continue
+			end
+			if not isThief and not inMyBase and TsunamiConfig.FindContainingShelter(oRoot.Position) ~= nil then
+				blockedByShelter = true
 				continue
 			end
 			bestDist = d
@@ -372,7 +378,8 @@ local function useStunBaton(player: Player)
 
 			local targetBountyBefore = BountyService.GetBounty(bestTarget)
 			local returned = CarryAndHatchService.ReturnStolenRelics(bestTarget, player.DisplayName)
-			local dropped = CarryAndHatchService.DropCarriedRelics(bestTarget, "Zapped by " .. player.DisplayName, true)
+			local droppedEntry = CarryAndHatchService.DropOneCarriedRelic(bestTarget, "Zapped by " .. player.DisplayName, true)
+			local dropped = droppedEntry and 1 or 0
 			DataProfileService.FireVFX(nil, "StunHit", tRoot.Position)
 
 			if targetBountyBefore > 0 then
@@ -384,14 +391,16 @@ local function useStunBaton(player: Player)
 			if returned > 0 then
 				DataProfileService.Notify(player, "INTERCEPTED! Sent " .. bestTarget.DisplayName .. "'s stolen loot right back to its pedestal!", "Success", 3.5)
 			elseif dropped > 0 then
-				DataProfileService.Notify(player, "ZAPPED " .. bestTarget.DisplayName .. "! They dropped their loot!", "Success", 3)
+				DataProfileService.Notify(player, "ZAPPED " .. bestTarget.DisplayName .. "! They dropped 1 relic!", "Success", 3)
 			else
 				DataProfileService.Notify(player, "Zapped " .. bestTarget.DisplayName .. " for 2s!", "Success", 3)
 			end
 			DataProfileService.Notify(bestTarget, "ZAPPED by " .. player.DisplayName .. "'s Neon Stun Baton! (4s stun immunity)", "Warning", 3)
 		end
+	elseif blockedByShelter then
+		DataProfileService.Notify(player, "Blocked! Target is protected inside a Safe Shelter!", "Info", 2.5)
 	elseif blockedBySafeZone then
-		DataProfileService.Notify(player, "Safe Zone! You can only stun rivals in loot zones or intercept base thieves!", "Info", 2.5)
+		DataProfileService.Notify(player, "Safe Zone (Z >= -180)! You can only stun rivals north of Zone 1 Arch or intercept base thieves!", "Info", 2.5)
 	else
 		DataProfileService.Notify(player, "Zapped the air - get closer to a rival to stun them!", "Info", 2)
 	end

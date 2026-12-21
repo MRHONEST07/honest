@@ -237,7 +237,7 @@ if RunService:IsStudio() then
 		ActionRequest:FireServer("ProtoSetSpeed", speedCycle[speedIdx])
 	end)
 
-	local bZ6 = UIKit.MakeButton(tuner, "Z6 CHUTE", UDim2.new(0.32, 0, 0, 32), UDim2.new(0.64, 0, 0, 68), C.EMERALD, C.PURE_WHITE, C.OUTLINE, 10)
+	local bZ6 = UIKit.MakeButton(tuner, "Z6 SUMMIT", UDim2.new(0.32, 0, 0, 32), UDim2.new(0.64, 0, 0, 68), C.EMERALD, C.PURE_WHITE, C.OUTLINE, 10)
 	bZ6.MouseButton1Click:Connect(function() ActionRequest:FireServer("ProtoTpZone6") end)
 
 	local bHeat = UIKit.MakeButton(tuner, "BOUNTY +$ (CYCLE / DRONES)", UDim2.new(0.92, 0, 0, 28), UDim2.new(0.04, 0, 0, 106), Color3.fromRGB(235, 58, 92), C.PURE_WHITE, C.OUTLINE, 10)
@@ -817,11 +817,7 @@ RunService.RenderStepped:Connect(function()
 		end
 
 		local shelter = TsunamiConfig.FindContainingShelter(root.Position)
-		if root:GetAttribute("InReturnChute") == true then
-			shelterStatusLbl.Text = ">>> EXPRESS RETURN CHUTE >>>"
-			shelterStatusLbl.TextColor3 = C.GOLD
-			shelterStroke.Color = C.GOLD
-		elseif shelter then
+		if shelter then
 			shelterStatusLbl.Text = "✓ " .. shelter.Label .. " (+3.5m)"
 			shelterStatusLbl.TextColor3 = C.EMERALD
 			shelterStroke.Color = C.EMERALD

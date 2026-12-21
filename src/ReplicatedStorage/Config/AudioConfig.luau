@@ -136,7 +136,6 @@ AudioConfig.VFXToCue = {
 	StunSwing = "SwishAction",
 	StunHit = "ImpactHit",
 	GrappleZip = "SwishAction",
-	ReturnChuteStart = "SwishAction",
 	ShieldLocked = "RewardChime",
 	JumpPadBoost = "SpringBoing",
 	UpgradeBought = "UpgradeBought",

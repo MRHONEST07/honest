@@ -221,9 +221,9 @@ actionRe.OnServerEvent:Connect(function(player: Player, action: any, payload: an
 			if root then
 				local dest = Vector3.new(45, 46, -1465)
 				MovementAuthorityService.AllowTeleport(player, dest)
-				root.CFrame = CFrame.lookAt(dest, Vector3.new(126, 46, -1472))
+				root.CFrame = CFrame.lookAt(dest, Vector3.new(0, 46, -1545))
 				root.AssemblyLinearVelocity = Vector3.zero
-				DataProfileService.Notify(player, "Teleported to Zone 6 Summit (Return Chute East!)", "Info", 3.0)
+				DataProfileService.Notify(player, "Teleported to Zone 6 Summit!", "Info", 3.0)
 			end
 		end
 		return

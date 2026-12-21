@@ -69,20 +69,6 @@ TsunamiConfig.Track = {
 	GoldScanBoostSeconds = 60,
 }
 
-TsunamiConfig.Chute = {
-	CenterX = 126,
-	HalfWidth = 9, -- X = 117..135
-	EntryZ = -1472,
-	EntryY = 42.0,
-	MidExitZ = -70,
-	MidExitY = 16.0,
-	PlungeEndZ = -50,
-	PlungeEndY = 4.0,
-	LandingPos = Vector3.new(126, 0.0, -36),
-	RideSpeed = 165,
-	RideDurationCap = 11.5,
-}
-
 TsunamiConfig.TierOrder = {"Aqua", "Void", "Gold"}
 
 TsunamiConfig.Tiers = {
@@ -181,28 +167,6 @@ function TsunamiConfig.GetFloorYAtZ(z: number): number
 	else
 		return 42.0
 	end
-end
-
-function TsunamiConfig.GetChuteYAtZ(z: number): number
-	local ch = TsunamiConfig.Chute
-	if z <= ch.MidExitZ then
-		local t = math.clamp((z - ch.EntryZ) / (ch.MidExitZ - ch.EntryZ), 0, 1)
-		return ch.EntryY + (ch.MidExitY - ch.EntryY) * t
-	else
-		local t = math.clamp((z - ch.MidExitZ) / (ch.PlungeEndZ - ch.MidExitZ), 0, 1)
-		return ch.MidExitY + (ch.PlungeEndY - ch.MidExitY) * t
-	end
-end
-
-function TsunamiConfig.IsInChuteVolume(pos: Vector3): boolean
-	if pos.X < 115 or pos.X > 138 then
-		return false
-	end
-	if pos.Z > -58 or pos.Z < -1455 then
-		return false
-	end
-	local cy = TsunamiConfig.GetChuteYAtZ(pos.Z)
-	return pos.Y >= cy - 2.0 and pos.Y <= cy + 16.0
 end
 
 function TsunamiConfig.ComputeWaveZ(startZ: number, startTime: number, speed: number, now: number): number

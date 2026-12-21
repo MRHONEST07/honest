@@ -3,7 +3,7 @@
 > **版本说明**：本文件是经多轮审视与减法后的 **v2.0 最新执行定稿**（已取代早期 v1.0 复杂跑酷草案），专供新会话直接从 **Step 0（600 stud 白盒原型）** 启动实施。
 >
 > - **目标分支**：`feat/pr-21-zone3-4-rebuild`
-> - **Studio PlaceId**：`117241834947833`（当前基准：Studio Cloud `v66`，Step 1 已完成）
+> - **Studio PlaceId**：`117241834947833`（当前基准：Studio Cloud `v67`，Step 1 已完成，已移除返程滑道并落地防堵门平衡）
 > - **历史参考（v1.0 讨论归档）**：[Google Doc v1.0 讨论稿](https://docs.google.com/document/d/1f9qugTxAXWEd0IuNHlf5CvrdwGfp_Vi8INxP_lhqoCU/edit)
 
 ---
@@ -119,5 +119,5 @@
 | 阶段 | 目标 | 交付内容 | 验收标准 |
 | :--- | :--- | :--- | :--- |
 | **Step 0 · 白盒原型 + 黑市电子悬赏令（✅ 已完成并验收）** | 低成本验证「海啸发牌」核心手感与悬赏闭环 | 独立 `600` stud 白盒跑道（`X=1200`，5 个宽容掩体外扩 `+3.5` XZ / `+4.0` Y-up）+ 固定浪速与节奏（`48 / 74 / 102` stud/s、`60–75s` 间隔、`FirstWaveDelay=18s`、`5s` 预告）+ 分层命中反馈（Aqua 冲飞翻滚 / Void 重拍减速 / Gold 淹死 KO、水下拖曳）+ 掉 `1` 件遗物与 `25%` 现金保险 + 原创 `NEON BOUNTY`（`$0–$100K` 滚动池、Enforcer Drones、Sky-Lock Laser、`LAUNDER 40%`）+ `4s` 击晕免疫 | `rojo build` 退出码 `0`、5 车道射线 `0` 断层、正式 6 区零件数零改动、Playtest `0` 报错/`0` 警告（已全部验收通过） |
-| **Step 1 · 1600 stud 六区实景铺装（✅ 已完成并验收，Cloud `v66`）** | 替换白盒，全面落地高饱和轻卡通阶梯 | `~1600 × 220` 阶梯长廊（`TerrainDeck 111` 零件）、6 区主题与 `100+` stud 地标（`ZonePartsTotal=403`）、`ZoneThresholds` 拱门（`floorY+30`）、`Zone6GiantHoloEgg`（`Y=205` 空心发光双环 + 金光柱）、`10` 座宽容掩体、**Zone 6 单向返程滑道**（`94` 零件）、`68` 活蛋（`12` 新手 + `56` 波次蛋）、`7` NPC；修复返程滑道 2 处前向引用与居中吸附；移除 `SLIM` 消除警告；新增 `HudRoot` `UIScale` 响应式缩放；退役白盒与传送门 | `ROJO_EXIT=0`、`FORWARD_REFS=0`、5 车道 `995` 射线 `worst=0.0000`、掩体 `0/10` + 实测 `+3.0/+3.5` 缓冲 `delta=0.0` + 暴露冲回 `+333.7` stud、滑道 `8.70s` / `snapBacks=0` / 防逆流通过、低端 `Galaxy A06`（`705×338`）`avgMs=16.76 / medianMs=16.56 / p95Ms=22.54 / 59.7 FPS`、`0` 报错/`0` 警告 |
+| **Step 1 · 1600 stud 六区实景铺装（✅ 已完成并验收，Cloud `v67`）** | 替换白盒，全面落地高饱和轻卡通阶梯 + 防堵门平衡 | `~1600 × 220` 阶梯长廊（东侧 `FunnelWall_East` 与 `Z6_CurbE/RailE` 对称封齐）、6 区主题与 `100+` stud 地标（`ZonePartsTotal=403`）、`ZoneThresholds` 拱门（`floorY+30`）、`Zone6GiantHoloEgg`（`Y=205` 空心发光双环 + 金光柱）、`10` 座宽容掩体、`68` 活蛋（`12` 新手 + `56` 波次蛋）、`7` NPC；**已移除 Zone 6 单向返程滑道**避免出口单点堵门，并落地**电击棍防堵门平衡（方案 2：`Z >= -180` 安全线与 1 区拱门统一、掩体内免电、野外最多掉 1 蛋）**；移除 `SLIM` 警告；新增 `HudRoot` `UIScale` 响应式缩放；退役白盒与传送门 | `ROJO_EXIT=0`、`DISK_CHUTE_HITS=0`、`StudioChuteHits=0`、`FORWARD_REFS=0`、5 车道 `995` 射线 `worst=0.0000`、掩体 `0/10` + 实测 `+3.0/+3.5` 缓冲 `delta=0.0` + 暴露冲回 `+333.7` stud、低端 `Galaxy A06`（`705×338`）`avgMs=16.76 / medianMs=16.56 / p95Ms=22.54 / 59.7 FPS`、`0` 报错/`0` 警告 |
 | **Step 2 · 正式图收尾、昼夜纯光影化与全量验收（下一步执行）** | 闭环 PvP 与长线体验 | 移除 `NightLockdownWall` 与旧 `GlobalEvents` 计时器实现昼夜纯光影化、修复小屏 `UIScale` 下个别按钮文字截断、全量 `rojo build` + Playtest 回归 | 基地互偷正常、`0` 报错/`0` 警告、`SaveMyLoot` / 扫描 / 融合 / 黑市 / 悬赏与 Void/Gold 波次均正常闭环 |
