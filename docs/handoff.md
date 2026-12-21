@@ -1,5 +1,5 @@
 ## Current State
-- Local branch (NOT pushed yet): `feat/pr-21-zone3-4-rebuild` (**Studio Cloud PlaceVersion `v68` / TeamCreate Saved**, PlaceId `117241834947833`)
+- Pushed on GitHub: `origin/feat/pr-21-zone3-4-rebuild` (PR open against `main`; NOT merged yet, **Studio Cloud PlaceVersion `v68` / TeamCreate Saved**, PlaceId `117241834947833`)
 - **Active Architecture Spec**: [`docs/v2-tsunami-redesign.md`](v2-tsunami-redesign.md) — **v2.0「海啸发牌」重构定稿 (Steps 0, 1, 2 COMPLETED)**.
 - **Completed in Step 2 (this session, synced Disk ↔ Studio Edit DataModel & Cloud `v68`)**:
   - **Pure Day/Night Lighting Ambiance**: removed `Workspace.World.SafeAvenue.NightLockdownWall` (+ `NightBanner`), legacy `GameConfig.GlobalEvents`, lockdown enforcement/kick-out loops, and `GrabRelicPrompt` lockdown check. Updated `DayDuration=180` / `NightDuration=90`. Rewrote `WorldCycleService.luau` to pure Tsunami Wave Director + smooth lighting ambiance (preserving `GlobalEventSync` payload for `ServerLuck2x` + `GoldBoostEndsAt` via new `RelicSpawnerService.GetMeteorBoostEndsAt()`). Added Studio-only `ProtoToggleNight` in `GameBootstrap.server.luau`.
