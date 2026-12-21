@@ -45,8 +45,8 @@ local state: any = {
 	ShieldRemaining = 0, NewbieRemaining = 300, PolicyRestrictedRandom = false, IsStudio = false,
 }
 local marketState: any = {HotList = {}, RefreshAt = 0, RefreshRemaining = 900}
-local eventState: any = {ActiveId = nil, ActiveName = nil, EndsAt = 0, NextEventAt = 0, ServerLuck = 1}
-local dayNightState: any = {IsNight = false, DayNumber = 1, Remaining = 240}
+local eventState: any = {ServerLuck = 1, GoldBoostEndsAt = 0}
+local dayNightState: any = {IsNight = false, DayNumber = 1, Remaining = 180}
 local tsunamiState: any = nil
 local bountyState: any = {Bounty = 0, Tag = "", StreetCut = 0, LaunderPayout = 0, CloakJammed = false, ActiveDrones = 0, IsTopTarget = false}
 local lastTsunamiHudUpdate = 0
@@ -119,35 +119,6 @@ local cashLbl = UIKit.MakeLabel(currencyPill, "$0", UDim2.new(0.58, 0, 0.56, 0),
 local incomeLbl = UIKit.MakeLabel(currencyPill, "+$0/s", UDim2.new(0.58, 0, 0.36, 0), UDim2.new(0.04, 0, 0.60, 0), C.CYAN, {AlignLeft = true, Bold = false})
 local friendLbl = UIKit.MakeLabel(currencyPill, "SPD 0 | R0", UDim2.new(0.36, 0, 0.54, 0), UDim2.new(0.62, 0, 0.22, 0), C.GOLD)
 
-local centerPill = Instance.new("Frame")
-centerPill.AnchorPoint = Vector2.new(0.5, 0)
-centerPill.Size = UDim2.new(0, 336, 1, 0)
-centerPill.Position = UDim2.new(0.5, 0, 0, 0)
-centerPill.BackgroundColor3 = C.DARK_BG
-centerPill.BackgroundTransparency = 0.04
-centerPill.Visible = false
-centerPill.Parent = topBar
-UIKit.StyleCard(centerPill, C.OUTLINE, 16)
-
-local eventTitleLbl = UIKit.MakeLabel(centerPill, "NEXT EVENT: 4:00", UDim2.new(0.94, 0, 0.52, 0), UDim2.new(0.03, 0, 0.05, 0), C.GOLD)
-local guideSubLbl = UIKit.MakeLabel(centerPill, "GRAB YOUR FIRST EGG & OUTRUN ROOKIE GUARDS!", UDim2.new(0.94, 0, 0.38, 0), UDim2.new(0.03, 0, 0.57, 0), C.CYAN, {Bold = false})
-
-local meteorPill = Instance.new("Frame")
-meteorPill.Name = "MeteorEventPill"
-meteorPill.AnchorPoint = Vector2.new(0.5, 0)
-meteorPill.Size = UDim2.new(0, 326, 0, 28)
-meteorPill.Position = UDim2.new(0.5, 0, 0, 70)
-meteorPill.BackgroundColor3 = C.DARK_BG
-meteorPill.BackgroundTransparency = 0.08
-meteorPill.Visible = false
-meteorPill.Parent = hudRoot
-local meteorStroke = Instance.new("UIStroke")
-meteorStroke.Color = C.MAGENTA
-meteorStroke.Thickness = 2
-meteorStroke.Parent = meteorPill
-Instance.new("UICorner", meteorPill).CornerRadius = UDim.new(0, 12)
-local meteorLbl = UIKit.MakeLabel(meteorPill, "METEOR EGG DROP: 1:30", UDim2.new(0.94, 0, 0.84, 0), UDim2.new(0.03, 0, 0.08, 0), C.MAGENTA)
-
 local rightPill = Instance.new("Frame")
 rightPill.Name = "ShieldStatusPill"
 rightPill.Size = UDim2.new(0, 295, 0, 38)
@@ -164,7 +135,7 @@ homeBtn.MouseButton1Click:Connect(function()
 	ActionRequest:FireServer("TeleportHome")
 end)
 
-local audioMuteBtn = UIKit.MakeButton(hudRoot, "SFX", UDim2.new(0, 52, 0, 38), UDim2.new(0.02, 303, 0, 72), C.DARK_BG, C.EMERALD, C.OUTLINE)
+local audioMuteBtn = UIKit.MakeButton(hudRoot, "SFX", UDim2.new(0, 58, 0, 38), UDim2.new(0.02, 303, 0, 72), C.DARK_BG, C.EMERALD, C.OUTLINE)
 audioMuteBtn.Name = "AudioMuteBtn"
 audioMuteBtn.MouseButton1Click:Connect(function()
 	clientBus:Fire("ToggleMute")
@@ -240,7 +211,7 @@ if RunService:IsStudio() then
 	local bZ6 = UIKit.MakeButton(tuner, "Z6 SUMMIT", UDim2.new(0.32, 0, 0, 32), UDim2.new(0.64, 0, 0, 68), C.EMERALD, C.PURE_WHITE, C.OUTLINE, 10)
 	bZ6.MouseButton1Click:Connect(function() ActionRequest:FireServer("ProtoTpZone6") end)
 
-	local bHeat = UIKit.MakeButton(tuner, "BOUNTY +$ (CYCLE / DRONES)", UDim2.new(0.92, 0, 0, 28), UDim2.new(0.04, 0, 0, 106), Color3.fromRGB(235, 58, 92), C.PURE_WHITE, C.OUTLINE, 10)
+	local bHeat = UIKit.MakeButton(tuner, "BOUNTY +$ / DRONES", UDim2.new(0.92, 0, 0, 28), UDim2.new(0.04, 0, 0, 106), Color3.fromRGB(235, 58, 92), C.PURE_WHITE, C.OUTLINE, 10)
 	bHeat.MouseButton1Click:Connect(function() ActionRequest:FireServer("ProtoBumpBounty") end)
 	protoTunerBar = tuner
 end
@@ -289,7 +260,7 @@ local bountyHintLbl = UIKit.MakeLabel(bountyCard, "SURVIVE WAVES +25% · SAFE TO
 -- ============================================================
 local leftRail = Instance.new("Frame")
 leftRail.Name = "LeftNavRail"
-leftRail.Size = UDim2.new(0, 128, 0, 360)
+leftRail.Size = UDim2.new(0, 138, 0, 360)
 leftRail.Position = UDim2.new(0, 14, 0, 122)
 leftRail.BackgroundTransparency = 1
 leftRail.Parent = hudRoot
@@ -601,7 +572,6 @@ local function refreshHUD()
 	end
 
 	fuelFrame.Visible = ((state.Upgrades and state.Upgrades.Jetpack) or 0) >= 1
-	guideSubLbl.Text = STEP_HINTS[state.OnboardingStep or 1] or "RAID, FUSE, SELL HOT & ASCEND!"
 	renderActiveModal()
 end
 
@@ -621,60 +591,14 @@ MarketSync.OnClientEvent:Connect(function(snap: any)
 	end
 end)
 
-local function refreshTopCenterBanner()
-	local now = workspace:GetServerTimeNow()
-	local meteorRem = math.max(0, (eventState.EndsAt or 0) - now)
-	local nextRem = math.max(0, (eventState.NextEventAt or 0) - now)
-
-	if dayNightState.IsNight then
-		eventTitleLbl.Text = string.format("NIGHT LOCKDOWN (RESTOCKING) - %s", FormatUtil.Time(dayNightState.Remaining or 0))
-		eventTitleLbl.TextColor3 = Color3.fromRGB(64, 98, 224)
-	else
-		local luckTag = (eventState.ServerLuck and eventState.ServerLuck > 1) and " | 2x LUCK" or ""
-		eventTitleLbl.Text = string.format("DAY #%d STEAL OPEN - %s%s", dayNightState.DayNumber or 1, FormatUtil.Time(dayNightState.Remaining or 0), luckTag)
-		eventTitleLbl.TextColor3 = C.GOLD
-	end
-
-	if eventState.ActiveName and meteorRem > 0 then
-		meteorLbl.Text = string.format("METEOR EGG DROP LIVE! %d EGGS - %s", eventState.DropCount or 4, FormatUtil.Time(meteorRem))
-		meteorLbl.TextColor3 = C.GOLD
-		meteorStroke.Color = C.GOLD
-		meteorPill.BackgroundColor3 = Color3.fromRGB(48, 16, 56)
-	elseif nextRem > 0 and nextRem <= 15 then
-		meteorLbl.Text = string.format("METEOR EGGS INCOMING: %s!", FormatUtil.Time(nextRem))
-		meteorLbl.TextColor3 = C.GOLD
-		meteorStroke.Color = C.MAGENTA
-		meteorPill.BackgroundColor3 = C.DARK_BG
-	elseif nextRem > 0 then
-		meteorLbl.Text = string.format("NEXT METEOR EGG DROP: %s", FormatUtil.Time(nextRem))
-		meteorLbl.TextColor3 = C.CYAN
-		meteorStroke.Color = C.MAGENTA
-		meteorPill.BackgroundColor3 = C.DARK_BG
-	else
-		meteorLbl.Text = "METEOR EGG DROP: READY"
-		meteorLbl.TextColor3 = C.MAGENTA
-		meteorStroke.Color = C.MAGENTA
-		meteorPill.BackgroundColor3 = C.DARK_BG
-	end
-end
-
-task.spawn(function()
-	while true do
-		task.wait(1)
-		refreshTopCenterBanner()
-	end
-end)
-
 GlobalEventSync.OnClientEvent:Connect(function(ev: any)
 	if typeof(ev) ~= "table" then return end
 	eventState = ev
-	refreshTopCenterBanner()
 end)
 
 DayNightSync.OnClientEvent:Connect(function(dn: any)
 	if typeof(dn) ~= "table" then return end
 	dayNightState = dn
-	refreshTopCenterBanner()
 end)
 
 TsunamiSync.OnClientEvent:Connect(function(ts: any)
@@ -811,7 +735,13 @@ RunService.RenderStepped:Connect(function()
 				if step < 7 and STEP_HINTS[step] then
 					tsunamiSubLbl.Text = STEP_HINTS[step]
 				else
-					tsunamiSubLbl.Text = string.format("%d stud/s  |  Zones 1-6 Staircase", tier.Speed)
+					local boostTag = ""
+					if (eventState.ServerLuck or 1) > 1 then
+						boostTag = " | 2x LUCK"
+					elseif (eventState.GoldBoostEndsAt or 0) > sNow then
+						boostTag = " | GOLD BOOST!"
+					end
+					tsunamiSubLbl.Text = string.format("%d stud/s  |  Zones 1-6 Staircase%s", tier.Speed, boostTag)
 				end
 			end
 		end

@@ -8,8 +8,8 @@ GameConfig.NewbieShieldSeconds = 300 -- 5 minutes absolute protection
 GameConfig.DeRustDuration = 3.0 -- 3-second laser de-rust hatch
 GameConfig.CashInsuranceRate = 0.25 -- 25% Cash guaranteed insurance on PvE loss / completed raid steal
 GameConfig.FriendBonusPerFriend = 0.10 -- +10% per friend in server
-GameConfig.DayDuration = 240
-GameConfig.NightDuration = 10
+GameConfig.DayDuration = 180
+GameConfig.NightDuration = 90
 GameConfig.WorldMinZ = -1600
 GameConfig.Zones = {
 	{Id = "Zone1", Folder = "Zone1_OuterRuins", Name = "Sunny Neon Park", MinZ = -380, MaxZ = 0},
@@ -72,21 +72,6 @@ GameConfig.BlackMarket = {
 	HotListCount = 3,
 	MinHotMult = 1.2,
 	MaxHotMult = 2.5,
-}
-
--- Permanent Automatic Global Meteor Egg Drop Event (Every 3.5 minutes, no Robux summon!)
-GameConfig.GlobalEvents = {
-	FirstEventDelay = 90,
-	IntervalSeconds = 210, -- Every 3.5 minutes ("Steal an Egg" style frequent live event)
-	Events = {
-		MeteorSecret = {
-			Id = "MeteorSecret",
-			Name = "METEOR EGG DROP",
-			Duration = 90,
-			BannerColor = Color3.fromRGB(255, 80, 210),
-			Description = "Meteor shower! 4 special Meteor Eggs landed across Zones 2-6 AND all base scans gain boosted Cosmic/DarkMatter odds for 90s!",
-		},
-	},
 }
 
 -- 7-Day Login Streak Rewards (Creator Rewards retention driver!)

@@ -760,12 +760,6 @@ function CarryAndHatchService.Start()
 		if prompt.Name == "GrabRelicPrompt" then
 			local model = prompt.Parent and prompt.Parent.Parent
 			if not model or not model:IsA("Model") then return end
-			local safe = workspace:FindFirstChild("World") and workspace.World:FindFirstChild("SafeAvenue")
-			local lockWall = safe and safe:FindFirstChild("NightLockdownWall") :: BasePart?
-			if lockWall and lockWall.CanCollide then
-				DataProfileService.Notify(player, "NIGHTTIME LOCKDOWN! Wait for Dawn to steal restocked items!", "Info", 3)
-				return
-			end
 			local relicId = model:GetAttribute("RelicId")
 			if typeof(relicId) ~= "string" then return end
 

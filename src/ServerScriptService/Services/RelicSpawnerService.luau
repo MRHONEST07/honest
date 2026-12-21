@@ -61,6 +61,10 @@ function RelicSpawnerService.IsMeteorBoostActive(): boolean
 	return workspace:GetServerTimeNow() < meteorBoostUntil
 end
 
+function RelicSpawnerService.GetMeteorBoostEndsAt(): number
+	return meteorBoostUntil
+end
+
 local function pickWeightedRarity(zone: string, luck: number): string
 	local weights = RelicConfig.ZoneRarityWeights[zone] or RelicConfig.ZoneRarityWeights.Zone1
 	local adjusted: {[string]: number} = {}

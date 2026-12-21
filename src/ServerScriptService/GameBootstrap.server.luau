@@ -232,6 +232,11 @@ actionRe.OnServerEvent:Connect(function(player: Player, action: any, payload: an
 			BountyService.StudioCycleBounty(player)
 		end
 		return
+	elseif action == "ProtoToggleNight" then
+		if RunService:IsStudio() then
+			WorldCycleService.SetNight(not WorldCycleService.IsNight())
+		end
+		return
 	end
 	local fn = actionHandlers[action]
 	if not fn then return end

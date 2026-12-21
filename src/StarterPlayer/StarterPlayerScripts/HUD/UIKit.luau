@@ -79,12 +79,12 @@ function UIKit.MakeButton(parent: Instance, text: string, size: UDim2, pos: UDim
 	b.Parent = parent
 	UIKit.StyleCard(b, strokeColor or UIKit.Colors.OUTLINE, 12)
 	local tc = Instance.new("UITextSizeConstraint")
-	tc.MinTextSize = 10
+	tc.MinTextSize = 6
 	tc.MaxTextSize = 17
 	tc.Parent = b
 	local pad = Instance.new("UIPadding")
-	pad.PaddingLeft = UDim.new(0, 8)
-	pad.PaddingRight = UDim.new(0, 8)
+	pad.PaddingLeft = UDim.new(0, 5)
+	pad.PaddingRight = UDim.new(0, 5)
 	pad.PaddingTop = UDim.new(0, 5)
 	pad.PaddingBottom = UDim.new(0, 5)
 	pad.Parent = b
