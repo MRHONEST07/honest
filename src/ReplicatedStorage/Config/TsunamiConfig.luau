@@ -1,6 +1,6 @@
 --!strict
--- Single Source of Truth for v2.0 Step 0: 600-Stud Whitebox Tsunami-Dealer Prototype
--- Shared across Server, Client, and Studio Edit whitebox builder.
+-- Single Source of Truth for v2.0 Step 1: 1600-Stud 6-Zone Vibrant Ascending Neon Staircase
+-- Shared across Server, Client, and Studio Edit world builder.
 
 export type WaveTierDef = {
 	Id: string,
@@ -19,6 +19,7 @@ export type WaveTierDef = {
 
 export type SegmentDef = {
 	Index: number,
+	ZoneId: string,
 	Name: string,
 	MinZ: number,
 	MaxZ: number,
@@ -36,6 +37,7 @@ export type SegmentDef = {
 
 export type ShelterDef = {
 	Id: string,
+	ZoneId: string,
 	Label: string,
 	Archetype: string,
 	Center: Vector3,
@@ -50,16 +52,11 @@ export type ShelterDef = {
 local TsunamiConfig = {}
 
 TsunamiConfig.Track = {
-	CenterX = 1200,
-	HalfWidth = 70, -- X = 1130..1270
-	SafeDeckMinZ = 0,
-	SafeDeckMaxZ = 50,
-	SpawnPos = Vector3.new(1200, 3.5, 24),
-	ReturnPortalPos = Vector3.new(1172, 0.4, 30),
-	SafeAvenuePortalPos = Vector3.new(24, 0.4, 16),
-	StartZ = -635,
-	EndZ = -70, -- Newbie Safe Line
-	DissipateTailZ = -52,
+	CenterX = 0,
+	HalfWidth = 110, -- X = -110..110 formal corridor
+	StartZ = -1625,
+	EndZ = -180, -- Newbie Safe Line
+	DissipateTailZ = -155,
 	WaveHeight = 120,
 	WaveHitHalfFront = 12,
 	WaveHitHalfBack = 14,
@@ -70,6 +67,20 @@ TsunamiConfig.Track = {
 	GoldWaveMinGap = 5,
 	GoldWaveMaxGap = 6,
 	GoldScanBoostSeconds = 60,
+}
+
+TsunamiConfig.Chute = {
+	CenterX = 126,
+	HalfWidth = 9, -- X = 117..135
+	EntryZ = -1472,
+	EntryY = 42.0,
+	MidExitZ = -70,
+	MidExitY = 16.0,
+	PlungeEndZ = -50,
+	PlungeEndY = 4.0,
+	LandingPos = Vector3.new(126, 0.0, -36),
+	RideSpeed = 165,
+	RideDurationCap = 11.5,
 }
 
 TsunamiConfig.TierOrder = {"Aqua", "Void", "Gold"}
@@ -119,56 +130,79 @@ TsunamiConfig.Tiers = {
 	},
 } :: {[string]: WaveTierDef}
 
+-- 6 zone segments totaling 56 wave-dealt eggs (+ 12 safe starter pads = 68 live eggs; 72 on Gold Meteor Wave)
 TsunamiConfig.Segments = {
-	{Index = 1, Name = "Seg1_Novice", MinZ = -118, MaxZ = -74, FloorY = 0.0, TriggerZ = -70, Count = 4, AquaZone = "Zone1", VoidZone = "Zone2", GoldZone = "Zone2", AquaLuck = 1.0, VoidLuck = 1.3, GoldLuck = 1.5},
-	{Index = 2, Name = "Seg2_Canyon", MinZ = -236, MaxZ = -144, FloorY = 4.0, TriggerZ = -122, Count = 4, AquaZone = "Zone2", VoidZone = "Zone3", GoldZone = "Zone3", AquaLuck = 1.0, VoidLuck = 1.5, GoldLuck = 1.8},
-	{Index = 3, Name = "Seg3_Mid", MinZ = -356, MaxZ = -264, FloorY = 8.0, TriggerZ = -242, Count = 5, AquaZone = "Zone3", VoidZone = "Zone4", GoldZone = "Zone4", AquaLuck = 1.0, VoidLuck = 1.8, GoldLuck = 2.0, GoldMeteorPool = "MeteorMid"},
-	{Index = 4, Name = "Seg4_Temple", MinZ = -476, MaxZ = -384, FloorY = 12.0, TriggerZ = -362, Count = 5, AquaZone = "Zone4", VoidZone = "Zone4", GoldZone = "Zone5", AquaLuck = 1.0, VoidLuck = 2.0, GoldLuck = 2.2},
-	{Index = 5, Name = "Seg5_Summit", MinZ = -594, MaxZ = -504, FloorY = 16.0, TriggerZ = -482, Count = 5, AquaZone = "Zone5", VoidZone = "Zone5", GoldZone = "Zone6", AquaLuck = 1.0, VoidLuck = 2.2, GoldLuck = 2.5, GoldMeteorPool = "Meteor"},
+	{Index = 1, ZoneId = "Zone1", Name = "Seg1_SunnyPark",    MinZ = -370,  MaxZ = -192,  FloorY = 0.0,  TriggerZ = -180,  Count = 10, AquaZone = "Zone1", VoidZone = "Zone2", GoldZone = "Zone2", AquaLuck = 1.0, VoidLuck = 1.3, GoldLuck = 1.5},
+	{Index = 2, ZoneId = "Zone2", Name = "Seg2_CandyCanyon",  MinZ = -605,  MaxZ = -418,  FloorY = 8.0,  TriggerZ = -400,  Count = 10, AquaZone = "Zone2", VoidZone = "Zone3", GoldZone = "Zone3", AquaLuck = 1.0, VoidLuck = 1.5, GoldLuck = 1.8},
+	{Index = 3, ZoneId = "Zone3", Name = "Seg3_AquaSkyway",   MinZ = -845,  MaxZ = -658,  FloorY = 16.0, TriggerZ = -640,  Count = 10, AquaZone = "Zone3", VoidZone = "Zone4", GoldZone = "Zone4", AquaLuck = 1.0, VoidLuck = 1.8, GoldLuck = 2.0, GoldMeteorPool = "MeteorMid"},
+	{Index = 4, ZoneId = "Zone4", Name = "Seg4_PrismTemple",  MinZ = -1085, MaxZ = -898,  FloorY = 24.0, TriggerZ = -880,  Count = 9,  AquaZone = "Zone4", VoidZone = "Zone5", GoldZone = "Zone5", AquaLuck = 1.0, VoidLuck = 2.0, GoldLuck = 2.2, GoldMeteorPool = "MeteorMid"},
+	{Index = 5, ZoneId = "Zone5", Name = "Seg5_UltraRift",    MinZ = -1325, MaxZ = -1138, FloorY = 32.0, TriggerZ = -1120, Count = 9,  AquaZone = "Zone5", VoidZone = "Zone5", GoldZone = "Zone6", AquaLuck = 1.0, VoidLuck = 2.2, GoldLuck = 2.5, GoldMeteorPool = "Meteor"},
+	{Index = 6, ZoneId = "Zone6", Name = "Seg6_Singularity",  MinZ = -1575, MaxZ = -1382, FloorY = 42.0, TriggerZ = -1365, Count = 8,  AquaZone = "Zone6", VoidZone = "Zone6", GoldZone = "Zone6", AquaLuck = 1.2, VoidLuck = 2.4, GoldLuck = 2.8, GoldMeteorPool = "Meteor"},
 } :: {SegmentDef}
 
-TsunamiConfig.SafeSideSpots = {
-	Vector3.new(1178, 0.0, -30),
-	Vector3.new(1200, 0.0, -45),
-	Vector3.new(1222, 0.0, -58),
-}
-
 TsunamiConfig.Shelters = {
-	{Id = "Shelter_1", Label = "S1 CENTER BUNKER", Archetype = "Bunker", Center = Vector3.new(1200, 7.0, -105), VisualSize = Vector3.new(34, 14, 24), FloorY = 0.0, DeckY = 0.0, PadXZ = 3.5, PadYUp = 4.0, PadYDown = 2.0},
-	{Id = "Shelter_2", Label = "S2 WEST ALCOVE", Archetype = "AlcoveWest", Center = Vector3.new(1166, 11.0, -215), VisualSize = Vector3.new(30, 14, 22), FloorY = 4.0, DeckY = 4.0, PadXZ = 3.5, PadYUp = 4.0, PadYDown = 2.0},
-	{Id = "Shelter_3", Label = "S3 EAST ALCOVE", Archetype = "AlcoveEast", Center = Vector3.new(1234, 15.0, -335), VisualSize = Vector3.new(30, 14, 22), FloorY = 8.0, DeckY = 8.0, PadXZ = 3.5, PadYUp = 4.0, PadYDown = 2.0},
-	{Id = "Shelter_4", Label = "S4 HIGH PLATFORM", Archetype = "HighPlatform", Center = Vector3.new(1200, 24.5, -455), VisualSize = Vector3.new(28, 13, 22), FloorY = 12.0, DeckY = 18.0, PadXZ = 3.5, PadYUp = 4.0, PadYDown = 2.5},
-	{Id = "Shelter_5", Label = "S5 SUMMIT BUNKER", Archetype = "Bunker", Center = Vector3.new(1172, 23.0, -565), VisualSize = Vector3.new(24, 14, 20), FloorY = 16.0, DeckY = 16.0, PadXZ = 3.5, PadYUp = 4.0, PadYDown = 2.0},
+	{Id = "Shelter_Z1_A", ZoneId = "Zone1", Label = "S1 · SAFE SHELTER",   Archetype = "Bunker",       Center = Vector3.new(0, 7.0, -250),    VisualSize = Vector3.new(38, 14, 24), FloorY = 0.0,  DeckY = 0.0,  PadXZ = 3.5, PadYUp = 4.0, PadYDown = 2.0},
+	{Id = "Shelter_Z1_B", ZoneId = "Zone1", Label = "S2 · WEST ALCOVE",    Archetype = "AlcoveWest",   Center = Vector3.new(-66, 7.0, -355),  VisualSize = Vector3.new(34, 14, 22), FloorY = 0.0,  DeckY = 0.0,  PadXZ = 3.5, PadYUp = 4.0, PadYDown = 2.0},
+	{Id = "Shelter_Z2_A", ZoneId = "Zone2", Label = "S3 · EAST ALCOVE",    Archetype = "AlcoveEast",   Center = Vector3.new(66, 15.0, -475),  VisualSize = Vector3.new(32, 14, 22), FloorY = 8.0,  DeckY = 8.0,  PadXZ = 3.5, PadYUp = 4.0, PadYDown = 2.0},
+	{Id = "Shelter_Z2_B", ZoneId = "Zone2", Label = "S4 · SAFE SHELTER",   Archetype = "Bunker",       Center = Vector3.new(0, 15.0, -595),   VisualSize = Vector3.new(32, 14, 22), FloorY = 8.0,  DeckY = 8.0,  PadXZ = 3.5, PadYUp = 4.0, PadYDown = 2.0},
+	{Id = "Shelter_Z3_A", ZoneId = "Zone3", Label = "S5 · HIGH PLATFORM",  Archetype = "HighPlatform", Center = Vector3.new(-54, 28.5, -720), VisualSize = Vector3.new(30, 13, 20), FloorY = 16.0, DeckY = 22.0, PadXZ = 3.5, PadYUp = 4.0, PadYDown = 2.5},
+	{Id = "Shelter_Z3_B", ZoneId = "Zone3", Label = "S6 · EAST ALCOVE",    Archetype = "AlcoveEast",   Center = Vector3.new(68, 23.0, -840),  VisualSize = Vector3.new(28, 14, 20), FloorY = 16.0, DeckY = 16.0, PadXZ = 3.5, PadYUp = 4.0, PadYDown = 2.0},
+	{Id = "Shelter_Z4_A", ZoneId = "Zone4", Label = "S7 · SAFE SHELTER",   Archetype = "Bunker",       Center = Vector3.new(0, 31.0, -990),   VisualSize = Vector3.new(28, 14, 20), FloorY = 24.0, DeckY = 24.0, PadXZ = 3.5, PadYUp = 4.0, PadYDown = 2.0},
+	{Id = "Shelter_Z5_A", ZoneId = "Zone5", Label = "S8 · WEST ALCOVE",    Archetype = "AlcoveWest",   Center = Vector3.new(-68, 39.0, -1150),VisualSize = Vector3.new(26, 14, 20), FloorY = 32.0, DeckY = 32.0, PadXZ = 3.5, PadYUp = 4.0, PadYDown = 2.0},
+	{Id = "Shelter_Z5_B", ZoneId = "Zone5", Label = "S9 · HIGH PLATFORM",  Archetype = "HighPlatform", Center = Vector3.new(54, 44.5, -1300), VisualSize = Vector3.new(24, 13, 20), FloorY = 32.0, DeckY = 38.0, PadXZ = 3.5, PadYUp = 4.0, PadYDown = 2.5},
+	{Id = "Shelter_Z6_A", ZoneId = "Zone6", Label = "S10 · SUMMIT BUNKER", Archetype = "Bunker",       Center = Vector3.new(-56, 49.0, -1460),VisualSize = Vector3.new(24, 14, 20), FloorY = 42.0, DeckY = 42.0, PadXZ = 3.5, PadYUp = 4.0, PadYDown = 2.0},
 } :: {ShelterDef}
 
-function TsunamiConfig.IsInWhiteboxX(pos: Vector3): boolean
-	return pos.X >= 1080 and pos.X <= 1320
-end
-
 function TsunamiConfig.IsInTrackHitBounds(pos: Vector3): boolean
-	return pos.X >= 1120 and pos.X <= 1280 and pos.Z < -70 and pos.Z >= -640
+	return pos.X >= -114 and pos.X <= 114 and pos.Z < -180 and pos.Z >= -1635
 end
 
 function TsunamiConfig.GetFloorYAtZ(z: number): number
-	if z >= -120 then
+	if z >= -380 then
 		return 0.0
-	elseif z >= -140 then
-		return ((-120 - z) / 20) * 4.0
-	elseif z >= -240 then
-		return 4.0
-	elseif z >= -260 then
-		return 4.0 + ((-240 - z) / 20) * 4.0
-	elseif z >= -360 then
+	elseif z >= -408 then
+		return ((-380 - z) / 28) * 8.0
+	elseif z >= -620 then
 		return 8.0
-	elseif z >= -380 then
-		return 8.0 + ((-360 - z) / 20) * 4.0
-	elseif z >= -480 then
-		return 12.0
-	elseif z >= -500 then
-		return 12.0 + ((-480 - z) / 20) * 4.0
-	else
+	elseif z >= -648 then
+		return 8.0 + ((-620 - z) / 28) * 8.0
+	elseif z >= -860 then
 		return 16.0
+	elseif z >= -888 then
+		return 16.0 + ((-860 - z) / 28) * 8.0
+	elseif z >= -1100 then
+		return 24.0
+	elseif z >= -1128 then
+		return 24.0 + ((-1100 - z) / 28) * 8.0
+	elseif z >= -1340 then
+		return 32.0
+	elseif z >= -1372 then
+		return 32.0 + ((-1340 - z) / 32) * 10.0
+	else
+		return 42.0
 	end
+end
+
+function TsunamiConfig.GetChuteYAtZ(z: number): number
+	local ch = TsunamiConfig.Chute
+	if z <= ch.MidExitZ then
+		local t = math.clamp((z - ch.EntryZ) / (ch.MidExitZ - ch.EntryZ), 0, 1)
+		return ch.EntryY + (ch.MidExitY - ch.EntryY) * t
+	else
+		local t = math.clamp((z - ch.MidExitZ) / (ch.PlungeEndZ - ch.MidExitZ), 0, 1)
+		return ch.MidExitY + (ch.PlungeEndY - ch.MidExitY) * t
+	end
+end
+
+function TsunamiConfig.IsInChuteVolume(pos: Vector3): boolean
+	if pos.X < 115 or pos.X > 138 then
+		return false
+	end
+	if pos.Z > -58 or pos.Z < -1455 then
+		return false
+	end
+	local cy = TsunamiConfig.GetChuteYAtZ(pos.Z)
+	return pos.Y >= cy - 2.0 and pos.Y <= cy + 16.0
 end
 
 function TsunamiConfig.ComputeWaveZ(startZ: number, startTime: number, speed: number, now: number): number

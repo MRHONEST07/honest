@@ -32,7 +32,7 @@ local activeEventId: string? = nil
 local activeEventEndsAt = 0
 local nextEventAt = 0
 
--- Step 0 Whitebox Tsunami-Dealer Director state (pure-math wave schedule; no server 3D wave)
+-- v2.0 Step 1 Tsunami-Dealer Director state (pure-math wave schedule; no server 3D wave)
 local waveId = 0
 local wavePhase = "Idle" -- "Idle" | "Telegraph" | "Active"
 local waveType = "Aqua"
@@ -99,15 +99,6 @@ function WorldCycleService.BroadcastTsunamiState()
 	end
 end
 
-local function notifyWhiteboxPlayers(msg: string, kind: string?, duration: number?)
-	for _, p in Players:GetPlayers() do
-		local root = p.Character and p.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
-		if root and TsunamiConfig.IsInWhiteboxX(root.Position) then
-			DataProfileService.Notify(p, msg, kind or "Warning", duration or 3.5)
-		end
-	end
-end
-
 local function beginTelegraph(chosenTier: string)
 	local tier = TsunamiConfig.Tiers[chosenTier] or TsunamiConfig.Tiers.Aqua
 	local now = workspace:GetServerTimeNow()
@@ -123,11 +114,11 @@ local function beginTelegraph(chosenTier: string)
 	WorldCycleService.BroadcastTsunamiState()
 
 	if tier.Id == "Gold" then
-		notifyWhiteboxPlayers("GOLD METEOR WAVE (102/s) IN 5s! HIGH-TIER EGGS + 60s SCAN BOOST!", "Secret", 4.5)
+		DataProfileService.Broadcast("GOLD METEOR WAVE (102/s) IN 5s! HIGH-TIER EGGS + 60s SCAN BOOST!", "Secret", 4.5)
 	elseif tier.Id == "Void" then
-		notifyWhiteboxPlayers("VOID WAVE (74/s) IN 5s! TAKE SHELTER!", "Warning", 3.5)
+		DataProfileService.Broadcast("VOID WAVE (74/s) IN 5s! TAKE SHELTER!", "Warning", 3.5)
 	else
-		notifyWhiteboxPlayers("AQUA WAVE (48/s) IN 5s! FRESH EGGS INCOMING!", "Info", 3.5)
+		DataProfileService.Broadcast("AQUA WAVE (48/s) IN 5s! FRESH EGGS INCOMING!", "Info", 3.5)
 	end
 end
 
@@ -188,7 +179,7 @@ local function pushOutIfInLootZones(notify: boolean)
 	for _, p in Players:GetPlayers() do
 		local char = p.Character
 		local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
-		if not root or root.Position.Z >= -0.2 or TsunamiConfig.IsInWhiteboxX(root.Position) then continue end
+		if not root or root.Position.Z >= -0.2 then continue end
 		local safePos = Vector3.new(math.clamp(root.Position.X, -295, 295), 3.5, 14)
 		MovementAuthorityService.AllowTeleport(p, safePos)
 		root.CFrame = CFrame.new(safePos)
@@ -298,7 +289,7 @@ function WorldCycleService.Start()
 	end
 	if nightBanner then nightBanner.Enabled = false end
 
-	-- Initialize Step 0 Whitebox Tsunami Wave Director schedule
+	-- Initialize formal 1600-stud Tsunami Wave Director schedule
 	waveId = 0
 	wavePhase = "Idle"
 	upcomingWaveNumber = 1
@@ -306,23 +297,6 @@ function WorldCycleService.Start()
 	waveType = nextWaveType
 	waveSpeed = TsunamiConfig.Tiers[waveType].Speed
 	nextWaveAt = now + TsunamiConfig.Track.FirstWaveDelay
-
-	ProximityPromptService.PromptTriggered:Connect(function(prompt: ProximityPrompt, player: Player)
-		if prompt.Name == "WhiteboxEnterPrompt" then
-			local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
-			if root then
-				local spawnPos = TsunamiConfig.Track.SpawnPos
-				local cf = CFrame.lookAt(spawnPos, spawnPos + Vector3.new(0, 0, -40))
-				MovementAuthorityService.AllowTeleport(player, spawnPos)
-				root.CFrame = cf
-				root.AssemblyLinearVelocity = Vector3.zero
-				DataProfileService.Notify(player, "Entered Step 0 Tsunami Whitebox! Watch the wave countdown!", "Info", 3.5)
-			end
-		elseif prompt.Name == "WhiteboxExitPrompt" then
-			MovementAuthorityService.SetPrototypeSpeedOverride(player, nil)
-			BaseService.TeleportToOwnBase(player)
-		end
-	end)
 
 	Players.PlayerAdded:Connect(function(player)
 		task.delay(1.5, function()

@@ -560,7 +560,7 @@ function BountyService.Start()
 					continue
 				end
 
-				-- In Loot Zones / Whitebox track
+				-- In Loot Zones (formal 1600-stud corridor)
 				rec.SafeZoneSince = 0
 				local desired = tier.DroneCount
 				if #rec.Drones ~= desired then
@@ -586,8 +586,7 @@ function BountyService.Start()
 					syncPlayer(player, rec)
 				end
 
-				local inWB = TsunamiConfig.IsInWhiteboxX(pos)
-				local sheltered = inWB and (TsunamiConfig.FindContainingShelter(pos) ~= nil)
+				local sheltered = (TsunamiConfig.FindContainingShelter(pos) ~= nil) or (root:GetAttribute("InReturnChute") == true)
 				local cloaked = rec.CloakJammed
 
 				for i, d in rec.Drones do
@@ -600,7 +599,7 @@ function BountyService.Start()
 						targetPos = pos + Vector3.new(math.cos(ang) * 26, 9, math.sin(ang) * 26)
 					else
 						local flankX = (desired >= 2) and (d.OrbitSign * 10) or 0
-						local targetY = inWB and (TsunamiConfig.GetFloorYAtZ(pos.Z) + 4.8) or (pos.Y + 3.5)
+						local targetY = TsunamiConfig.GetFloorYAtZ(pos.Z) + 4.8
 						targetPos = Vector3.new(pos.X + flankX * 0.25, targetY, pos.Z)
 					end
 
@@ -641,7 +640,7 @@ function BountyService.Start()
 						rec.NextLaserAt = now + tier.LaserInterval * 0.7
 					elseif now >= rec.NextLaserAt then
 						rec.NextLaserAt = now + tier.LaserInterval
-						local floorY = inWB and TsunamiConfig.GetFloorYAtZ(pos.Z) or math.max(0, pos.Y - 3)
+						local floorY = TsunamiConfig.GetFloorYAtZ(pos.Z)
 						local strikePos = Vector3.new(pos.X, floorY, pos.Z)
 						local radius = BountyConfig.LaserRadius
 						DataProfileService.FireVFX(nil, "BountyLaserTelegraph", strikePos, radius, BountyConfig.LaserTelegraphSec)
@@ -657,7 +656,7 @@ function BountyService.Start()
 							end
 							local cPos = cRoot.Position
 							if cPos.Z >= -4 then return end
-							if TsunamiConfig.IsInWhiteboxX(cPos) and TsunamiConfig.FindContainingShelter(cPos) ~= nil then
+							if TsunamiConfig.FindContainingShelter(cPos) ~= nil or cRoot:GetAttribute("InReturnChute") == true then
 								return
 							end
 							local hDist = Vector3.new(cPos.X - strikePos.X, 0, cPos.Z - strikePos.Z).Magnitude

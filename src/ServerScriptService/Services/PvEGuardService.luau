@@ -49,24 +49,12 @@ local STYLE_PULSE_LASER: PulseStyle = {Cycle = 4.4, WarnAt = 1.6, ActiveAt = 2.2
 local STYLE_GEYSER: PulseStyle = {Cycle = 4.4, WarnAt = 1.5, ActiveAt = 2.6, OffColor = Color3.fromRGB(168, 122, 235), OffTrans = 0.94, WarnColor = Color3.fromRGB(255, 214, 62), WarnTrans = 0.55, ActiveColor = Color3.fromRGB(255, 72, 168), ActiveTrans = 0.15}
 
 local GUARD_SPECS: {GuardSpec} = {
-	{Name = "StarterRookie_1", Rookie = true,  A = Vector3.new(-255, 3.6, -135),    B = Vector3.new(255, 3.6, -135),    Speed = 16.5, ChaseSpeed = 21.5, DetectRadius = 140, MinX = -280, MaxX = 280,   MinZ = -378,  MaxZ = -6,    Phase = 0.00, HoverY = 3.6,  Radius = 5.5, VertTol = 10, Label = "Rookie Guard"},
-	{Name = "StarterRookie_2", Rookie = true,  A = Vector3.new(255, 3.6, -265),     B = Vector3.new(-255, 3.6, -265),   Speed = 16.5, ChaseSpeed = 21.5, DetectRadius = 140, MinX = -280, MaxX = 280,   MinZ = -378,  MaxZ = -6,    Phase = 0.00, HoverY = 3.6,  Radius = 5.5, VertTol = 10, Label = "Rookie Guard"},
-	{Name = "CanyonGuard_1",   Rookie = false, A = Vector3.new(-66, 4.5, -420),     B = Vector3.new(-66, 4.5, -920),    Speed = 24.0, ChaseSpeed = 28.0, DetectRadius = 190, MinX = -280, MaxX = 280,   MinZ = -955,  MaxZ = -340,  Phase = 0.00, HoverY = 4.5,  Radius = 6.8, VertTol = 12, Label = "Canyon Guard"},
-	{Name = "CanyonGuard_2",   Rookie = false, A = Vector3.new(66, 4.5, -920),      B = Vector3.new(66, 4.5, -420),     Speed = 24.0, ChaseSpeed = 28.0, DetectRadius = 190, MinX = -280, MaxX = 280,   MinZ = -955,  MaxZ = -340,  Phase = 0.00, HoverY = 4.5,  Radius = 6.8, VertTol = 12, Label = "Canyon Guard"},
-	{Name = "CanyonGuard_3",   Rookie = false, A = Vector3.new(-240, 4.5, -580),    B = Vector3.new(240, 4.5, -580),    Speed = 22.0, ChaseSpeed = 28.0, DetectRadius = 190, MinX = -280, MaxX = 280,   MinZ = -955,  MaxZ = -340,  Phase = 0.25, HoverY = 4.5,  Radius = 6.8, VertTol = 12, Label = "Canyon Guard"},
-	{Name = "CanyonGuard_4",   Rookie = false, A = Vector3.new(240, 4.5, -760),     B = Vector3.new(-240, 4.5, -760),   Speed = 22.0, ChaseSpeed = 28.0, DetectRadius = 190, MinX = -280, MaxX = 280,   MinZ = -955,  MaxZ = -340,  Phase = 0.75, HoverY = 4.5,  Radius = 6.8, VertTol = 12, Label = "Canyon Guard"},
-	{Name = "BridgeGuard_1",   Rookie = false, A = Vector3.new(-124, 17.5, -1084),  B = Vector3.new(-96, 17.5, -1084),  Speed = 12.5, ChaseSpeed = 29.0, DetectRadius = 150, MinX = -125, MaxX = -95,   MinZ = -1515, MaxZ = -1005, Phase = 0.00, HoverY = 17.5, Radius = 3.8, VertTol = 8,  Label = "Bridge Sentry"},
-	{Name = "BridgeGuard_2",   Rookie = false, A = Vector3.new(124, 17.5, -1260),   B = Vector3.new(96, 17.5, -1260),   Speed = 12.5, ChaseSpeed = 29.0, DetectRadius = 150, MinX = 95,   MaxX = 125,   MinZ = -1515, MaxZ = -1005, Phase = 0.50, HoverY = 17.5, Radius = 3.8, VertTol = 8,  Label = "Bridge Sentry"},
-	{Name = "BridgeGuard_3",   Rookie = false, A = Vector3.new(-124, 17.5, -1436),  B = Vector3.new(-96, 17.5, -1436),  Speed = 12.5, ChaseSpeed = 29.0, DetectRadius = 150, MinX = -125, MaxX = -95,   MinZ = -1515, MaxZ = -1005, Phase = 0.25, HoverY = 17.5, Radius = 3.8, VertTol = 8,  Label = "Bridge Sentry"},
-	{Name = "TempleGuard_1",   Rookie = false, A = Vector3.new(-180, 4.2, -1720),   B = Vector3.new(180, 4.2, -1720),   Speed = 24.0, ChaseSpeed = 32.0, DetectRadius = 210, MinX = -260, MaxX = 260,   MinZ = -2120, MaxZ = -1600, Phase = 0.00, HoverY = 4.2,  Radius = 7.4, VertTol = 12, Label = "Temple Guard"},
-	{Name = "TempleGuard_2",   Rookie = false, A = Vector3.new(180, 4.2, -2000),    B = Vector3.new(-180, 4.2, -2000),  Speed = 24.0, ChaseSpeed = 32.0, DetectRadius = 210, MinX = -260, MaxX = 260,   MinZ = -2120, MaxZ = -1600, Phase = 0.50, HoverY = 4.2,  Radius = 7.4, VertTol = 12, Label = "Temple Guard"},
-	{Name = "TempleGuard_3",   Rookie = false, A = Vector3.new(-165, 4.2, -1660),   B = Vector3.new(-165, 4.2, -2060),  Speed = 24.0, ChaseSpeed = 32.0, DetectRadius = 210, MinX = -260, MaxX = 260,   MinZ = -2120, MaxZ = -1600, Phase = 0.25, HoverY = 4.2,  Radius = 7.4, VertTol = 12, Label = "Temple Guard"},
-	{Name = "TempleGuard_4",   Rookie = false, A = Vector3.new(165, 4.2, -2060),    B = Vector3.new(165, 4.2, -1660),   Speed = 24.0, ChaseSpeed = 32.0, DetectRadius = 210, MinX = -260, MaxX = 260,   MinZ = -2120, MaxZ = -1600, Phase = 0.75, HoverY = 4.2,  Radius = 7.4, VertTol = 12, Label = "Temple Guard"},
-	{Name = "VoidGuard_1",     Rookie = false, A = Vector3.new(-165, 14.5, -2410),  B = Vector3.new(-155, 14.5, -2615), Speed = 26.0, ChaseSpeed = 34.0, DetectRadius = 210, MinX = -220, MaxX = -100,  MinZ = -2750, MaxZ = -2200, Phase = 0.00, HoverY = 14.5, Radius = 7.2, VertTol = 12, Label = "Void Guard"},
-	{Name = "VoidGuard_2",     Rookie = false, A = Vector3.new(165, 14.5, -2615),   B = Vector3.new(155, 14.5, -2410),  Speed = 26.0, ChaseSpeed = 34.0, DetectRadius = 210, MinX = 100,  MaxX = 220,   MinZ = -2750, MaxZ = -2200, Phase = 0.50, HoverY = 14.5, Radius = 7.2, VertTol = 12, Label = "Void Guard"},
-	{Name = "VoidGuard_3",     Rookie = false, A = Vector3.new(0, 14.5, -2290),     B = Vector3.new(0, 14.5, -2710),    Speed = 27.0, ChaseSpeed = 35.0, DetectRadius = 220, MinX = -210, MaxX = 210,   MinZ = -2750, MaxZ = -2200, Phase = 0.25, HoverY = 14.5, Radius = 7.2, VertTol = 12, Label = "Void Guard"},
-	{Name = "VaultGuard_1",    Rookie = false, A = Vector3.new(-150, 26.5, -3010),  B = Vector3.new(150, 26.5, -3010),  Speed = 28.0, ChaseSpeed = 36.0, DetectRadius = 220, MinX = -195, MaxX = 195,   MinZ = -3325, MaxZ = -2915, Phase = 0.00, HoverY = 26.5, Radius = 7.6, VertTol = 14, Label = "Vault Sentinel"},
-	{Name = "VaultGuard_2",    Rookie = false, A = Vector3.new(150, 26.5, -3230),   B = Vector3.new(-150, 26.5, -3230), Speed = 28.0, ChaseSpeed = 36.0, DetectRadius = 220, MinX = -195, MaxX = 195,   MinZ = -3325, MaxZ = -2915, Phase = 0.50, HoverY = 26.5, Radius = 7.6, VertTol = 14, Label = "Vault Sentinel"},
+	{Name = "StarterRookie_1", Rookie = true,  A = Vector3.new(-95, 3.6, -125),  B = Vector3.new(95, 3.6, -125),  Speed = 15.0, ChaseSpeed = 20.0, DetectRadius = 95,  MinX = -102, MaxX = 102, MinZ = -375,  MaxZ = -8,    Phase = 0.00, HoverY = 3.6,  Radius = 5.5, VertTol = 10, Label = "Rookie Guard"},
+	{Name = "CanyonGuard_1",   Rookie = false, A = Vector3.new(-90, 12.2, -535), B = Vector3.new(90, 12.2, -535), Speed = 20.0, ChaseSpeed = 26.0, DetectRadius = 110, MinX = -100, MaxX = 100, MinZ = -618,  MaxZ = -410,  Phase = 0.20, HoverY = 12.2, Radius = 6.5, VertTol = 12, Label = "Candy Canyon Guard"},
+	{Name = "SkywayGuard_1",   Rookie = false, A = Vector3.new(90, 20.2, -780),  B = Vector3.new(-90, 20.2, -780),Speed = 22.0, ChaseSpeed = 28.0, DetectRadius = 115, MinX = -100, MaxX = 100, MinZ = -858,  MaxZ = -650,  Phase = 0.45, HoverY = 20.2, Radius = 6.5, VertTol = 12, Label = "Aqua Skyway Guard"},
+	{Name = "TempleGuard_1",   Rookie = false, A = Vector3.new(-90, 28.2, -935), B = Vector3.new(90, 28.2, -935), Speed = 24.0, ChaseSpeed = 30.0, DetectRadius = 120, MinX = -100, MaxX = 100, MinZ = -1098, MaxZ = -890,  Phase = 0.70, HoverY = 28.2, Radius = 6.8, VertTol = 12, Label = "Prism Temple Guard"},
+	{Name = "VoidGuard_1",     Rookie = false, A = Vector3.new(90, 36.2, -1225), B = Vector3.new(-90, 36.2, -1225),Speed = 26.0, ChaseSpeed = 32.0, DetectRadius = 125, MinX = -100, MaxX = 100, MinZ = -1338, MaxZ = -1130, Phase = 0.15, HoverY = 36.2, Radius = 7.0, VertTol = 12, Label = "Ultra Rift Guard"},
+	{Name = "VaultGuard_1",    Rookie = false, A = Vector3.new(-90, 46.2, -1425),B = Vector3.new(90, 46.2, -1425),Speed = 27.0, ChaseSpeed = 34.0, DetectRadius = 130, MinX = -100, MaxX = 100, MinZ = -1590, MaxZ = -1375, Phase = 0.55, HoverY = 46.2, Radius = 7.2, VertTol = 14, Label = "Singularity Sentinel"},
 }
 
 local hitCooldown: {[number]: number} = {}
@@ -200,7 +188,12 @@ local function spawnTelegraphedBossShockwave(boss: BossEntity, center: Vector3)
 		DataProfileService.FireVFX(nil, "BossShockwave", center, boss.AttackRadius)
 		for _, player in Players:GetPlayers() do
 			local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
-			if root and Vector3.new(root.Position.X - center.X, 0, root.Position.Z - center.Z).Magnitude <= boss.AttackRadius and math.abs(root.Position.Y - center.Y) <= 12 then
+			if root
+				and root:GetAttribute("InReturnChute") ~= true
+				and TsunamiConfig.FindContainingShelter(root.Position) == nil
+				and Vector3.new(root.Position.X - center.X, 0, root.Position.Z - center.Z).Magnitude <= boss.AttackRadius
+				and math.abs(root.Position.Y - center.Y) <= 12
+			then
 				killPlayerByNpc(player, center, boss.Name)
 			end
 		end
@@ -298,25 +291,13 @@ local function spawnEnemies()
 	end
 
 	local now = workspace:GetServerTimeNow()
-	local midBoss = templates:WaitForChild("Boss_ValkyrieSentinel"):Clone() :: Model
-	midBoss.Name = "ValkyrieSentinelBoss"
-	midBoss:PivotTo(CFrame.new(0, 6.2, -670))
-	midBoss.Parent = hazardsFolder
-	table.insert(bosses, {Name = "Valkyrie Sentinel", Model = midBoss, HomePos = Vector3.new(0, 1.0, -670), OrbitRadius = 30, AttackRadius = 36, NextAttackAt = now + 3.0, AttackInterval = 4.0})
-
-	local abyssBoss = templates:WaitForChild("Boss_AbyssColossus"):Clone() :: Model
-	abyssBoss.Name = "AbyssColossusBoss"
-	abyssBoss:PivotTo(CFrame.new(0, 10.5, -1860))
-	abyssBoss.Parent = hazardsFolder
-	table.insert(bosses, {Name = "Abyss Colossus", Model = abyssBoss, HomePos = Vector3.new(0, 2.0, -1860), OrbitRadius = 62, AttackRadius = 38, NextAttackAt = now + 2.5, AttackInterval = 3.4})
-
 	local overlordTpl = templates:FindFirstChild("Boss_SingularityOverlord")
 	if overlordTpl then
 		local vaultBoss = overlordTpl:Clone() :: Model
 		vaultBoss.Name = "SingularityOverlordBoss"
-		vaultBoss:PivotTo(CFrame.new(0, 34.5, -3120))
+		vaultBoss:PivotTo(CFrame.new(0, 54.5, -1515))
 		vaultBoss.Parent = hazardsFolder
-		table.insert(bosses, {Name = "Singularity Overlord", Model = vaultBoss, HomePos = Vector3.new(0, 22.0, -3120), OrbitRadius = 74, AttackRadius = 46, NextAttackAt = now + 3.0, AttackInterval = 3.2})
+		table.insert(bosses, {Name = "Singularity Overlord", Model = vaultBoss, HomePos = Vector3.new(0, 42.0, -1515), OrbitRadius = 46, AttackRadius = 32, NextAttackAt = now + 3.0, AttackInterval = 3.6})
 	end
 end
 
@@ -439,8 +420,16 @@ local function stepHazards(now: number, snaps: {PlayerSnapshot})
 	end
 end
 
+local function isSnapSafeHaven(snap: PlayerSnapshot): boolean
+	local root = snap.Player.Character and snap.Player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if root and root:GetAttribute("InReturnChute") == true then
+		return true
+	end
+	return TsunamiConfig.FindContainingShelter(snap.Pos) ~= nil
+end
+
 local function isSnapInGuardBounds(g: GuardAgent, snap: PlayerSnapshot): boolean
-	if not snap.Carrying or snap.Cloaked then return false end
+	if not snap.Carrying or snap.Cloaked or isSnapSafeHaven(snap) then return false end
 	if math.abs(snap.Pos.Y - g.HoverY) > g.VerticalTolerance + 8 then return false end
 	return snap.Pos.X >= g.MinX - 18 and snap.Pos.X <= g.MaxX + 18 and snap.Pos.Z >= g.MinZ and snap.Pos.Z <= g.MaxZ
 end
@@ -626,7 +615,7 @@ local function stepGuardsAndBosses(now: number, snaps: {PlayerSnapshot})
 		end
 
 		for _, snap in snaps do
-			if snap.Cloaked or math.abs(snap.Pos.Y - g.HoverY) > g.VerticalTolerance then continue end
+			if snap.Cloaked or isSnapSafeHaven(snap) or math.abs(snap.Pos.Y - g.HoverY) > g.VerticalTolerance then continue end
 			local dx, dz = snap.Pos.X - pos.X, snap.Pos.Z - pos.Z
 			if (dx * dx + dz * dz) <= g.ContactRadiusSq then
 				if g.IsZone1Rookie and snap.NewbieProtected then
@@ -639,9 +628,9 @@ local function stepGuardsAndBosses(now: number, snaps: {PlayerSnapshot})
 	end
 
 	for i, b in bosses do
-		local ang = now * (i == 1 and 0.78 or 0.65) + i * 2
+		local ang = now * 0.65 + i * 2
 		local bx, bz = b.HomePos.X + math.cos(ang) * b.OrbitRadius, b.HomePos.Z + math.sin(ang) * b.OrbitRadius
-		local hoverY = b.HomePos.Y + (i == 1 and 5.2 or (i == 2 and 8.5 or 12.5)) + math.sin(now * 2.2) * 1.4
+		local hoverY = b.HomePos.Y + 11.5 + math.sin(now * 2.2) * 1.4
 		b.Model:PivotTo(CFrame.lookAt(Vector3.new(bx, hoverY, bz), Vector3.new(b.HomePos.X + math.cos(ang + 0.3) * b.OrbitRadius, hoverY, b.HomePos.Z + math.sin(ang + 0.3) * b.OrbitRadius)))
 		if now >= b.NextAttackAt then
 			local closestPos: Vector3? = nil
@@ -650,7 +639,7 @@ local function stepGuardsAndBosses(now: number, snaps: {PlayerSnapshot})
 			local bestThiefDist = b.AttackRadius * 3.0
 			local bossOrigin = Vector3.new(bx, b.HomePos.Y, bz)
 			for _, snap in snaps do
-				if snap.Cloaked then continue end
+				if snap.Cloaked or isSnapSafeHaven(snap) then continue end
 				local d = (snap.Pos - bossOrigin).Magnitude
 				if snap.Carrying and d < bestThiefDist then
 					bestThiefDist, thiefPos = d, snap.Pos
@@ -687,7 +676,7 @@ local function stepTsunamiWave(now: number, snaps: {PlayerSnapshot})
 	for _, seg in TsunamiConfig.Segments do
 		if not dealtSegments[seg.Index] and waveZ >= seg.TriggerZ then
 			dealtSegments[seg.Index] = true
-			RelicSpawnerService.DealWhiteboxSegment(seg.Index, w.WaveType, function(pos: Vector3)
+			RelicSpawnerService.DealZoneSegment(seg.Index, w.WaveType, function(pos: Vector3)
 				DataProfileService.FireVFX(nil, "MeteorStrike", pos)
 			end)
 			DataProfileService.FireVFX(nil, "TsunamiDeal", seg.Index, w.WaveType)
@@ -705,23 +694,19 @@ local function stepTsunamiWave(now: number, snaps: {PlayerSnapshot})
 		local uid = snap.Player.UserId
 		local pos = snap.Pos
 		if not TsunamiConfig.IsInTrackHitBounds(pos) then continue end
-
-		-- Reward Bounty holders who successfully sheltered through an active wave!
-		if hitWaveIdByUser[uid] ~= w.WaveId
-			and waveZ > pos.Z + 18
-			and TsunamiConfig.FindContainingShelter(pos) ~= nil
-		then
-			BountyService.AwardTsunamiSurvivalBonus(snap.Player, w.WaveId)
+		if isSnapSafeHaven(snap) then
+			if hitWaveIdByUser[uid] ~= w.WaveId
+				and waveZ > pos.Z + 18
+				and TsunamiConfig.FindContainingShelter(pos) ~= nil
+			then
+				BountyService.AwardTsunamiSurvivalBonus(snap.Player, w.WaveId)
+			end
+			continue
 		end
 
 		if hitWaveIdByUser[uid] == w.WaveId then continue end
 		if pos.Z < minWaveZ or pos.Z > maxWaveZ then continue end
 		if pos.Y > TsunamiConfig.GetFloorYAtZ(pos.Z) + track.WaveHeight then continue end
-
-		-- Forgiving shelter AABB priority check (+3.5 XZ / +4.0 Y-up buffer)
-		if TsunamiConfig.FindContainingShelter(pos) ~= nil then
-			continue
-		end
 
 		hitWaveIdByUser[uid] = w.WaveId
 		local char = snap.Player.Character
@@ -753,7 +738,6 @@ local function stepTsunamiWave(now: number, snaps: {PlayerSnapshot})
 			if char then
 				char:SetAttribute("TsunamiDrownKO", true)
 			end
-			snap.Player:SetAttribute("RespawnInWhitebox", TsunamiConfig.IsInWhiteboxX(pos))
 			BountyService.ClearOnKO(snap.Player, "Engulfed by Gold Wave")
 			if hum and hum.Health > 0 then
 				hum.Health = 0

@@ -423,27 +423,12 @@ function CarryAndHatchService.DropOneCarriedRelic(
 	local char = player.Character
 	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
 	local dropOrigin = root and root.Position or Vector3.new(0, 4, -20)
-	local inWhitebox = TsunamiConfig.IsInWhiteboxX(dropOrigin)
-	local dropPos: Vector3
-	if inWhitebox then
-		local clampedX = math.clamp(dropOrigin.X, 1136, 1264)
-		local clampedZ = math.clamp(dropOrigin.Z, -594, -74)
-		dropPos = Vector3.new(clampedX, TsunamiConfig.GetFloorYAtZ(clampedZ), clampedZ)
-	else
-		local minZ = GameConfig.WorldMinZ or -3380
-		if dropOrigin.Y < -25 then
-			dropPos = Vector3.new(math.clamp(dropOrigin.X, -280, 280), 4, math.clamp(dropOrigin.Z, minZ, -25))
-		elseif dropOrigin.Z < minZ then
-			dropPos = Vector3.new(math.clamp(dropOrigin.X, -280, 280), math.max(dropOrigin.Y, 4), minZ)
-		else
-			dropPos = dropOrigin
-		end
-	end
+	local minZ = GameConfig.WorldMinZ or -1600
+	local clampedZ = math.clamp(dropOrigin.Z, minZ, -12)
+	local clampedX = (clampedZ < -180) and math.clamp(dropOrigin.X, -102, 102) or math.clamp(dropOrigin.X, -300, 300)
+	local dropPos = Vector3.new(clampedX, TsunamiConfig.GetFloorYAtZ(clampedZ), clampedZ)
 
 	local worldModel = RelicSpawnerService.SpawnDroppedRelic(dropPos, entry)
-	if inWhitebox and worldModel then
-		worldModel:SetAttribute("IsWhiteboxRelic", true)
-	end
 
 	CarryAndHatchService.RefreshOverheadVisuals(player)
 
@@ -482,12 +467,10 @@ function CarryAndHatchService.DropCarriedRelics(player: Player, reason: string, 
 	local char = player.Character
 	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
 	local dropOrigin = root and root.Position or Vector3.new(0, 4, -20)
-	local minZ = GameConfig.WorldMinZ or -3380
-	if dropOrigin.Y < -25 then
-		dropOrigin = Vector3.new(math.clamp(dropOrigin.X, -280, 280), 4, math.clamp(dropOrigin.Z, minZ, -25))
-	elseif dropOrigin.Z < minZ then
-		dropOrigin = Vector3.new(math.clamp(dropOrigin.X, -280, 280), math.max(dropOrigin.Y, 4), minZ)
-	end
+	local minZ = GameConfig.WorldMinZ or -1600
+	local clampedZ = math.clamp(dropOrigin.Z, minZ, -12)
+	local clampedX = (clampedZ < -180) and math.clamp(dropOrigin.X, -102, 102) or math.clamp(dropOrigin.X, -300, 300)
+	dropOrigin = Vector3.new(clampedX, TsunamiConfig.GetFloorYAtZ(clampedZ), clampedZ)
 	local droppedCount = #list
 	local bestDropped: CarriedEntry? = nil
 	local bestWorldModel: Model? = nil
@@ -779,7 +762,7 @@ function CarryAndHatchService.Start()
 			if not model or not model:IsA("Model") then return end
 			local safe = workspace:FindFirstChild("World") and workspace.World:FindFirstChild("SafeAvenue")
 			local lockWall = safe and safe:FindFirstChild("NightLockdownWall") :: BasePart?
-			if lockWall and lockWall.CanCollide and model:GetAttribute("IsWhiteboxRelic") ~= true then
+			if lockWall and lockWall.CanCollide then
 				DataProfileService.Notify(player, "NIGHTTIME LOCKDOWN! Wait for Dawn to steal restocked items!", "Info", 3)
 				return
 			end

@@ -10,14 +10,14 @@ GameConfig.CashInsuranceRate = 0.25 -- 25% Cash guaranteed insurance on PvE loss
 GameConfig.FriendBonusPerFriend = 0.10 -- +10% per friend in server
 GameConfig.DayDuration = 240
 GameConfig.NightDuration = 10
-GameConfig.WorldMinZ = -3380
+GameConfig.WorldMinZ = -1600
 GameConfig.Zones = {
-	{Id = "Zone1", Folder = "Zone1_OuterRuins", Name = "Sunny Starter Park", MinZ = -380, MaxZ = 0},
-	{Id = "Zone2", Folder = "Zone2_MidWreck", Name = "Pillar Canyon", MinZ = -960, MaxZ = -380},
-	{Id = "Zone3", Folder = "Zone3_AbyssBridges", Name = "Sky Twin Bridges", MinZ = -1560, MaxZ = -960},
-	{Id = "Zone4", Folder = "Zone4_SunkenTemple", Name = "Sunken Crystal Temple", MinZ = -2160, MaxZ = -1560},
-	{Id = "Zone5", Folder = "Zone5_VoidRift", Name = "Void Rift", MinZ = -2780, MaxZ = -2160},
-	{Id = "Zone6", Folder = "Zone6_SingularityVault", Name = "Singularity Vault", MinZ = -3400, MaxZ = -2780},
+	{Id = "Zone1", Folder = "Zone1_OuterRuins", Name = "Sunny Neon Park", MinZ = -380, MaxZ = 0},
+	{Id = "Zone2", Folder = "Zone2_MidWreck", Name = "Sunset Candy Canyon", MinZ = -620, MaxZ = -380},
+	{Id = "Zone3", Folder = "Zone3_AbyssBridges", Name = "Electric Aqua Skyway", MinZ = -860, MaxZ = -620},
+	{Id = "Zone4", Folder = "Zone4_SunkenTemple", Name = "Hyper Prism Temple", MinZ = -1100, MaxZ = -860},
+	{Id = "Zone5", Folder = "Zone5_VoidRift", Name = "Ultraviolet Rift", MinZ = -1340, MaxZ = -1100},
+	{Id = "Zone6", Folder = "Zone6_SingularityVault", Name = "Candy Gold Singularity", MinZ = -1600, MaxZ = -1340},
 }
 GameConfig.ZoneFolderById = {} :: {[string]: string}
 for _, z in GameConfig.Zones do

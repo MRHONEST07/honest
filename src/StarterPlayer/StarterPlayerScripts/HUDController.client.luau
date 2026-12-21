@@ -65,6 +65,39 @@ gui.ResetOnSpawn = false
 gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 gui.Parent = playerGui
 
+local hudRoot = Instance.new("Frame")
+hudRoot.Name = "HudRoot"
+hudRoot.BackgroundTransparency = 1
+hudRoot.BorderSizePixel = 0
+hudRoot.Size = UDim2.fromScale(1, 1)
+hudRoot.Parent = gui
+
+local hudScale = Instance.new("UIScale")
+hudScale.Name = "ResponsiveScale"
+hudScale.Scale = 1
+hudScale.Parent = hudRoot
+
+local function updateHudScale()
+	local cam = workspace.CurrentCamera
+	if not cam then return end
+	local vp = cam.ViewportSize
+	if vp.X <= 1 or vp.Y <= 1 then return end
+	local s = math.clamp(math.min(vp.X / 1280, vp.Y / 720), 0.46, 1.0)
+	hudScale.Scale = s
+	hudRoot.Size = UDim2.fromScale(1 / s, 1 / s)
+end
+local vpConn: RBXScriptConnection? = nil
+local function bindViewportScale()
+	if vpConn then vpConn:Disconnect(); vpConn = nil end
+	local cam = workspace.CurrentCamera
+	if cam then
+		vpConn = cam:GetPropertyChangedSignal("ViewportSize"):Connect(updateHudScale)
+		updateHudScale()
+	end
+end
+workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(bindViewportScale)
+bindViewportScale()
+
 -- ============================================================
 -- 1. TOP HUD BAR & SHIELD PILL
 -- ============================================================
@@ -73,7 +106,7 @@ topBar.Name = "TopBar"
 topBar.Size = UDim2.new(0.96, 0, 0, 56)
 topBar.Position = UDim2.new(0.02, 0, 0, 10)
 topBar.BackgroundTransparency = 1
-topBar.Parent = gui
+topBar.Parent = hudRoot
 
 local currencyPill = Instance.new("Frame")
 currencyPill.Size = UDim2.new(0, 290, 1, 0)
@@ -92,6 +125,7 @@ centerPill.Size = UDim2.new(0, 336, 1, 0)
 centerPill.Position = UDim2.new(0.5, 0, 0, 0)
 centerPill.BackgroundColor3 = C.DARK_BG
 centerPill.BackgroundTransparency = 0.04
+centerPill.Visible = false
 centerPill.Parent = topBar
 UIKit.StyleCard(centerPill, C.OUTLINE, 16)
 
@@ -105,7 +139,8 @@ meteorPill.Size = UDim2.new(0, 326, 0, 28)
 meteorPill.Position = UDim2.new(0.5, 0, 0, 70)
 meteorPill.BackgroundColor3 = C.DARK_BG
 meteorPill.BackgroundTransparency = 0.08
-meteorPill.Parent = gui
+meteorPill.Visible = false
+meteorPill.Parent = hudRoot
 local meteorStroke = Instance.new("UIStroke")
 meteorStroke.Color = C.MAGENTA
 meteorStroke.Thickness = 2
@@ -119,7 +154,7 @@ rightPill.Size = UDim2.new(0, 295, 0, 38)
 rightPill.Position = UDim2.new(0.02, 0, 0, 72)
 rightPill.BackgroundColor3 = C.DARK_BG
 rightPill.BackgroundTransparency = 0.04
-rightPill.Parent = gui
+rightPill.Parent = hudRoot
 UIKit.StyleCard(rightPill, C.OUTLINE, 14)
 
 local shieldStatusLbl = UIKit.MakeLabel(rightPill, "NEWBIE SHIELD: 5:00", UDim2.new(0.66, 0, 0.78, 0), UDim2.new(0.04, 0, 0.11, 0), C.CYAN, {AlignLeft = true})
@@ -129,20 +164,13 @@ homeBtn.MouseButton1Click:Connect(function()
 	ActionRequest:FireServer("TeleportHome")
 end)
 
-local audioMuteBtn = UIKit.MakeButton(gui, "SFX", UDim2.new(0, 52, 0, 38), UDim2.new(0.02, 303, 0, 72), C.DARK_BG, C.EMERALD, C.OUTLINE)
+local audioMuteBtn = UIKit.MakeButton(hudRoot, "SFX", UDim2.new(0, 52, 0, 38), UDim2.new(0.02, 303, 0, 72), C.DARK_BG, C.EMERALD, C.OUTLINE)
 audioMuteBtn.Name = "AudioMuteBtn"
 audioMuteBtn.MouseButton1Click:Connect(function()
 	clientBus:Fire("ToggleMute")
 end)
 
-local whiteboxBtn = UIKit.MakeButton(gui, "WHITEBOX", UDim2.new(0, 88, 0, 38), UDim2.new(0.02, 361, 0, 72), C.CYAN, C.PURE_WHITE, C.OUTLINE)
-whiteboxBtn.Name = "WhiteboxToggleBtn"
-whiteboxBtn.MouseButton1Click:Connect(function()
-	clientBus:Fire("PlaySFX", "UIClick")
-	ActionRequest:FireServer("ToggleWhitebox")
-end)
-
--- Step 0 Whitebox-only Tsunami HUD (hidden in formal Zones 1-6!)
+-- Formal 1600-stud Tsunami-Dealer HUD (always active at top-center!)
 local tsunamiPill = Instance.new("Frame")
 tsunamiPill.Name = "TsunamiWavePill"
 tsunamiPill.AnchorPoint = Vector2.new(0.5, 0)
@@ -150,15 +178,15 @@ tsunamiPill.Size = UDim2.new(0, 380, 0, 56)
 tsunamiPill.Position = UDim2.new(0.5, 0, 0, 10)
 tsunamiPill.BackgroundColor3 = C.DARK_BG
 tsunamiPill.BackgroundTransparency = 0.04
-tsunamiPill.Visible = false
-tsunamiPill.Parent = gui
+tsunamiPill.Visible = true
+tsunamiPill.Parent = hudRoot
 local tsunamiStroke = Instance.new("UIStroke")
 tsunamiStroke.Color = C.CYAN
 tsunamiStroke.Thickness = 2.6
 tsunamiStroke.Parent = tsunamiPill
 Instance.new("UICorner", tsunamiPill).CornerRadius = UDim.new(0, 16)
-local tsunamiTitleLbl = UIKit.MakeLabel(tsunamiPill, "AQUA WAVE IN 08.0s", UDim2.new(0.94, 0, 0.54, 0), UDim2.new(0.03, 0, 0.05, 0), C.CYAN)
-local tsunamiSubLbl = UIKit.MakeLabel(tsunamiPill, "48 stud/s | Step 0 Whitebox", UDim2.new(0.94, 0, 0.36, 0), UDim2.new(0.03, 0, 0.58, 0), C.WHITE, {Bold = false})
+local tsunamiTitleLbl = UIKit.MakeLabel(tsunamiPill, "NEXT: AQUA WAVE IN 18.0s", UDim2.new(0.94, 0, 0.54, 0), UDim2.new(0.03, 0, 0.05, 0), C.CYAN)
+local tsunamiSubLbl = UIKit.MakeLabel(tsunamiPill, "48 stud/s  |  Zones 1-6 Staircase", UDim2.new(0.94, 0, 0.36, 0), UDim2.new(0.03, 0, 0.58, 0), C.WHITE, {Bold = false})
 
 local shelterStatusPill = Instance.new("Frame")
 shelterStatusPill.Name = "ShelterStatusPill"
@@ -167,29 +195,29 @@ shelterStatusPill.Size = UDim2.new(0, 320, 0, 28)
 shelterStatusPill.Position = UDim2.new(0.5, 0, 0, 70)
 shelterStatusPill.BackgroundColor3 = C.DARK_BG
 shelterStatusPill.BackgroundTransparency = 0.08
-shelterStatusPill.Visible = false
-shelterStatusPill.Parent = gui
+shelterStatusPill.Visible = true
+shelterStatusPill.Parent = hudRoot
 local shelterStroke = Instance.new("UIStroke")
 shelterStroke.Color = C.EMERALD
 shelterStroke.Thickness = 2
 shelterStroke.Parent = shelterStatusPill
 Instance.new("UICorner", shelterStatusPill).CornerRadius = UDim.new(0, 12)
-local shelterStatusLbl = UIKit.MakeLabel(shelterStatusPill, "NEWBIE SAFE ZONE", UDim2.new(0.94, 0, 0.84, 0), UDim2.new(0.03, 0, 0.08, 0), C.CYAN)
+local shelterStatusLbl = UIKit.MakeLabel(shelterStatusPill, "NEWBIE SAFE ZONE (Z >= -180)", UDim2.new(0.94, 0, 0.84, 0), UDim2.new(0.03, 0, 0.08, 0), C.CYAN)
 
 local protoTunerBar: Frame? = nil
 if RunService:IsStudio() then
 	local tuner = Instance.new("Frame")
 	tuner.Name = "ProtoTunerBar"
-	tuner.AnchorPoint = Vector2.new(1, 1)
+	tuner.AnchorPoint = Vector2.new(1, 0.5)
 	tuner.Size = UDim2.new(0, 260, 0, 142)
-	tuner.Position = UDim2.new(1, -14, 1, -14)
+	tuner.Position = UDim2.new(1, -14, 0.5, 0)
 	tuner.BackgroundColor3 = C.DARK_BG
 	tuner.BackgroundTransparency = 0.06
-	tuner.Visible = false
-	tuner.Parent = gui
+	tuner.Visible = true
+	tuner.Parent = hudRoot
 	UIKit.StyleCard(tuner, C.GOLD, 14)
 
-	UIKit.MakeLabel(tuner, "STEP 0 WAVE TUNER (STUDIO)", UDim2.new(0.92, 0, 0, 20), UDim2.new(0.04, 0, 0, 6), C.GOLD)
+	UIKit.MakeLabel(tuner, "STUDIO WAVE TUNER", UDim2.new(0.92, 0, 0, 20), UDim2.new(0.04, 0, 0, 6), C.GOLD)
 
 	local bAqua = UIKit.MakeButton(tuner, "AQUA 48", UDim2.new(0.30, 0, 0, 32), UDim2.new(0.04, 0, 0, 30), Color3.fromRGB(0, 185, 225), C.PURE_WHITE, C.OUTLINE, 10)
 	local bVoid = UIKit.MakeButton(tuner, "VOID 74", UDim2.new(0.30, 0, 0, 32), UDim2.new(0.35, 0, 0, 30), Color3.fromRGB(165, 65, 240), C.PURE_WHITE, C.OUTLINE, 10)
@@ -209,8 +237,8 @@ if RunService:IsStudio() then
 		ActionRequest:FireServer("ProtoSetSpeed", speedCycle[speedIdx])
 	end)
 
-	local bBase = UIKit.MakeButton(tuner, "BASE", UDim2.new(0.32, 0, 0, 32), UDim2.new(0.64, 0, 0, 68), C.EMERALD, C.PURE_WHITE, C.OUTLINE, 10)
-	bBase.MouseButton1Click:Connect(function() ActionRequest:FireServer("ToggleWhitebox") end)
+	local bZ6 = UIKit.MakeButton(tuner, "Z6 CHUTE", UDim2.new(0.32, 0, 0, 32), UDim2.new(0.64, 0, 0, 68), C.EMERALD, C.PURE_WHITE, C.OUTLINE, 10)
+	bZ6.MouseButton1Click:Connect(function() ActionRequest:FireServer("ProtoTpZone6") end)
 
 	local bHeat = UIKit.MakeButton(tuner, "BOUNTY +$ (CYCLE / DRONES)", UDim2.new(0.92, 0, 0, 28), UDim2.new(0.04, 0, 0, 106), Color3.fromRGB(235, 58, 92), C.PURE_WHITE, C.OUTLINE, 10)
 	bHeat.MouseButton1Click:Connect(function() ActionRequest:FireServer("ProtoBumpBounty") end)
@@ -226,7 +254,7 @@ bountyCard.Position = UDim2.new(1, -14, 0, 10)
 bountyCard.BackgroundColor3 = C.DARK_BG
 bountyCard.BackgroundTransparency = 0.04
 bountyCard.Visible = false
-bountyCard.Parent = gui
+bountyCard.Parent = hudRoot
 local bountyStroke = Instance.new("UIStroke")
 bountyStroke.Color = C.CYAN
 bountyStroke.Thickness = 2.6
@@ -264,7 +292,7 @@ leftRail.Name = "LeftNavRail"
 leftRail.Size = UDim2.new(0, 128, 0, 360)
 leftRail.Position = UDim2.new(0, 14, 0, 122)
 leftRail.BackgroundTransparency = 1
-leftRail.Parent = gui
+leftRail.Parent = hudRoot
 local railLayout = Instance.new("UIListLayout")
 railLayout.Padding = UDim.new(0, 6)
 railLayout.Parent = leftRail
@@ -288,7 +316,7 @@ modalBackdrop.BackgroundColor3 = C.DARK_BG
 modalBackdrop.BackgroundTransparency = 0.06
 modalBackdrop.Visible = false
 modalBackdrop.ZIndex = 10
-modalBackdrop.Parent = gui
+modalBackdrop.Parent = hudRoot
 UIKit.StyleCard(modalBackdrop, C.CYAN, 18)
 
 local modalSizeConstraint = Instance.new("UISizeConstraint")
@@ -379,7 +407,7 @@ bottomBar.AnchorPoint = Vector2.new(0.5, 1)
 bottomBar.Size = UDim2.new(0, 430, 0, 74)
 bottomBar.Position = UDim2.new(0.5, 0, 1, -12)
 bottomBar.BackgroundTransparency = 1
-bottomBar.Parent = gui
+bottomBar.Parent = hudRoot
 
 local hotLayout = Instance.new("UIListLayout")
 hotLayout.FillDirection = Enum.FillDirection.Horizontal
@@ -430,7 +458,7 @@ fuelFrame.Size = UDim2.new(0, 220, 0, 14)
 fuelFrame.Position = UDim2.new(0.5, 0, 1, -84)
 fuelFrame.BackgroundColor3 = C.DARK_BG
 fuelFrame.Visible = false
-fuelFrame.Parent = gui
+fuelFrame.Parent = hudRoot
 UIKit.StyleCard(fuelFrame, C.CYAN, 7)
 local fuelFill = Instance.new("Frame")
 fuelFill.Size = UDim2.fromScale(1, 1)
@@ -447,7 +475,7 @@ toastStack.Size = UDim2.new(0, 520, 0, 190)
 toastStack.Position = UDim2.new(0.5, 0, 0, 106)
 toastStack.BackgroundTransparency = 1
 toastStack.ZIndex = 20
-toastStack.Parent = gui
+toastStack.Parent = hudRoot
 local toastLayout = Instance.new("UIListLayout")
 toastLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
 toastLayout.Padding = UDim.new(0, 6)
@@ -488,7 +516,7 @@ revealCard.Position = UDim2.new(0.5, 0, 0.34, 0)
 revealCard.BackgroundColor3 = C.DARK_BG
 revealCard.Visible = false
 revealCard.ZIndex = 30
-revealCard.Parent = gui
+revealCard.Parent = hudRoot
 UIKit.StyleCard(revealCard, C.GOLD, 18)
 
 UIKit.MakeLabel(revealCard, "DE-RUST COMPLETE!", UDim2.new(0.92, 0, 0.22, 0), UDim2.new(0.04, 0, 0.06, 0), C.CYAN, {ZIndex = 31})
@@ -503,7 +531,7 @@ rescueCard.Position = UDim2.new(0.5, 0, 0.62, 0)
 rescueCard.BackgroundColor3 = Color3.fromRGB(255, 240, 242)
 rescueCard.Visible = false
 rescueCard.ZIndex = 35
-rescueCard.Parent = gui
+rescueCard.Parent = hudRoot
 UIKit.StyleCard(rescueCard, C.CRIMSON, 16)
 
 UIKit.MakeLabel(rescueCard, "LOOT DROPPED! SAVE IT NOW!", UDim2.new(0.92, 0, 0.26, 0), UDim2.new(0.04, 0, 0.06, 0), C.CRIMSON, {ZIndex = 36})
@@ -537,7 +565,7 @@ local STEP_HINTS = {
 	[3] = "SCANNED! Place on Pedestal #1 & collect Cash!",
 	[4] = "STEP ON THE GREEN PAD in front of Pedestal #1!",
 	[5] = "JOG ON YOUR SPEED TREADMILL (FREE!) or Buy Speed Lv.1!",
-	[6] = "VENTURE NORTH into Pillar Canyon or Raid Rivals!",
+	[6] = "VENTURE NORTH into Candy Canyon or Raid Rivals!",
 }
 
 local function refreshHUD()
@@ -713,9 +741,8 @@ RunService.RenderStepped:Connect(function()
 		end
 	end
 	local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
-	local inWhitebox = root ~= nil and TsunamiConfig.IsInWhiteboxX(root.Position)
 
-	-- Animate Electronic Black Market Bounty Price Tag (both Whitebox & Formal Zones!)
+	-- Animate Electronic Black Market Bounty Price Tag across the entire formal map
 	local bountyAmt = tonumber(bountyState.Bounty) or 0
 	bountyCard.Visible = bountyAmt > 0
 	if bountyAmt > 0 then
@@ -750,19 +777,7 @@ RunService.RenderStepped:Connect(function()
 		end
 	end
 
-	if inWhitebox ~= tsunamiPill.Visible then
-		tsunamiPill.Visible = inWhitebox
-		shelterStatusPill.Visible = inWhitebox
-		centerPill.Visible = not inWhitebox
-		meteorPill.Visible = not inWhitebox
-		if protoTunerBar then
-			protoTunerBar.Visible = inWhitebox
-		end
-		whiteboxBtn.Text = inWhitebox and "EXIT WB" or "WHITEBOX"
-		whiteboxBtn.BackgroundColor3 = inWhitebox and C.GOLD or C.CYAN
-	end
-
-	if inWhitebox and root and (now - lastTsunamiHudUpdate) >= 0.1 then
+	if root and (now - lastTsunamiHudUpdate) >= 0.1 then
 		lastTsunamiHudUpdate = now
 		local st = tsunamiState
 		local sNow = workspace:GetServerTimeNow()
@@ -781,7 +796,7 @@ RunService.RenderStepped:Connect(function()
 				local dist = root.Position.Z - waveZ
 				if waveZ > (st.EndZ or TsunamiConfig.Track.EndZ) then
 					tsunamiTitleLbl.Text = string.format("%s DISSIPATING", tier.Name)
-					tsunamiSubLbl.Text = "Fresh eggs dealt across all 5 segments!"
+					tsunamiSubLbl.Text = "Fresh eggs dealt across all 6 zones!"
 				elseif dist >= 0 then
 					tsunamiTitleLbl.Text = string.format("%s ACTIVE! %.0fm AWAY", tier.Name, dist)
 					tsunamiSubLbl.Text = string.format("%d stud/s  |  Sweeping & Dealing Eggs!", tier.Speed)
@@ -792,17 +807,26 @@ RunService.RenderStepped:Connect(function()
 			else
 				local rem = math.max(0, (st.NextWaveAt or sNow) - sNow)
 				tsunamiTitleLbl.Text = string.format("NEXT: %s IN %.1fs", tier.Name, rem)
-				tsunamiSubLbl.Text = string.format("%d stud/s  |  600m Whitebox Prototype", tier.Speed)
+				local step = state.OnboardingStep or 1
+				if step < 7 and STEP_HINTS[step] then
+					tsunamiSubLbl.Text = STEP_HINTS[step]
+				else
+					tsunamiSubLbl.Text = string.format("%d stud/s  |  Zones 1-6 Staircase", tier.Speed)
+				end
 			end
 		end
 
 		local shelter = TsunamiConfig.FindContainingShelter(root.Position)
-		if shelter then
-			shelterStatusLbl.Text = "✓ " .. shelter.Label .. " SAFE (+3.5m)"
+		if root:GetAttribute("InReturnChute") == true then
+			shelterStatusLbl.Text = ">>> EXPRESS RETURN CHUTE >>>"
+			shelterStatusLbl.TextColor3 = C.GOLD
+			shelterStroke.Color = C.GOLD
+		elseif shelter then
+			shelterStatusLbl.Text = "✓ " .. shelter.Label .. " (+3.5m)"
 			shelterStatusLbl.TextColor3 = C.EMERALD
 			shelterStroke.Color = C.EMERALD
 		elseif root.Position.Z >= TsunamiConfig.Track.EndZ then
-			shelterStatusLbl.Text = "NEWBIE SAFE ZONE (Z >= -70)"
+			shelterStatusLbl.Text = "NEWBIE SAFE ZONE (Z >= -180)"
 			shelterStatusLbl.TextColor3 = C.CYAN
 			shelterStroke.Color = C.CYAN
 		else

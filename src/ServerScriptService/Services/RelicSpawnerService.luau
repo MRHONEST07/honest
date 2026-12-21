@@ -410,60 +410,12 @@ function RelicSpawnerService.SpawnDroppedRelic(pos: Vector3, item: {Uid: string,
 end
 
 local ZONE_DISPLAY_LABELS: {[string]: string} = {
-	Zone2 = "Canyon",
-	Zone3 = "Sky Bridges",
-	Zone4 = "Sunken Temple",
-	Zone5 = "Void Rift",
-	Zone6 = "Vault",
-}
-
-local Z3_UPDRAFTS: {Vector3} = {
-	Vector3.new(0, -27, -1070),
-	Vector3.new(0, -27, -1450),
-	Vector3.new(-74, -27, -1180),
-	Vector3.new(74, -27, -1180),
-	Vector3.new(-74, -27, -1340),
-	Vector3.new(74, -27, -1340),
-}
-
-local Z3_LANDMARKS: {Vector3} = {
-	-- 4 Waterfall Pools
-	Vector3.new(-192, -27.5, -1110),
-	Vector3.new(192, -27.5, -1110),
-	Vector3.new(-192, -27.5, -1390),
-	Vector3.new(192, -27.5, -1390),
-	-- 2 Ruined Arches
-	Vector3.new(0, -27.2, -1052),
-	Vector3.new(0, -27.2, -1468),
-}
-
-local Z4_LANDMARKS: {Vector3} = {
-	Vector3.new(0, 2.0, -1844),
-}
-
-local Z5_UPDRAFTS: {Vector3} = {
-	Vector3.new(-90, -30, -2315),
-	Vector3.new(90, -30, -2315),
-	Vector3.new(-92, -30, -2495),
-	Vector3.new(92, -30, -2495),
-	Vector3.new(-245, -30, -2510),
-	Vector3.new(245, -30, -2510),
-	Vector3.new(-92, -30, -2745),
-	Vector3.new(92, -30, -2745),
-}
-
-local Z5_ABYSS_LANDMARKS: {Vector3} = {
-	Vector3.new(-95, -31.0, -2385),
-	Vector3.new(95, -31.0, -2385),
-	Vector3.new(-95, -31.0, -2565),
-	Vector3.new(95, -31.0, -2565),
-}
-
-local Z6_PAVILIONS: {Vector3} = {
-	Vector3.new(-148, 22.2, -3062),
-	Vector3.new(-148, 22.2, -3178),
-	Vector3.new(148, 22.2, -3062),
-	Vector3.new(148, 22.2, -3178),
+	Zone1 = "Sunny Park",
+	Zone2 = "Candy Canyon",
+	Zone3 = "Aqua Skyway",
+	Zone4 = "Prism Temple",
+	Zone5 = "Ultra Rift",
+	Zone6 = "Singularity",
 }
 
 local function isAwayFromPoints(pt: Vector3, avoid: {Vector3}, minDist: number): boolean
@@ -490,123 +442,37 @@ local function isClearGroundPoint(pt: Vector3): boolean
 	return true
 end
 
-local function randomPointForZone(zone: string, meteorMode: boolean?): Vector3
-	if zone == "Zone1" then
-		for _ = 1, 6 do
-			local pt = Vector3.new(math.random(-280, 280), 0.5, math.random(-360, -52))
-			if isClearGroundPoint(pt) then return pt end
+local function getSegmentForZone(zoneId: string): TsunamiConfig.SegmentDef
+	for _, seg in TsunamiConfig.Segments do
+		if seg.ZoneId == zoneId then
+			return seg
 		end
-		return Vector3.new(math.random(-40, 40), 0.5, math.random(-350, -60))
-	elseif zone == "Zone2" then
-		for _ = 1, 6 do
-			local pt = Vector3.new(math.random(-250, 250), 0.2, math.random(-920, -420))
-			if isClearGroundPoint(pt) then return pt end
-		end
-		return Vector3.new(math.random(-50, 50), 0.2, math.random(-860, -460))
-	elseif zone == "Zone3" then
-		-- Redesigned Zone 3: 50% high bridges/hub (75% for meteors), 50% Sunken Riverbed (25% for meteors)
-		local highRoll = meteorMode and (math.random() < 0.75) or (math.random() < 0.50)
-		if highRoll then
-			for _ = 1, 8 do
-				local pt: Vector3
-				if math.random() < 0.62 then
-					local bx = (math.random() < 0.5) and -110 or 110
-					pt = Vector3.new(bx + math.random(-10, 10), 14.0, math.random(-1490, -1030))
-				elseif math.random() < 0.6 then
-					local ang = math.random() * math.pi * 2
-					local rad = math.random(14, 34)
-					pt = Vector3.new(math.cos(ang) * rad, 14.0, -1260 + math.sin(ang) * rad)
-				else
-					pt = Vector3.new(math.random(-82, 82), 14.0, -1260 + math.random(-9, 9))
-				end
-				if isAwayFromPoints(pt, {Vector3.new(0, 14.0, -1260)}, 13) and isClearGroundPoint(pt) then
-					return pt
-				end
-			end
-			return Vector3.new(-110, 14.0, -1180)
-		else
-			for _ = 1, 12 do
-				local pt: Vector3
-				if math.random() < 0.52 then
-					-- Causeway & Ruined Arches
-					pt = Vector3.new(math.random(-46, 46), -27.2, math.random(-1470, -1045))
-				else
-					-- Outer Sandbars & Crystal Shoals
-					local side = (math.random() < 0.5) and -1 or 1
-					pt = Vector3.new(side * math.random(62, 202), -27.8, math.random(-1465, -1055))
-				end
-				if isAwayFromPoints(pt, {Vector3.new(0, -27.2, -1260)}, 34)
-					and isAwayFromPoints(pt, Z3_UPDRAFTS, 18)
-					and isClearGroundPoint(pt) then
-					return pt
-				end
-			end
-			return Vector3.new(-16, -27.2, -1150)
-		end
-	elseif zone == "Zone4" then
-		-- Brand-new solid Sunken Crystal Temple (Z=-1560..-2160, ground Y=0.0, central Dais TopY=2.0)
-		for _ = 1, 8 do
-			local x = math.random(-225, 225)
-			local z = math.random(-2110, -1610)
-			local distCenter = math.sqrt(x * x + (z + 1860) * (z + 1860))
-			local y = distCenter <= 44 and 2.0 or 0.0
-			local pt = Vector3.new(x, y, z)
-			if isClearGroundPoint(pt) then return pt end
-		end
-		return Vector3.new(0, 0.0, -1680)
-	elseif zone == "Zone5" then
-		-- Zone 5 Void Rift: 7 Floating Amethyst Islands (Y=10.0), bridges (Y=10.0) & lower Abyss Rift Floor (Y=-31.0)
-		local islands = {
-			Vector3.new(0, 10.0, -2285), Vector3.new(-165, 10.0, -2410), Vector3.new(165, 10.0, -2410),
-			Vector3.new(0, 10.0, -2470), Vector3.new(-155, 10.0, -2615), Vector3.new(155, 10.0, -2615),
-			Vector3.new(0, 10.0, -2715),
-		}
-		if meteorMode then
-			local c = islands[math.random(1, #islands)]
-			local ang = math.random() * math.pi * 2
-			local rad = math.random(14, 42)
-			return Vector3.new(c.X + math.cos(ang) * rad, 10.0, c.Z + math.sin(ang) * rad)
-		end
-		local r = math.random()
-		if r < 0.62 then
-			for _ = 1, 6 do
-				local c = islands[math.random(1, #islands)]
-				local ang = math.random() * math.pi * 2
-				local rad = math.random(14, 42)
-				local pt = Vector3.new(c.X + math.cos(ang) * rad, 10.0, c.Z + math.sin(ang) * rad)
-				if isClearGroundPoint(pt) then return pt end
-			end
-			return Vector3.new(0, 10.0, -2470)
-		elseif r < 0.75 then
-			-- Connecting bridges & new West/East Wing Entry Bridges
-			local bRoll = math.random(1, 3)
-			if bRoll == 1 then
-				return Vector3.new(-165 + math.random(-8, 8), 10.0, math.random(-2340, -2240))
-			elseif bRoll == 2 then
-				return Vector3.new(165 + math.random(-8, 8), 10.0, math.random(-2340, -2240))
-			else
-				return Vector3.new(math.random(-9, 9), 10.0, math.random(-2680, -2320))
-			end
-		else
-			-- Lower Abyss Rift Floor (Y=-31.0)
-			for _ = 1, 10 do
-				local pt = Vector3.new(math.random(-240, 240), -31.0, math.random(-2730, -2295))
-				if isAwayFromPoints(pt, Z5_UPDRAFTS, 22) and isClearGroundPoint(pt) then
-					return pt
-				end
-			end
-			return Vector3.new(-135, -31.0, -2440)
-		end
-	else
-		-- Zone 6 Singularity Vault Sanctuary Deck (-2780..-3400, Center Z=-3120, top Y=22.0)
-		for _ = 1, 6 do
-			local ang = math.random() * math.pi * 2
-			local rad = math.random(76, 175)
-			local pt = Vector3.new(math.cos(ang) * rad, 22.0, -3120 + math.sin(ang) * rad)
-			if isClearGroundPoint(pt) then return pt end
-		end
-		return Vector3.new(0, 22.0, -2965)
 	end
+	return TsunamiConfig.Segments[1]
+end
+
+local function randomPointInSegment(seg: TsunamiConfig.SegmentDef, avoid: {Vector3}?, margin: number?): Vector3
+	local pad = margin or 6
+	local minX = TsunamiConfig.Track.CenterX - TsunamiConfig.Track.HalfWidth + 12
+	local maxX = TsunamiConfig.Track.CenterX + TsunamiConfig.Track.HalfWidth - 12
+	local minZ = math.min(seg.MinZ, seg.MaxZ)
+	local maxZ = math.max(seg.MinZ, seg.MaxZ)
+	for _ = 1, 24 do
+		local pt = Vector3.new(math.random(minX, maxX), seg.FloorY, math.random(minZ, maxZ))
+		if not TsunamiConfig.IsNearAnyShelterFootprint(pt, pad)
+			and (not avoid or isAwayFromPoints(pt, avoid, 12))
+			and isClearGroundPoint(pt)
+		then
+			return pt
+		end
+	end
+	local fallbackX = (math.random() < 0.5) and (TsunamiConfig.Track.CenterX - 36) or (TsunamiConfig.Track.CenterX + 36)
+	return Vector3.new(fallbackX, seg.FloorY, math.floor((minZ + maxZ) * 0.5))
+end
+
+local function randomPointForZone(zone: string, _meteorMode: boolean?): Vector3
+	local seg = getSegmentForZone(zone)
+	return randomPointInSegment(seg, nil, 6)
 end
 
 function RelicSpawnerService.SpawnMeteorDrops(onStrike: ((Vector3) -> ())?): (number, {string})
@@ -639,15 +505,6 @@ function RelicSpawnerService.SpawnMeteorDrops(onStrike: ((Vector3) -> ())?): (nu
 	end
 	return #targetZones, labels
 end
-
-local ZONE_CAPS: {[string]: number} = {
-	Zone1 = 26,
-	Zone2 = 30,
-	Zone3 = 28,
-	Zone4 = 22,
-	Zone5 = 24,
-	Zone6 = 22,
-}
 
 local STARTER_POOL = {"r_cyber_egg", "r_sky_bunny", "r_gold_duck", "r_aqua_sword", "r_mint_ufo", "r_rift_spark"}
 
@@ -691,132 +548,16 @@ function RelicSpawnerService.EnsureStarterRelics()
 	end
 end
 
-function RelicSpawnerService.RefillAllZones()
-	ensureFolders()
-	RelicSpawnerService.EnsureStarterRelics()
-	local counts = {Zone1 = 0, Zone2 = 0, Zone3 = 0, Zone4 = 0, Zone5 = 0, Zone6 = 0}
-	for _, child in runtimeRelics:GetChildren() do
-		if not child:GetAttribute("IsStarter") and child:GetAttribute("Dropped") ~= true then
-			local z = child:GetAttribute("Zone")
-			if typeof(z) == "string" and counts[z] ~= nil then
-				counts[z] += 1
-			end
-		end
-	end
-	local world = workspace:FindFirstChild("World")
-
-	local function hasRelicNear(target: Vector3, maxDist: number): boolean
-		for _, child in runtimeRelics:GetChildren() do
-			if child:GetAttribute("Dropped") ~= true and child:IsA("Model") then
-				local p = child:GetPivot().Position
-				if (p - target).Magnitude <= maxDist then
-					return true
-				end
-			end
-		end
-		return false
-	end
-
-	local function ensureLandmark(zone: string, pos: Vector3, luckBoost: number)
-		local folderName = GameConfig.ZoneFolderById[zone]
-		if not world or not folderName or not world:FindFirstChild(folderName) then return end
-		if not hasRelicNear(pos, 10) then
-			local def, muts = RelicSpawnerService.RollRelicForZone(zone, luckBoost, false)
-			RelicSpawnerService.SpawnWorldRelic(zone, pos, {
-				ForcedDef = def,
-				ForcedMutations = muts,
-			})
-			counts[zone] += 1
-		end
-	end
-
-	-- 1) Guaranteed Landmark Spawns FIRST so caps are respected cleanly!
-	for _, pos in Z3_LANDMARKS do
-		ensureLandmark("Zone3", pos, 1.35)
-	end
-	for _, pos in Z4_LANDMARKS do
-		ensureLandmark("Zone4", pos, 1.6)
-	end
-	for _, pos in Z5_ABYSS_LANDMARKS do
-		ensureLandmark("Zone5", pos, 1.35)
-	end
-	ensureLandmark("Zone6", Vector3.new(0, 28.5, -3098), 2.5)
-	for _, side in {-1, 1} do
-		ensureLandmark("Zone6", Vector3.new(side * 108, 30.8, -3132), 1.5)
-	end
-	for _, pos in Z6_PAVILIONS do
-		ensureLandmark("Zone6", pos, 1.4)
-	end
-
-	-- 2) Top up remaining zone slots with weighted random spawns
-	for zone, cap in ZONE_CAPS do
-		local folderName = GameConfig.ZoneFolderById[zone]
-		if not world or not folderName or not world:FindFirstChild(folderName) then
-			continue
-		end
-		while counts[zone] < cap do
-			RelicSpawnerService.SpawnWorldRelic(zone, randomPointForZone(zone, false))
-			counts[zone] += 1
-		end
-	end
-end
-
-function RelicSpawnerService.RestockAllZonesForNewDay(): number
-	table.clear(starterRestockTokens)
-	-- Clear uncollected daytime spawns while preserving player-dropped relics still in their rescue window!
-	for _, child in runtimeRelics:GetChildren() do
-		if child:GetAttribute("Dropped") ~= true then
-			child:Destroy()
-		end
-	end
-	RelicSpawnerService.RefillAllZones()
-	return #runtimeRelics:GetChildren()
-end
-
-function RelicSpawnerService.EnsureWhiteboxSafeRelics()
-	ensureFolders()
-	if not runtimeRelics then return end
-	local world = workspace:FindFirstChild("World")
-	if not world or not world:FindFirstChild("TsunamiWhiteboxPrototype") then return end
-
-	for _, spot in TsunamiConfig.SafeSideSpots do
-		local found = false
-		for _, child in runtimeRelics:GetChildren() do
-			if child:GetAttribute("IsWhiteboxRelic") == true
-				and child:GetAttribute("WhiteboxSegment") == 0
-				and child:GetAttribute("Dropped") ~= true
-				and child:IsA("Model")
-			then
-				local p = child:GetPivot().Position
-				if (Vector3.new(p.X - spot.X, 0, p.Z - spot.Z)).Magnitude < 8 then
-					found = true
-					break
-				end
-			end
-		end
-		if not found then
-			local def, muts = RelicSpawnerService.RollRelicForZone("Zone1", 1.0, false)
-			local m = RelicSpawnerService.SpawnWorldRelic("Zone1", spot, {
-				ForcedDef = def,
-				ForcedMutations = muts,
-			})
-			m:SetAttribute("IsWhiteboxRelic", true)
-			m:SetAttribute("WhiteboxSegment", 0)
-			m:SetAttribute("WaveType", "Safe")
-		end
-	end
-end
-
-function RelicSpawnerService.DealWhiteboxSegment(segIndex: number, waveType: string, onMeteorStrike: ((Vector3) -> ())?): number
+function RelicSpawnerService.DealZoneSegment(segIndex: number, waveType: string, onMeteorStrike: ((Vector3) -> ())?): number
 	ensureFolders()
 	if not runtimeRelics then return 0 end
 	local seg = TsunamiConfig.Segments[segIndex]
 	if not seg then return 0 end
 
-	-- 1. Sweep uncollected non-dropped relics belonging to this segment
+	-- 1. Sweep uncollected non-dropped, non-starter relics belonging to this segment
 	for _, child in runtimeRelics:GetChildren() do
-		if child:GetAttribute("IsWhiteboxRelic") == true
-			and child:GetAttribute("WhiteboxSegment") == segIndex
+		if child:GetAttribute("SegmentIndex") == segIndex
+			and child:GetAttribute("IsStarter") ~= true
 			and child:GetAttribute("Dropped") ~= true
 		then
 			child:Destroy()
@@ -837,40 +578,23 @@ function RelicSpawnerService.DealWhiteboxSegment(segIndex: number, waveType: str
 	end
 
 	local placed: {Vector3} = {}
-	local minX = TsunamiConfig.Track.CenterX - TsunamiConfig.Track.HalfWidth + 10
-	local maxX = TsunamiConfig.Track.CenterX + TsunamiConfig.Track.HalfWidth - 10
-	local minZ = math.min(seg.MinZ, seg.MaxZ)
-	local maxZ = math.max(seg.MinZ, seg.MaxZ)
-
-	local function pickClearSpot(margin: number): Vector3
-		for _ = 1, 24 do
-			local pt = Vector3.new(math.random(minX, maxX), seg.FloorY, math.random(minZ, maxZ))
-			if not TsunamiConfig.IsNearAnyShelterFootprint(pt, margin) and isAwayFromPoints(pt, placed, 12) then
-				return pt
-			end
-		end
-		local fallbackX = (math.random() < 0.5) and (TsunamiConfig.Track.CenterX - 42) or (TsunamiConfig.Track.CenterX + 42)
-		return Vector3.new(fallbackX, seg.FloorY, math.floor((minZ + maxZ) * 0.5))
-	end
-
 	local spawned = 0
 	for _ = 1, seg.Count do
-		local pt = pickClearSpot(6)
+		local pt = randomPointInSegment(seg, placed, 6)
 		table.insert(placed, pt)
 		local def, muts = RelicSpawnerService.RollRelicForZone(poolZone, luck, highMut)
 		local m = RelicSpawnerService.SpawnWorldRelic(poolZone, pt, {
 			ForcedDef = def,
 			ForcedMutations = muts,
 		})
-		m:SetAttribute("IsWhiteboxRelic", true)
-		m:SetAttribute("WhiteboxSegment", segIndex)
+		m:SetAttribute("SegmentIndex", segIndex)
 		m:SetAttribute("WaveType", waveType)
 		spawned += 1
 	end
 
 	-- 3. Gold Meteor Wave: spawn 1 bonus Meteor Egg on Meteor segments
 	if waveType == "Gold" and seg.GoldMeteorPool then
-		local mPos = pickClearSpot(7)
+		local mPos = randomPointInSegment(seg, placed, 7)
 		table.insert(placed, mPos)
 		local mDef, mMuts = RelicSpawnerService.RollRelicForZone(seg.GoldMeteorPool, 2.0, true)
 		if onMeteorStrike then
@@ -883,8 +607,7 @@ function RelicSpawnerService.DealWhiteboxSegment(segIndex: number, waveType: str
 			DespawnSeconds = 90,
 			IsMeteorDrop = true,
 		})
-		m:SetAttribute("IsWhiteboxRelic", true)
-		m:SetAttribute("WhiteboxSegment", segIndex)
+		m:SetAttribute("SegmentIndex", segIndex)
 		m:SetAttribute("WaveType", "Gold")
 		spawned += 1
 	end
@@ -892,16 +615,24 @@ function RelicSpawnerService.DealWhiteboxSegment(segIndex: number, waveType: str
 	return spawned
 end
 
-function RelicSpawnerService.InitWhiteboxPrototype()
+function RelicSpawnerService.RefillAllZones()
 	ensureFolders()
-	local world = workspace:FindFirstChild("World")
-	if not world or not world:FindFirstChild("TsunamiWhiteboxPrototype") then
-		return
-	end
-	RelicSpawnerService.EnsureWhiteboxSafeRelics()
+	RelicSpawnerService.EnsureStarterRelics()
 	for segIndex = 1, #TsunamiConfig.Segments do
-		RelicSpawnerService.DealWhiteboxSegment(segIndex, "Aqua", nil)
+		RelicSpawnerService.DealZoneSegment(segIndex, "Aqua", nil)
 	end
+end
+
+function RelicSpawnerService.RestockAllZonesForNewDay(): number
+	table.clear(starterRestockTokens)
+	-- Clear uncollected spawns while preserving player-dropped relics still in their rescue window!
+	for _, child in runtimeRelics:GetChildren() do
+		if child:GetAttribute("Dropped") ~= true then
+			child:Destroy()
+		end
+	end
+	RelicSpawnerService.RefillAllZones()
+	return #runtimeRelics:GetChildren()
 end
 
 function RelicSpawnerService.Start()
@@ -909,9 +640,8 @@ function RelicSpawnerService.Start()
 	runtimeRelics = world:WaitForChild("RuntimeRelics") :: Folder
 	relicTemplates = RS:WaitForChild("AssetModels"):WaitForChild("Relics") :: Folder
 
-	-- One-time steal per day: spawn initial Day 1 batch now; subsequent refreshes happen ONLY at Nighttime!
+	-- Initial 68-egg formal staircase stock (12 safe starter pads + 56 wave-dealt corridor eggs)
 	RelicSpawnerService.RestockAllZonesForNewDay()
-	RelicSpawnerService.InitWhiteboxPrototype()
 end
 
 return RelicSpawnerService

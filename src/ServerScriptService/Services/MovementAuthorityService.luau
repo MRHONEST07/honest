@@ -20,6 +20,7 @@ local lastLaunchPadAt: {[number]: number} = {}
 local launchGraceUntil: {[number]: number} = {}
 local overdriveUntil: {[number]: number} = {}
 local overdriveCooldownUntil: {[number]: number} = {}
+local chuteRideUntil: {[number]: number} = {}
 local protoSpeedOverride: {[number]: number} = {}
 
 function MovementAuthorityService.SetPrototypeSpeedOverride(player: Player, speedLevel: number?)
@@ -56,11 +57,7 @@ function MovementAuthorityService.ComputeAuthorizedSpeed(player: Player): number
 	if RunService:IsStudio() then
 		local ov = protoSpeedOverride[player.UserId]
 		if ov ~= nil then
-			local char = player.Character
-			local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
-			if root and TsunamiConfig.IsInWhiteboxX(root.Position) then
-				speedLv = ov
-			end
+			speedLv = ov
 		end
 	end
 	local baseSpeed = UpgradeConfig.GetBaseWalkSpeed(speedLv, meta.IsSprinting)
@@ -189,9 +186,37 @@ function MovementAuthorityService.SetJetpack(player: Player, isJetpacking: boole
 	meta.IsJetpacking = isJetpacking and (jpLv >= 1)
 end
 
+local function wireReturnChute()
+	local world = workspace:FindFirstChild("World")
+	local z6 = world and world:FindFirstChild("Zone6_SingularityVault")
+	local layout = z6 and z6:FindFirstChild("Layout")
+	local chute = layout and layout:FindFirstChild("ReturnChute")
+	local trigger = chute and chute:FindFirstChild("ChuteLaunchTrigger")
+	if not trigger or not trigger:IsA("BasePart") then return end
+
+	trigger.Touched:Connect(function(hit)
+		local char = hit.Parent
+		local player = char and Players:GetPlayerFromCharacter(char)
+		if not player then return end
+		local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if not root then return end
+		local now = workspace:GetServerTimeNow()
+		if now < (chuteRideUntil[player.UserId] or 0) then return end
+		local pos = root.Position
+		if pos.Z > -1440 or pos.X < 95 or pos.Y < 36 then return end
+
+		chuteRideUntil[player.UserId] = now + TsunamiConfig.Chute.RideDurationCap
+		MovementAuthorityService.GrantLaunchGrace(player, TsunamiConfig.Chute.RideDurationCap)
+		root:SetAttribute("InReturnChute", true)
+		DataProfileService.FireVFX(player, "ReturnChuteStart", pos)
+		DataProfileService.Notify(player, "ZONE 6 EXPRESS CHUTE! Hold tight — incoming exit ambush zone!", "Info", 3.2)
+	end)
+end
+
 function MovementAuthorityService.Start()
 	wireJumpPads()
 	wireOverdriveGates()
+	wireReturnChute()
 
 	Players.PlayerRemoving:Connect(function(player)
 		lastValidPos[player.UserId] = nil
@@ -200,6 +225,7 @@ function MovementAuthorityService.Start()
 		launchGraceUntil[player.UserId] = nil
 		overdriveUntil[player.UserId] = nil
 		overdriveCooldownUntil[player.UserId] = nil
+		chuteRideUntil[player.UserId] = nil
 		protoSpeedOverride[player.UserId] = nil
 	end)
 
@@ -247,17 +273,37 @@ function MovementAuthorityService.Start()
 				end
 			end
 
-			-- 4. Keep players safely out of void (Y < -45) and enforce corridor Z >= WorldMinZ (-3380)
-			local minZ = GameConfig.WorldMinZ or -3380
+			-- 4. Track active Return Chute rides & prevent reverse entry
+			local curRideEnd = chuteRideUntil[player.UserId] or 0
+			local isRidingChute = now < curRideEnd
+			if isRidingChute and cur.Z >= -56 then
+				chuteRideUntil[player.UserId] = 0
+				isRidingChute = false
+				root:SetAttribute("InReturnChute", false)
+			elseif not isRidingChute and root:GetAttribute("InReturnChute") == true then
+				root:SetAttribute("InReturnChute", false)
+			end
+			if not isRidingChute and TsunamiConfig.IsInChuteVolume(cur) then
+				local ejectPos = (cur.Z > -110)
+					and Vector3.new(TsunamiConfig.Chute.CenterX, 3.5, TsunamiConfig.Chute.LandingPos.Z)
+					or Vector3.new(98, TsunamiConfig.GetFloorYAtZ(cur.Z) + 4, cur.Z)
+				root.CFrame = CFrame.new(ejectPos)
+				root.AssemblyLinearVelocity = Vector3.zero
+				DataProfileService.Notify(player, "ONE-WAY CHUTE! Enter from Zone 6 Summit!", "Warning", 2.8)
+				cur = ejectPos
+			end
+
+			-- 5. Keep players safely out of void (Y < -45) and enforce corridor Z >= WorldMinZ (-1600)
+			local minZ = GameConfig.WorldMinZ or -1600
 			if cur.Y < -45 then
-				local safePos = TsunamiConfig.IsInWhiteboxX(cur)
-					and TsunamiConfig.Track.SpawnPos
-					or Vector3.new(math.clamp(cur.X, -290, 290), 8, math.clamp(cur.Z, minZ, 40))
+				local clampedZ = math.clamp(cur.Z, minZ, 40)
+				local clampedX = (clampedZ < -180) and math.clamp(cur.X, -100, 100) or math.clamp(cur.X, -290, 290)
+				local safePos = Vector3.new(clampedX, TsunamiConfig.GetFloorYAtZ(clampedZ) + 4, clampedZ)
 				root.CFrame = CFrame.new(safePos)
 				root.AssemblyLinearVelocity = Vector3.zero
 				cur = safePos
 			elseif cur.Z < minZ then
-				local safePos = Vector3.new(math.clamp(cur.X, -290, 290), math.max(cur.Y, 6), minZ)
+				local safePos = Vector3.new(math.clamp(cur.X, -100, 100), TsunamiConfig.GetFloorYAtZ(minZ) + 4, minZ)
 				root.CFrame = CFrame.new(safePos)
 				root.AssemblyLinearVelocity = Vector3.zero
 				cur = safePos

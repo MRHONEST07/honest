@@ -184,19 +184,6 @@ local actionHandlers: {[string]: (Player) -> ()} = {
 	LaunderBounty = function(player: Player)
 		BountyService.HandleLaunderRequest(player)
 	end,
-	ToggleWhitebox = function(player: Player)
-		local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
-		if root and TsunamiConfig.IsInWhiteboxX(root.Position) then
-			MovementAuthorityService.SetPrototypeSpeedOverride(player, nil)
-			BaseService.TeleportToOwnBase(player)
-		elseif root then
-			local spawnPos = TsunamiConfig.Track.SpawnPos
-			MovementAuthorityService.AllowTeleport(player, spawnPos)
-			root.CFrame = CFrame.lookAt(spawnPos, spawnPos + Vector3.new(0, 0, -40))
-			root.AssemblyLinearVelocity = Vector3.zero
-			DataProfileService.Notify(player, "Entered Step 0 Tsunami Whitebox! Watch the wave countdown!", "Info", 3.5)
-		end
-	end,
 }
 
 local actionRe = RS.Remotes:WaitForChild("ActionRequest") :: RemoteEvent
@@ -219,12 +206,24 @@ actionRe.OnServerEvent:Connect(function(player: Player, action: any, payload: an
 			if payload == nil then
 				MovementAuthorityService.SetPrototypeSpeedOverride(player, nil)
 				local speed = MovementAuthorityService.ComputeAuthorizedSpeed(player)
-				DataProfileService.Notify(player, string.format("Whitebox Speed: REAL (WalkSpeed %.1f)", speed), "Info", 2.5)
+				DataProfileService.Notify(player, string.format("Studio Speed: REAL (WalkSpeed %.1f)", speed), "Info", 2.5)
 			elseif isFiniteNumber(payload) then
 				local lv = math.clamp(math.floor(payload), 0, 40)
 				MovementAuthorityService.SetPrototypeSpeedOverride(player, lv)
 				local sprintSpd = UpgradeConfig.GetBaseWalkSpeed(lv, true)
-				DataProfileService.Notify(player, string.format("Whitebox Speed: Lv.%d (Sprint %.1f stud/s)", lv, sprintSpd), "Info", 2.5)
+				DataProfileService.Notify(player, string.format("Studio Speed: Lv.%d (Sprint %.1f stud/s)", lv, sprintSpd), "Info", 2.5)
+			end
+		end
+		return
+	elseif action == "ProtoTpZone6" then
+		if RunService:IsStudio() then
+			local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+			if root then
+				local dest = Vector3.new(45, 46, -1465)
+				MovementAuthorityService.AllowTeleport(player, dest)
+				root.CFrame = CFrame.lookAt(dest, Vector3.new(126, 46, -1472))
+				root.AssemblyLinearVelocity = Vector3.zero
+				DataProfileService.Notify(player, "Teleported to Zone 6 Summit (Return Chute East!)", "Info", 3.0)
 			end
 		end
 		return
@@ -283,15 +282,7 @@ local function onPlayerReady(player: Player)
 		if not char.Parent or not player.Parent then return end
 		BaseService.SetCharacterCollisionGroup(player, baseIdx)
 		BaseService.UpdateCharacterTitle(player)
-		if player:GetAttribute("RespawnInWhitebox") == true then
-			player:SetAttribute("RespawnInWhitebox", false)
-			local wbSpawn = TsunamiConfig.Track.SpawnPos
-			MovementAuthorityService.AllowTeleport(player, wbSpawn)
-			root.CFrame = CFrame.lookAt(wbSpawn, wbSpawn + Vector3.new(0, 0, -40))
-			root.AssemblyLinearVelocity = Vector3.zero
-		else
-			BaseService.TeleportToOwnBase(player)
-		end
+		BaseService.TeleportToOwnBase(player)
 		CarryAndHatchService.RefreshOverheadVisuals(player)
 		MovementAuthorityService.ApplyAuthorizedStats(player)
 	end
