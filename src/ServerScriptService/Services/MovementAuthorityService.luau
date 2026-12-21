@@ -7,6 +7,7 @@ local RS = game:GetService("ReplicatedStorage")
 
 local GameConfig = require(RS.Config.GameConfig)
 local UpgradeConfig = require(RS.Config.UpgradeConfig)
+local TsunamiConfig = require(RS.Config.TsunamiConfig)
 local DataProfileService = require(script.Parent.DataProfileService)
 
 local MovementAuthorityService = {}
@@ -19,6 +20,19 @@ local lastLaunchPadAt: {[number]: number} = {}
 local launchGraceUntil: {[number]: number} = {}
 local overdriveUntil: {[number]: number} = {}
 local overdriveCooldownUntil: {[number]: number} = {}
+local protoSpeedOverride: {[number]: number} = {}
+
+function MovementAuthorityService.SetPrototypeSpeedOverride(player: Player, speedLevel: number?)
+	if not RunService:IsStudio() then
+		return
+	end
+	if speedLevel == nil then
+		protoSpeedOverride[player.UserId] = nil
+	else
+		protoSpeedOverride[player.UserId] = math.clamp(math.floor(speedLevel), 0, 40)
+	end
+	MovementAuthorityService.ApplyAuthorizedStats(player)
+end
 
 function MovementAuthorityService.SetCarryPenaltyProvider(fn: (Player) -> number)
 	carryPenaltyProvider = fn
@@ -39,6 +53,16 @@ function MovementAuthorityService.ComputeAuthorizedSpeed(player: Player): number
 	end
 
 	local speedLv = prof.Upgrades.Speed or 0
+	if RunService:IsStudio() then
+		local ov = protoSpeedOverride[player.UserId]
+		if ov ~= nil then
+			local char = player.Character
+			local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+			if root and TsunamiConfig.IsInWhiteboxX(root.Position) then
+				speedLv = ov
+			end
+		end
+	end
 	local baseSpeed = UpgradeConfig.GetBaseWalkSpeed(speedLv, meta.IsSprinting)
 	if prof.OwnedPasses.StarterPack then
 		baseSpeed *= 1.15
@@ -176,6 +200,7 @@ function MovementAuthorityService.Start()
 		launchGraceUntil[player.UserId] = nil
 		overdriveUntil[player.UserId] = nil
 		overdriveCooldownUntil[player.UserId] = nil
+		protoSpeedOverride[player.UserId] = nil
 	end)
 
 	-- Server-Authoritative Heartbeat enforcement (speed cap, jetpack lift, anti-teleport, shield intrusion check)
@@ -225,7 +250,9 @@ function MovementAuthorityService.Start()
 			-- 4. Keep players safely out of void (Y < -45) and enforce corridor Z >= WorldMinZ (-3380)
 			local minZ = GameConfig.WorldMinZ or -3380
 			if cur.Y < -45 then
-				local safePos = Vector3.new(math.clamp(cur.X, -290, 290), 8, math.clamp(cur.Z, minZ, 40))
+				local safePos = TsunamiConfig.IsInWhiteboxX(cur)
+					and TsunamiConfig.Track.SpawnPos
+					or Vector3.new(math.clamp(cur.X, -290, 290), 8, math.clamp(cur.Z, minZ, 40))
 				root.CFrame = CFrame.new(safePos)
 				root.AssemblyLinearVelocity = Vector3.zero
 				cur = safePos

@@ -10,12 +10,15 @@ local HttpService = game:GetService("HttpService")
 local RelicConfig = require(RS.Config.RelicConfig)
 local MutationConfig = require(RS.Config.MutationConfig)
 local GameConfig = require(RS.Config.GameConfig)
+local TsunamiConfig = require(RS.Config.TsunamiConfig)
+local BountyConfig = require(RS.Config.BountyConfig)
 local FormatUtil = require(RS.Shared.FormatUtil)
 
 local DataProfileService = require(script.Parent.DataProfileService)
 local BaseService = require(script.Parent.BaseService)
 local MovementAuthorityService = require(script.Parent.MovementAuthorityService)
 local RelicSpawnerService = require(script.Parent.RelicSpawnerService)
+local BountyService = require(script.Parent.BountyService)
 local Analytics = require(SSS:WaitForChild("Analytics"))
 
 export type CarriedEntry = {
@@ -27,6 +30,7 @@ export type CarriedEntry = {
 	StolenFromUserId: number?,
 	StolenFromSlot: number?,
 	InsurancePaid: boolean?,
+	BountyAwarded: boolean?,
 }
 
 local CarryAndHatchService = {}
@@ -275,6 +279,13 @@ function CarryAndHatchService.AddCarriedRelic(player: Player, entry: CarriedEntr
 
 	-- Server-wide announcement if grabbing a Mythic or Secret!
 	local def = RelicConfig.ById[entry.RelicId]
+	if def and not entry.BountyAwarded and entry.StolenFromUserId == nil then
+		local grabAmt = BountyConfig.GetGrabBounty(def.Rarity, entry.Zone == "Meteor")
+		if grabAmt > 0 then
+			entry.BountyAwarded = true
+			BountyService.AddBounty(player, grabAmt, def.Name)
+		end
+	end
 	if def and def.Rarity == "Secret" then
 		DataProfileService.Broadcast("SECRET ALERT! " .. player.DisplayName .. " grabbed " .. def.Name .. "! INTERCEPT THEM!", "Secret", 6)
 		DataProfileService.FireVFX(nil, "SecretSkyBurst", def.Name)
@@ -385,6 +396,77 @@ function CarryAndHatchService.ReturnStolenRelics(thief: Player, reason: string?)
 		end
 	end
 	return returned
+end
+
+function CarryAndHatchService.DropOneCarriedRelic(
+	player: Player,
+	reason: string,
+	offerSaveLoot: boolean?,
+	onBeforeDrop: ((CarriedEntry) -> ())?
+): CarriedEntry?
+	local list = carriedByUser[player.UserId]
+	if not list or #list == 0 then
+		return nil
+	end
+
+	local topEntry = list[#list]
+	if topEntry.StolenFromUserId ~= nil then
+		CarryAndHatchService.ReturnStolenRelics(player, reason)
+		return topEntry
+	end
+
+	local entry = table.remove(list, #list) :: CarriedEntry
+	if onBeforeDrop then
+		onBeforeDrop(entry)
+	end
+
+	local char = player.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local dropOrigin = root and root.Position or Vector3.new(0, 4, -20)
+	local inWhitebox = TsunamiConfig.IsInWhiteboxX(dropOrigin)
+	local dropPos: Vector3
+	if inWhitebox then
+		local clampedX = math.clamp(dropOrigin.X, 1136, 1264)
+		local clampedZ = math.clamp(dropOrigin.Z, -594, -74)
+		dropPos = Vector3.new(clampedX, TsunamiConfig.GetFloorYAtZ(clampedZ), clampedZ)
+	else
+		local minZ = GameConfig.WorldMinZ or -3380
+		if dropOrigin.Y < -25 then
+			dropPos = Vector3.new(math.clamp(dropOrigin.X, -280, 280), 4, math.clamp(dropOrigin.Z, minZ, -25))
+		elseif dropOrigin.Z < minZ then
+			dropPos = Vector3.new(math.clamp(dropOrigin.X, -280, 280), math.max(dropOrigin.Y, 4), minZ)
+		else
+			dropPos = dropOrigin
+		end
+	end
+
+	local worldModel = RelicSpawnerService.SpawnDroppedRelic(dropPos, entry)
+	if inWhitebox and worldModel then
+		worldModel:SetAttribute("IsWhiteboxRelic", true)
+	end
+
+	CarryAndHatchService.RefreshOverheadVisuals(player)
+
+	local def = RelicConfig.ById[entry.RelicId]
+	if offerSaveLoot then
+		lastDroppedItemByUser[player.UserId] = {
+			Item = entry,
+			WorldModel = worldModel,
+			DroppedAt = workspace:GetServerTimeNow(),
+		}
+		local saveRe = RS.Remotes:FindFirstChild("SaveLootPrompt") :: RemoteEvent?
+		if saveRe and def then
+			saveRe:FireClient(player, {
+				RelicName = def.Name,
+				Rarity = def.Rarity,
+				Duration = 3.5,
+			})
+		end
+	end
+
+	DataProfileService.Notify(player, "Dropped " .. (def and def.Name or "Relic") .. " (" .. reason .. ")!", "Warning", 3)
+	DataProfileService.SyncClient(player)
+	return entry
 end
 
 function CarryAndHatchService.DropCarriedRelics(player: Player, reason: string, offerSaveLoot: boolean?): number
@@ -629,6 +711,7 @@ local function performDeRustHatch(player: Player, base: Model)
 		-- Atomically claim before committing so FlushPendingHatchOnLeave cannot duplicate
 		pendingHatchByUser[uid] = nil
 		local item, def, autoPlacedSlot = resolveAndCommitHatchedRelic(player, curProf, entry, true)
+		BountyService.AwardDeliveryDividend(player)
 
 		if pad then
 			DataProfileService.FireVFX(player, "DeRustComplete", {
@@ -692,14 +775,14 @@ function CarryAndHatchService.Start()
 		if not prof then return end
 
 		if prompt.Name == "GrabRelicPrompt" then
+			local model = prompt.Parent and prompt.Parent.Parent
+			if not model or not model:IsA("Model") then return end
 			local safe = workspace:FindFirstChild("World") and workspace.World:FindFirstChild("SafeAvenue")
 			local lockWall = safe and safe:FindFirstChild("NightLockdownWall") :: BasePart?
-			if lockWall and lockWall.CanCollide then
+			if lockWall and lockWall.CanCollide and model:GetAttribute("IsWhiteboxRelic") ~= true then
 				DataProfileService.Notify(player, "NIGHTTIME LOCKDOWN! Wait for Dawn to steal restocked items!", "Info", 3)
 				return
 			end
-			local model = prompt.Parent and prompt.Parent.Parent
-			if not model or not model:IsA("Model") then return end
 			local relicId = model:GetAttribute("RelicId")
 			if typeof(relicId) ~= "string" then return end
 
@@ -710,6 +793,7 @@ function CarryAndHatchService.Start()
 				IsRustShell = model:GetAttribute("IsRustShell") == true,
 				Zone = tostring(model:GetAttribute("Zone") or "Zone1"),
 				InsurancePaid = model:GetAttribute("InsurancePaid") == true,
+				BountyAwarded = model:GetAttribute("BountyAwarded") == true,
 			}
 
 			local starterPadIdx = model:GetAttribute("StarterPadIndex")

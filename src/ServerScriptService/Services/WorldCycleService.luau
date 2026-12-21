@@ -5,10 +5,13 @@
 local Players = game:GetService("Players")
 local Lighting = game:GetService("Lighting")
 local TweenService = game:GetService("TweenService")
+local ProximityPromptService = game:GetService("ProximityPromptService")
 local RS = game:GetService("ReplicatedStorage")
 
 local GameConfig = require(RS.Config.GameConfig)
+local TsunamiConfig = require(RS.Config.TsunamiConfig)
 local DataProfileService = require(script.Parent.DataProfileService)
+local BaseService = require(script.Parent.BaseService)
 local RelicSpawnerService = require(script.Parent.RelicSpawnerService)
 local MovementAuthorityService = require(script.Parent.MovementAuthorityService)
 
@@ -28,6 +31,114 @@ local lastBounceWarn: {[number]: number} = {}
 local activeEventId: string? = nil
 local activeEventEndsAt = 0
 local nextEventAt = 0
+
+-- Step 0 Whitebox Tsunami-Dealer Director state (pure-math wave schedule; no server 3D wave)
+local waveId = 0
+local wavePhase = "Idle" -- "Idle" | "Telegraph" | "Active"
+local waveType = "Aqua"
+local nextWaveType = "Aqua"
+local waveSpeed = TsunamiConfig.Tiers.Aqua.Speed
+local waveStartTime = 0
+local waveTelegraphStartTime = 0
+local waveEndTime = 0
+local nextWaveAt = 0
+local wavesSinceGold = 0
+local nextGoldThreshold = TsunamiConfig.Track.GoldWaveMinGap
+local upcomingWaveNumber = 1
+
+local function pickWaveType(num: number): string
+	if num == 1 then
+		wavesSinceGold = 1
+		return "Aqua"
+	elseif num == 2 then
+		wavesSinceGold = 2
+		return "Void"
+	elseif num == 3 then
+		wavesSinceGold = 3
+		return "Aqua"
+	elseif num == 4 then
+		wavesSinceGold = 4
+		return "Void"
+	elseif num == 5 then
+		wavesSinceGold = 0
+		nextGoldThreshold = math.random(TsunamiConfig.Track.GoldWaveMinGap, TsunamiConfig.Track.GoldWaveMaxGap)
+		return "Gold"
+	end
+	wavesSinceGold += 1
+	if wavesSinceGold >= nextGoldThreshold then
+		wavesSinceGold = 0
+		nextGoldThreshold = math.random(TsunamiConfig.Track.GoldWaveMinGap, TsunamiConfig.Track.GoldWaveMaxGap)
+		return "Gold"
+	end
+	return (math.random() < 0.55) and "Aqua" or "Void"
+end
+
+function WorldCycleService.GetTsunamiState()
+	local track = TsunamiConfig.Track
+	return {
+		WaveId = waveId,
+		Phase = wavePhase,
+		WaveType = waveType,
+		NextWaveType = nextWaveType,
+		Speed = waveSpeed,
+		StartTime = waveStartTime,
+		TelegraphStartTime = waveTelegraphStartTime,
+		EndTime = waveEndTime,
+		NextWaveAt = nextWaveAt,
+		StartZ = track.StartZ,
+		EndZ = track.EndZ,
+		CenterX = track.CenterX,
+		HalfWidth = track.HalfWidth,
+	}
+end
+
+function WorldCycleService.BroadcastTsunamiState()
+	local re = RS.Remotes:FindFirstChild("TsunamiSync") :: RemoteEvent?
+	if re then
+		re:FireAllClients(WorldCycleService.GetTsunamiState())
+	end
+end
+
+local function notifyWhiteboxPlayers(msg: string, kind: string?, duration: number?)
+	for _, p in Players:GetPlayers() do
+		local root = p.Character and p.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if root and TsunamiConfig.IsInWhiteboxX(root.Position) then
+			DataProfileService.Notify(p, msg, kind or "Warning", duration or 3.5)
+		end
+	end
+end
+
+local function beginTelegraph(chosenTier: string)
+	local tier = TsunamiConfig.Tiers[chosenTier] or TsunamiConfig.Tiers.Aqua
+	local now = workspace:GetServerTimeNow()
+	local track = TsunamiConfig.Track
+	waveId += 1
+	wavePhase = "Telegraph"
+	waveType = tier.Id
+	waveSpeed = tier.Speed
+	waveTelegraphStartTime = now
+	waveStartTime = now + track.TelegraphSeconds
+	waveEndTime = waveStartTime + ((track.EndZ - track.StartZ) / tier.Speed)
+	nextWaveAt = waveStartTime
+	WorldCycleService.BroadcastTsunamiState()
+
+	if tier.Id == "Gold" then
+		notifyWhiteboxPlayers("GOLD METEOR WAVE (102/s) IN 5s! HIGH-TIER EGGS + 60s SCAN BOOST!", "Secret", 4.5)
+	elseif tier.Id == "Void" then
+		notifyWhiteboxPlayers("VOID WAVE (74/s) IN 5s! TAKE SHELTER!", "Warning", 3.5)
+	else
+		notifyWhiteboxPlayers("AQUA WAVE (48/s) IN 5s! FRESH EGGS INCOMING!", "Info", 3.5)
+	end
+end
+
+function WorldCycleService.ForceTriggerTsunami(tier: string): boolean
+	if not TsunamiConfig.Tiers[tier] then
+		return false
+	end
+	upcomingWaveNumber = math.max(upcomingWaveNumber + 1, 6)
+	beginTelegraph(tier)
+	return true
+end
 
 function WorldCycleService.IsNight(): boolean
 	return isNight
@@ -77,7 +188,7 @@ local function pushOutIfInLootZones(notify: boolean)
 	for _, p in Players:GetPlayers() do
 		local char = p.Character
 		local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
-		if not root or root.Position.Z >= -0.2 then continue end
+		if not root or root.Position.Z >= -0.2 or TsunamiConfig.IsInWhiteboxX(root.Position) then continue end
 		local safePos = Vector3.new(math.clamp(root.Position.X, -295, 295), 3.5, 14)
 		MovementAuthorityService.AllowTeleport(p, safePos)
 		root.CFrame = CFrame.new(safePos)
@@ -187,6 +298,32 @@ function WorldCycleService.Start()
 	end
 	if nightBanner then nightBanner.Enabled = false end
 
+	-- Initialize Step 0 Whitebox Tsunami Wave Director schedule
+	waveId = 0
+	wavePhase = "Idle"
+	upcomingWaveNumber = 1
+	nextWaveType = pickWaveType(upcomingWaveNumber)
+	waveType = nextWaveType
+	waveSpeed = TsunamiConfig.Tiers[waveType].Speed
+	nextWaveAt = now + TsunamiConfig.Track.FirstWaveDelay
+
+	ProximityPromptService.PromptTriggered:Connect(function(prompt: ProximityPrompt, player: Player)
+		if prompt.Name == "WhiteboxEnterPrompt" then
+			local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+			if root then
+				local spawnPos = TsunamiConfig.Track.SpawnPos
+				local cf = CFrame.lookAt(spawnPos, spawnPos + Vector3.new(0, 0, -40))
+				MovementAuthorityService.AllowTeleport(player, spawnPos)
+				root.CFrame = cf
+				root.AssemblyLinearVelocity = Vector3.zero
+				DataProfileService.Notify(player, "Entered Step 0 Tsunami Whitebox! Watch the wave countdown!", "Info", 3.5)
+			end
+		elseif prompt.Name == "WhiteboxExitPrompt" then
+			MovementAuthorityService.SetPrototypeSpeedOverride(player, nil)
+			BaseService.TeleportToOwnBase(player)
+		end
+	end)
+
 	Players.PlayerAdded:Connect(function(player)
 		task.delay(1.5, function()
 			if not player.Parent then return end
@@ -194,6 +331,8 @@ function WorldCycleService.Start()
 			if dnRe then dnRe:FireClient(player, WorldCycleService.GetDayNightState()) end
 			local evRe = RS.Remotes:FindFirstChild("GlobalEventSync") :: RemoteEvent?
 			if evRe then evRe:FireClient(player, buildEventPayload()) end
+			local tsRe = RS.Remotes:FindFirstChild("TsunamiSync") :: RemoteEvent?
+			if tsRe then tsRe:FireClient(player, WorldCycleService.GetTsunamiState()) end
 		end)
 	end)
 
@@ -207,6 +346,37 @@ function WorldCycleService.Start()
 			task.wait(0.25)
 			if isNight then
 				pushOutIfInLootZones(true)
+			end
+		end
+	end)
+
+	-- Lightweight 10Hz Tsunami Wave Director loop (transitions Telegraph -> Active -> Idle on server time)
+	task.spawn(function()
+		while true do
+			task.wait(0.1)
+			local t = workspace:GetServerTimeNow()
+			if wavePhase == "Idle" then
+				if t >= nextWaveAt then
+					local tierToLaunch = nextWaveType
+					upcomingWaveNumber += 1
+					nextWaveType = pickWaveType(upcomingWaveNumber)
+					beginTelegraph(tierToLaunch)
+				end
+			elseif wavePhase == "Telegraph" then
+				if t >= waveStartTime then
+					wavePhase = "Active"
+					WorldCycleService.BroadcastTsunamiState()
+					if waveType == "Gold" then
+						RelicSpawnerService.SetMeteorBoost(true, TsunamiConfig.Track.GoldScanBoostSeconds)
+						WorldCycleService.BroadcastEventState()
+					end
+				end
+			elseif wavePhase == "Active" then
+				if t >= waveEndTime + 0.8 then
+					wavePhase = "Idle"
+					nextWaveAt = t + math.random(TsunamiConfig.Track.CadenceMin, TsunamiConfig.Track.CadenceMax)
+					WorldCycleService.BroadcastTsunamiState()
+				end
 			end
 		end
 	end)

@@ -19,7 +19,7 @@ local function ensureRemotes()
 	local eventNames = {
 		"StateSync", "Notify", "VFXEvent", "FloatingCash", "OnboardingSync",
 		"MarketSync", "GlobalEventSync", "SaveLootPrompt", "UseGadget",
-		"ActionRequest", "ShopAction", "DayNightSync",
+		"ActionRequest", "ShopAction", "DayNightSync", "TsunamiSync", "BountySync",
 	}
 	for _, name in eventNames do
 		if not remotes:FindFirstChild(name) then
@@ -84,6 +84,7 @@ local Services = SSS:WaitForChild("Services")
 local DataProfileService = require(Services:WaitForChild("DataProfileService"))
 local MovementAuthorityService = require(Services:WaitForChild("MovementAuthorityService"))
 local BaseService = require(Services:WaitForChild("BaseService"))
+local BountyService = require(Services:WaitForChild("BountyService"))
 local RelicSpawnerService = require(Services:WaitForChild("RelicSpawnerService"))
 local CarryAndHatchService = require(Services:WaitForChild("CarryAndHatchService"))
 local BaseIncomeService = require(Services:WaitForChild("BaseIncomeService"))
@@ -93,12 +94,15 @@ local BlackMarketService = require(Services:WaitForChild("BlackMarketService"))
 local ProgressionService = require(Services:WaitForChild("ProgressionService"))
 local WorldCycleService = require(Services:WaitForChild("WorldCycleService"))
 local MonetizationAndRewardsService = require(Services:WaitForChild("MonetizationAndRewardsService"))
+local TsunamiConfig = require(RS:WaitForChild("Config"):WaitForChild("TsunamiConfig"))
+local UpgradeConfig = require(RS:WaitForChild("Config"):WaitForChild("UpgradeConfig"))
 local Analytics = require(SSS:WaitForChild("Analytics"))
 
 -- Start all 12 services in clean dependency order
 DataProfileService.Start()
 MovementAuthorityService.Start()
 BaseService.Start()
+BountyService.Start()
 RelicSpawnerService.Start()
 CarryAndHatchService.Start()
 BaseIncomeService.Start()
@@ -177,6 +181,22 @@ local actionHandlers: {[string]: (Player) -> ()} = {
 		CarryAndHatchService.DropCarriedRelics(player, "Dropped", false)
 	end,
 	LockShield = RaidAndGadgetService.HandleQuickLockShield,
+	LaunderBounty = function(player: Player)
+		BountyService.HandleLaunderRequest(player)
+	end,
+	ToggleWhitebox = function(player: Player)
+		local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if root and TsunamiConfig.IsInWhiteboxX(root.Position) then
+			MovementAuthorityService.SetPrototypeSpeedOverride(player, nil)
+			BaseService.TeleportToOwnBase(player)
+		elseif root then
+			local spawnPos = TsunamiConfig.Track.SpawnPos
+			MovementAuthorityService.AllowTeleport(player, spawnPos)
+			root.CFrame = CFrame.lookAt(spawnPos, spawnPos + Vector3.new(0, 0, -40))
+			root.AssemblyLinearVelocity = Vector3.zero
+			DataProfileService.Notify(player, "Entered Step 0 Tsunami Whitebox! Watch the wave countdown!", "Info", 3.5)
+		end
+	end,
 }
 
 local actionRe = RS.Remotes:WaitForChild("ActionRequest") :: RemoteEvent
@@ -188,6 +208,30 @@ actionRe.OnServerEvent:Connect(function(player: Player, action: any, payload: an
 		return
 	elseif action == "SetJetpack" then
 		MovementAuthorityService.SetJetpack(player, payload == true)
+		return
+	elseif action == "ProtoTriggerWave" then
+		if RunService:IsStudio() and typeof(payload) == "string" and TsunamiConfig.Tiers[payload] then
+			WorldCycleService.ForceTriggerTsunami(payload)
+		end
+		return
+	elseif action == "ProtoSetSpeed" then
+		if RunService:IsStudio() then
+			if payload == nil then
+				MovementAuthorityService.SetPrototypeSpeedOverride(player, nil)
+				local speed = MovementAuthorityService.ComputeAuthorizedSpeed(player)
+				DataProfileService.Notify(player, string.format("Whitebox Speed: REAL (WalkSpeed %.1f)", speed), "Info", 2.5)
+			elseif isFiniteNumber(payload) then
+				local lv = math.clamp(math.floor(payload), 0, 40)
+				MovementAuthorityService.SetPrototypeSpeedOverride(player, lv)
+				local sprintSpd = UpgradeConfig.GetBaseWalkSpeed(lv, true)
+				DataProfileService.Notify(player, string.format("Whitebox Speed: Lv.%d (Sprint %.1f stud/s)", lv, sprintSpd), "Info", 2.5)
+			end
+		end
+		return
+	elseif action == "ProtoBumpBounty" then
+		if RunService:IsStudio() then
+			BountyService.StudioCycleBounty(player)
+		end
 		return
 	end
 	local fn = actionHandlers[action]
@@ -216,7 +260,10 @@ local function onPlayerReady(player: Player)
 		local function handleDeathAndRespawn()
 			if respawned then return end
 			respawned = true
-			CarryAndHatchService.DropCarriedRelics(player, "Died", true)
+			if char:GetAttribute("TsunamiDrownKO") ~= true then
+				CarryAndHatchService.DropCarriedRelics(player, "Died", true)
+			end
+			BountyService.ClearOnKO(player, "Eliminated")
 			task.delay(2.0, function()
 				if player.Parent then
 					spawnPlayerInstant(player)
@@ -236,7 +283,15 @@ local function onPlayerReady(player: Player)
 		if not char.Parent or not player.Parent then return end
 		BaseService.SetCharacterCollisionGroup(player, baseIdx)
 		BaseService.UpdateCharacterTitle(player)
-		BaseService.TeleportToOwnBase(player)
+		if player:GetAttribute("RespawnInWhitebox") == true then
+			player:SetAttribute("RespawnInWhitebox", false)
+			local wbSpawn = TsunamiConfig.Track.SpawnPos
+			MovementAuthorityService.AllowTeleport(player, wbSpawn)
+			root.CFrame = CFrame.lookAt(wbSpawn, wbSpawn + Vector3.new(0, 0, -40))
+			root.AssemblyLinearVelocity = Vector3.zero
+		else
+			BaseService.TeleportToOwnBase(player)
+		end
 		CarryAndHatchService.RefreshOverheadVisuals(player)
 		MovementAuthorityService.ApplyAuthorizedStats(player)
 	end

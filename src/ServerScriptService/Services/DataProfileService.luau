@@ -89,6 +89,7 @@ local runtimeMeta: {[number]: {
 	IsSprinting: boolean,
 	IsJetpacking: boolean,
 	StunnedUntil: number,
+	StunImmuneUntil: number,
 	SlowedUntil: number,
 	CloakedUntil: number,
 }} = {}
@@ -463,6 +464,7 @@ function DataProfileService.LoadPlayer(player: Player): PlayerProfile?
 		IsSprinting = false,
 		IsJetpacking = false,
 		StunnedUntil = 0,
+		StunImmuneUntil = 0,
 		SlowedUntil = 0,
 		CloakedUntil = 0,
 	}

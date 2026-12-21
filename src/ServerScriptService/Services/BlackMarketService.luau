@@ -12,6 +12,7 @@ local GameConfig = require(RS.Config.GameConfig)
 local FormatUtil = require(RS.Shared.FormatUtil)
 
 local DataProfileService = require(script.Parent.DataProfileService)
+local BountyService = require(script.Parent.BountyService)
 local Analytics = require(SSS:WaitForChild("Analytics"))
 
 export type HotEntry = {
@@ -151,15 +152,18 @@ function BlackMarketService.HandleInstantSell(player: Player, itemUid: string): 
 	end
 
 	local price, mult = BlackMarketService.GetSellPrice(item)
+	local streetCut = BountyService.GetStreetCutBonus(player)
+	local finalPrice = math.floor(price * (1 + streetCut) + 0.5)
 	table.remove(prof.Inventory, foundIdx)
-	prof.Coins += price
-	prof.TotalEarned += price
+	prof.Coins += finalPrice
+	prof.TotalEarned += finalPrice
 
-	Analytics.LogSource(player, "Coins", price, prof.Coins, Enum.AnalyticsEconomyTransactionType.Shop.Name, "BlackMarketSell")
-	Analytics.LogCustom(player, "BlackMarketInstantSell", price, "Mult - " .. string.format("%.1fx", mult))
+	Analytics.LogSource(player, "Coins", finalPrice, prof.Coins, Enum.AnalyticsEconomyTransactionType.Shop.Name, "BlackMarketSell")
+	Analytics.LogCustom(player, "BlackMarketInstantSell", finalPrice, "Mult - " .. string.format("%.1fx", mult))
 
 	local def = RelicConfig.ById[item.RelicId]
-	DataProfileService.Notify(player, string.format("SOLD %s for %s (%.1fx)!", def and def.Name or "Relic", FormatUtil.Cash(price), mult), "Success", 3.5)
+	local cutNote = (streetCut > 0) and string.format(" (+%d%% BOUNTY CUT)", math.floor(streetCut * 100 + 0.5)) or ""
+	DataProfileService.Notify(player, string.format("SOLD %s for %s (%.1fx)%s!", def and def.Name or "Relic", FormatUtil.Cash(finalPrice), mult, cutNote), "Success", 3.5)
 	DataProfileService.SyncClient(player)
 	return true
 end

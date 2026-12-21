@@ -8,6 +8,7 @@ local Debris = game:GetService("Debris")
 local RelicConfig = require(RS.Config.RelicConfig)
 local MutationConfig = require(RS.Config.MutationConfig)
 local GameConfig = require(RS.Config.GameConfig)
+local TsunamiConfig = require(RS.Config.TsunamiConfig)
 local FormatUtil = require(RS.Shared.FormatUtil)
 
 local RelicSpawnerService = {}
@@ -329,6 +330,7 @@ function RelicSpawnerService.SpawnWorldRelic(zone: string, pos: Vector3, opts: {
 	InsurancePaid: boolean?,
 	IsDropped: boolean?,
 	IsMeteorDrop: boolean?,
+	BountyAwarded: boolean?,
 }?): Model
 	local o = opts or {}
 	ensureFolders()
@@ -361,6 +363,7 @@ function RelicSpawnerService.SpawnWorldRelic(zone: string, pos: Vector3, opts: {
 	model:SetAttribute("InsurancePaid", o.InsurancePaid == true)
 	model:SetAttribute("Dropped", o.IsDropped == true)
 	model:SetAttribute("IsMeteorDrop", isMeteorDrop)
+	model:SetAttribute("BountyAwarded", o.BountyAwarded == true)
 	if o.StarterPadIndex then
 		model:SetAttribute("StarterPadIndex", o.StarterPadIndex)
 	end
@@ -393,7 +396,7 @@ function RelicSpawnerService.SpawnWorldRelic(zone: string, pos: Vector3, opts: {
 	return model
 end
 
-function RelicSpawnerService.SpawnDroppedRelic(pos: Vector3, item: {Uid: string, RelicId: string, Mutations: {string}, IsRustShell: boolean?, Zone: string?, InsurancePaid: boolean?}): Model
+function RelicSpawnerService.SpawnDroppedRelic(pos: Vector3, item: {Uid: string, RelicId: string, Mutations: {string}, IsRustShell: boolean?, Zone: string?, InsurancePaid: boolean?, BountyAwarded: boolean?}): Model
 	local def = RelicConfig.ById[item.RelicId] or RelicConfig.Relics[1]
 	return RelicSpawnerService.SpawnWorldRelic(item.Zone or "Zone1", pos, {
 		ForcedDef = def,
@@ -402,6 +405,7 @@ function RelicSpawnerService.SpawnDroppedRelic(pos: Vector3, item: {Uid: string,
 		DespawnSeconds = 45,
 		InsurancePaid = item.InsurancePaid,
 		IsDropped = true,
+		BountyAwarded = item.BountyAwarded,
 	})
 end
 
@@ -769,6 +773,137 @@ function RelicSpawnerService.RestockAllZonesForNewDay(): number
 	return #runtimeRelics:GetChildren()
 end
 
+function RelicSpawnerService.EnsureWhiteboxSafeRelics()
+	ensureFolders()
+	if not runtimeRelics then return end
+	local world = workspace:FindFirstChild("World")
+	if not world or not world:FindFirstChild("TsunamiWhiteboxPrototype") then return end
+
+	for _, spot in TsunamiConfig.SafeSideSpots do
+		local found = false
+		for _, child in runtimeRelics:GetChildren() do
+			if child:GetAttribute("IsWhiteboxRelic") == true
+				and child:GetAttribute("WhiteboxSegment") == 0
+				and child:GetAttribute("Dropped") ~= true
+				and child:IsA("Model")
+			then
+				local p = child:GetPivot().Position
+				if (Vector3.new(p.X - spot.X, 0, p.Z - spot.Z)).Magnitude < 8 then
+					found = true
+					break
+				end
+			end
+		end
+		if not found then
+			local def, muts = RelicSpawnerService.RollRelicForZone("Zone1", 1.0, false)
+			local m = RelicSpawnerService.SpawnWorldRelic("Zone1", spot, {
+				ForcedDef = def,
+				ForcedMutations = muts,
+			})
+			m:SetAttribute("IsWhiteboxRelic", true)
+			m:SetAttribute("WhiteboxSegment", 0)
+			m:SetAttribute("WaveType", "Safe")
+		end
+	end
+end
+
+function RelicSpawnerService.DealWhiteboxSegment(segIndex: number, waveType: string, onMeteorStrike: ((Vector3) -> ())?): number
+	ensureFolders()
+	if not runtimeRelics then return 0 end
+	local seg = TsunamiConfig.Segments[segIndex]
+	if not seg then return 0 end
+
+	-- 1. Sweep uncollected non-dropped relics belonging to this segment
+	for _, child in runtimeRelics:GetChildren() do
+		if child:GetAttribute("IsWhiteboxRelic") == true
+			and child:GetAttribute("WhiteboxSegment") == segIndex
+			and child:GetAttribute("Dropped") ~= true
+		then
+			child:Destroy()
+		end
+	end
+
+	-- 2. Choose zone & luck for wave tier
+	local poolZone = seg.AquaZone
+	local luck = seg.AquaLuck
+	local highMut = false
+	if waveType == "Void" then
+		poolZone = seg.VoidZone
+		luck = seg.VoidLuck
+	elseif waveType == "Gold" then
+		poolZone = seg.GoldZone
+		luck = seg.GoldLuck
+		highMut = true
+	end
+
+	local placed: {Vector3} = {}
+	local minX = TsunamiConfig.Track.CenterX - TsunamiConfig.Track.HalfWidth + 10
+	local maxX = TsunamiConfig.Track.CenterX + TsunamiConfig.Track.HalfWidth - 10
+	local minZ = math.min(seg.MinZ, seg.MaxZ)
+	local maxZ = math.max(seg.MinZ, seg.MaxZ)
+
+	local function pickClearSpot(margin: number): Vector3
+		for _ = 1, 24 do
+			local pt = Vector3.new(math.random(minX, maxX), seg.FloorY, math.random(minZ, maxZ))
+			if not TsunamiConfig.IsNearAnyShelterFootprint(pt, margin) and isAwayFromPoints(pt, placed, 12) then
+				return pt
+			end
+		end
+		local fallbackX = (math.random() < 0.5) and (TsunamiConfig.Track.CenterX - 42) or (TsunamiConfig.Track.CenterX + 42)
+		return Vector3.new(fallbackX, seg.FloorY, math.floor((minZ + maxZ) * 0.5))
+	end
+
+	local spawned = 0
+	for _ = 1, seg.Count do
+		local pt = pickClearSpot(6)
+		table.insert(placed, pt)
+		local def, muts = RelicSpawnerService.RollRelicForZone(poolZone, luck, highMut)
+		local m = RelicSpawnerService.SpawnWorldRelic(poolZone, pt, {
+			ForcedDef = def,
+			ForcedMutations = muts,
+		})
+		m:SetAttribute("IsWhiteboxRelic", true)
+		m:SetAttribute("WhiteboxSegment", segIndex)
+		m:SetAttribute("WaveType", waveType)
+		spawned += 1
+	end
+
+	-- 3. Gold Meteor Wave: spawn 1 bonus Meteor Egg on Meteor segments
+	if waveType == "Gold" and seg.GoldMeteorPool then
+		local mPos = pickClearSpot(7)
+		table.insert(placed, mPos)
+		local mDef, mMuts = RelicSpawnerService.RollRelicForZone(seg.GoldMeteorPool, 2.0, true)
+		if onMeteorStrike then
+			onMeteorStrike(mPos)
+		end
+		local m = RelicSpawnerService.SpawnWorldRelic("Meteor", mPos, {
+			ForcedDef = mDef,
+			ForcedMutations = mMuts,
+			AlreadyHatched = false,
+			DespawnSeconds = 90,
+			IsMeteorDrop = true,
+		})
+		m:SetAttribute("IsWhiteboxRelic", true)
+		m:SetAttribute("WhiteboxSegment", segIndex)
+		m:SetAttribute("WaveType", "Gold")
+		spawned += 1
+	end
+
+	return spawned
+end
+
+function RelicSpawnerService.InitWhiteboxPrototype()
+	ensureFolders()
+	local world = workspace:FindFirstChild("World")
+	if not world or not world:FindFirstChild("TsunamiWhiteboxPrototype") then
+		return
+	end
+	RelicSpawnerService.EnsureWhiteboxSafeRelics()
+	for segIndex = 1, #TsunamiConfig.Segments do
+		RelicSpawnerService.DealWhiteboxSegment(segIndex, "Aqua", nil)
+	end
+end
+
 function RelicSpawnerService.Start()
 	local world = workspace:WaitForChild("World")
 	runtimeRelics = world:WaitForChild("RuntimeRelics") :: Folder
@@ -776,6 +911,7 @@ function RelicSpawnerService.Start()
 
 	-- One-time steal per day: spawn initial Day 1 batch now; subsequent refreshes happen ONLY at Nighttime!
 	RelicSpawnerService.RestockAllZonesForNewDay()
+	RelicSpawnerService.InitWhiteboxPrototype()
 end
 
 return RelicSpawnerService

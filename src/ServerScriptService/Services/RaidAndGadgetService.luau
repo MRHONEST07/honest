@@ -9,12 +9,14 @@ local ProximityPromptService = game:GetService("ProximityPromptService")
 
 local RelicConfig = require(RS.Config.RelicConfig)
 local UpgradeConfig = require(RS.Config.UpgradeConfig)
+local BountyConfig = require(RS.Config.BountyConfig)
 local FormatUtil = require(RS.Shared.FormatUtil)
 
 local DataProfileService = require(script.Parent.DataProfileService)
 local BaseService = require(script.Parent.BaseService)
 local CarryAndHatchService = require(script.Parent.CarryAndHatchService)
 local MovementAuthorityService = require(script.Parent.MovementAuthorityService)
+local BountyService = require(script.Parent.BountyService)
 local Analytics = require(SSS:WaitForChild("Analytics"))
 
 local RaidAndGadgetService = {}
@@ -227,6 +229,7 @@ local function handleRaidSteal(thief: Player, baseIndex: number, slotIndex: numb
 	end
 
 	DataProfileService.Notify(thief, "HEIST! Stole " .. relicName .. "! Gadgets LOCKED - sprint back to YOUR base to secure it!", "Success", 4.5)
+	BountyService.AddBounty(thief, BountyConfig.RaidStealAmount, "Base Heist")
 	Analytics.LogCustom(thief, "BaseRaidSteal", 1, "Rarity - " .. (def and def.Rarity or "Common"))
 	DataProfileService.AdvanceOnboarding(thief, 7)
 	return true
@@ -291,6 +294,7 @@ function RaidAndGadgetService.CancelStealth(player: Player)
 	stealthTokenByUser[uid] = (stealthTokenByUser[uid] or 0) + 1
 	local meta = DataProfileService.GetMeta(player)
 	if meta then meta.CloakedUntil = 0 end
+	BountyService.SetCloakJammed(player, false)
 	restoreStealthParts(uid)
 end
 
@@ -304,6 +308,7 @@ local function setCharacterStealth(player: Player, stealthAlpha: number, duratio
 	local token = (stealthTokenByUser[uid] or 0) + 1
 	stealthTokenByUser[uid] = token
 	meta.CloakedUntil = workspace:GetServerTimeNow() + duration
+	BountyService.SetCloakJammed(player, true)
 
 	local saved: {{Part: BasePart, Trans: number}} = {}
 	for _, d in char:GetDescendants() do
@@ -352,16 +357,29 @@ local function useStunBaton(player: Player)
 		local tMeta = DataProfileService.GetMeta(bestTarget)
 		local tRoot = bestTarget.Character and bestTarget.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
 		if tMeta and tRoot then
+			local now = workspace:GetServerTimeNow()
+			if now < (tMeta.StunImmuneUntil or 0) then
+				DataProfileService.Notify(player, bestTarget.DisplayName .. " has temporary stun immunity!", "Info", 2.0)
+				return
+			end
 			RaidAndGadgetService.CancelStealth(bestTarget)
-			tMeta.StunnedUntil = workspace:GetServerTimeNow() + 2.0
+			tMeta.StunnedUntil = now + 2.0
+			tMeta.StunImmuneUntil = now + 4.0
 			local delta = tRoot.Position - root.Position
 			local pushDir = (delta.Magnitude > 0.1) and delta.Unit or root.CFrame.LookVector
 			if pushDir.Magnitude < 0.1 then pushDir = Vector3.new(0, 0, -1) end
 			tRoot.AssemblyLinearVelocity = pushDir * 32 + Vector3.new(0, 22, 0)
 
+			local targetBountyBefore = BountyService.GetBounty(bestTarget)
 			local returned = CarryAndHatchService.ReturnStolenRelics(bestTarget, player.DisplayName)
 			local dropped = CarryAndHatchService.DropCarriedRelics(bestTarget, "Zapped by " .. player.DisplayName, true)
 			DataProfileService.FireVFX(nil, "StunHit", tRoot.Position)
+
+			if targetBountyBefore > 0 then
+				BountyService.TryClaimBounty(player, bestTarget)
+			else
+				BountyService.AddBounty(player, BountyConfig.StunAssaultAmount, "Stun Attack")
+			end
 
 			if returned > 0 then
 				DataProfileService.Notify(player, "INTERCEPTED! Sent " .. bestTarget.DisplayName .. "'s stolen loot right back to its pedestal!", "Success", 3.5)
@@ -370,7 +388,7 @@ local function useStunBaton(player: Player)
 			else
 				DataProfileService.Notify(player, "Zapped " .. bestTarget.DisplayName .. " for 2s!", "Success", 3)
 			end
-			DataProfileService.Notify(bestTarget, "ZAPPED by " .. player.DisplayName .. "'s Neon Stun Baton!", "Warning", 3)
+			DataProfileService.Notify(bestTarget, "ZAPPED by " .. player.DisplayName .. "'s Neon Stun Baton! (4s stun immunity)", "Warning", 3)
 		end
 	elseif blockedBySafeZone then
 		DataProfileService.Notify(player, "Safe Zone! You can only stun rivals in loot zones or intercept base thieves!", "Info", 2.5)

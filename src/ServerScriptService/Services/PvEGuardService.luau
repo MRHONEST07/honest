@@ -10,9 +10,14 @@ local RS = game:GetService("ReplicatedStorage")
 local Debris = game:GetService("Debris")
 
 local GameConfig = require(RS.Config.GameConfig)
+local TsunamiConfig = require(RS.Config.TsunamiConfig)
 local FormatUtil = require(RS.Shared.FormatUtil)
 local DataProfileService = require(script.Parent.DataProfileService)
 local CarryAndHatchService = require(script.Parent.CarryAndHatchService)
+local RelicSpawnerService = require(script.Parent.RelicSpawnerService)
+local WorldCycleService = require(script.Parent.WorldCycleService)
+local MovementAuthorityService = require(script.Parent.MovementAuthorityService)
+local BountyService = require(script.Parent.BountyService)
 local Analytics = require(game:GetService("ServerScriptService"):WaitForChild("Analytics"))
 
 local PvEGuardService = {}
@@ -66,6 +71,9 @@ local GUARD_SPECS: {GuardSpec} = {
 
 local hitCooldown: {[number]: number} = {}
 local lastAlertNotify: {[number]: number} = {}
+local hitWaveIdByUser: {[number]: number} = {}
+local dealtSegments: {[number]: boolean} = {}
+local lastWaveId = -1
 local guards: {GuardAgent} = {}
 local bosses: {BossEntity} = {}
 local pulseHazards: {PulseHazard} = {}
@@ -77,6 +85,18 @@ local function pingpong(t: number): (number, boolean, number)
 	local u = t % 2
 	if u < 1 then return u, true, 1 - u end
 	return 2 - u, false, 2 - u
+end
+
+local function grantSingleEntryCashInsurance(player: Player, entry: CarryAndHatchService.CarriedEntry)
+	if entry.StolenFromUserId ~= nil or entry.InsurancePaid then return end
+	local prof = DataProfileService.GetProfile(player)
+	if not prof then return end
+	entry.InsurancePaid = true
+	local cashGain = math.max(15, math.floor(FormatUtil.GetRelicMarketValue(entry.RelicId, entry.Mutations) * GameConfig.CashInsuranceRate))
+	prof.Coins += cashGain
+	prof.TotalEarned += cashGain
+	Analytics.LogSource(player, "Coins", cashGain, prof.Coins, Enum.AnalyticsEconomyTransactionType.Gameplay.Name, "PvECashInsurance")
+	DataProfileService.Notify(player, string.format("25%% Cash Insurance! +%s credited!", FormatUtil.Cash(cashGain)), "Info", 4)
 end
 
 local function grantCashInsurance(player: Player)
@@ -649,6 +669,122 @@ local function stepGuardsAndBosses(now: number, snaps: {PlayerSnapshot})
 	end
 end
 
+local function stepTsunamiWave(now: number, snaps: {PlayerSnapshot})
+	local w = WorldCycleService.GetTsunamiState()
+	if not w or w.Phase ~= "Active" then
+		return
+	end
+	if w.WaveId ~= lastWaveId then
+		lastWaveId = w.WaveId
+		table.clear(dealtSegments)
+	end
+
+	local track = TsunamiConfig.Track
+	local waveZ = TsunamiConfig.ComputeWaveZ(w.StartZ, w.StartTime, w.Speed, now)
+	local tier = TsunamiConfig.Tiers[w.WaveType] or TsunamiConfig.Tiers.Aqua
+
+	-- Wave-dealt per-segment relic refresh (zero single-frame spike!)
+	for _, seg in TsunamiConfig.Segments do
+		if not dealtSegments[seg.Index] and waveZ >= seg.TriggerZ then
+			dealtSegments[seg.Index] = true
+			RelicSpawnerService.DealWhiteboxSegment(seg.Index, w.WaveType, function(pos: Vector3)
+				DataProfileService.FireVFX(nil, "MeteorStrike", pos)
+			end)
+			DataProfileService.FireVFX(nil, "TsunamiDeal", seg.Index, w.WaveType)
+		end
+	end
+
+	if waveZ > w.EndZ + track.WaveHitHalfBack then
+		return
+	end
+
+	local minWaveZ = waveZ - track.WaveHitHalfBack
+	local maxWaveZ = waveZ + track.WaveHitHalfFront
+
+	for _, snap in snaps do
+		local uid = snap.Player.UserId
+		local pos = snap.Pos
+		if not TsunamiConfig.IsInTrackHitBounds(pos) then continue end
+
+		-- Reward Bounty holders who successfully sheltered through an active wave!
+		if hitWaveIdByUser[uid] ~= w.WaveId
+			and waveZ > pos.Z + 18
+			and TsunamiConfig.FindContainingShelter(pos) ~= nil
+		then
+			BountyService.AwardTsunamiSurvivalBonus(snap.Player, w.WaveId)
+		end
+
+		if hitWaveIdByUser[uid] == w.WaveId then continue end
+		if pos.Z < minWaveZ or pos.Z > maxWaveZ then continue end
+		if pos.Y > TsunamiConfig.GetFloorYAtZ(pos.Z) + track.WaveHeight then continue end
+
+		-- Forgiving shelter AABB priority check (+3.5 XZ / +4.0 Y-up buffer)
+		if TsunamiConfig.FindContainingShelter(pos) ~= nil then
+			continue
+		end
+
+		hitWaveIdByUser[uid] = w.WaveId
+		local char = snap.Player.Character
+		local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		local meta = DataProfileService.GetMeta(snap.Player)
+		local pushX = math.clamp((pos.X - w.CenterX) * 0.14, -18, 18)
+
+		MovementAuthorityService.GrantLaunchGrace(snap.Player, 3.0)
+
+		-- Always drop 1 relic + 25% Cash Insurance + SaveMyLoot across all 3 wave tiers
+		if #CarryAndHatchService.GetCarried(snap.Player) > 0 then
+			CarryAndHatchService.DropOneCarriedRelic(snap.Player, tier.Name, true, function(entry)
+				grantSingleEntryCashInsurance(snap.Player, entry)
+			end)
+		end
+
+		if tier.HitMode == "DrownKO" then
+			DataProfileService.FireVFX(snap.Player, "TsunamiHit", pos, w.WaveType, {
+				Mode = "DrownKO",
+				PushX = pushX,
+				PushY = tier.KnockbackY,
+				PushZ = tier.KnockbackZ,
+				Tumble = tier.TumbleSeconds,
+				Carry = 0,
+				WaveSpeed = w.Speed,
+			})
+			DataProfileService.Notify(snap.Player, "ENGULFED BY GOLD METEOR WAVE! Drowned — 1 relic dropped & 25% Insurance paid!", "Warning", 4.0)
+			if char then
+				char:SetAttribute("TsunamiDrownKO", true)
+			end
+			snap.Player:SetAttribute("RespawnInWhitebox", TsunamiConfig.IsInWhiteboxX(pos))
+			BountyService.ClearOnKO(snap.Player, "Engulfed by Gold Wave")
+			if hum and hum.Health > 0 then
+				hum.Health = 0
+			end
+		else
+			if root then
+				root.AssemblyLinearVelocity = Vector3.new(pushX, tier.KnockbackY, tier.KnockbackZ)
+			end
+			if meta then
+				meta.SlowedUntil = math.max(meta.SlowedUntil, now + tier.SlowSeconds)
+			end
+			if #CarryAndHatchService.GetCarried(snap.Player) == 0 then
+				if tier.HitMode == "HeavySlam" then
+					DataProfileService.Notify(snap.Player, "SLAMMED BACK BY VOID WAVE! Take cover inside glowing shelters!", "Warning", 3.2)
+				else
+					DataProfileService.Notify(snap.Player, "WASHED BACK BY AQUA WAVE! Dive into glowing shelters!", "Warning", 2.8)
+				end
+			end
+			DataProfileService.FireVFX(snap.Player, "TsunamiHit", pos, w.WaveType, {
+				Mode = tier.HitMode,
+				PushX = pushX,
+				PushY = tier.KnockbackY,
+				PushZ = tier.KnockbackZ,
+				Tumble = tier.TumbleSeconds,
+				Carry = tier.CarrySeconds,
+				WaveSpeed = w.Speed,
+			})
+		end
+	end
+end
+
 function PvEGuardService.GetSummary(): {[string]: number}
 	return {GuardCount = #guards, BossCount = #bosses, PulseCount = #pulseHazards, SweeperCount = #sweeperHazards, RotatorCount = #rotatorHazards}
 end
@@ -660,9 +796,30 @@ function PvEGuardService.Start()
 	spawnEnemies()
 	collectHazards(world)
 	CarryAndHatchService.SetRelicGrabbedHandler(onRelicGrabbed)
+	BountyService.SetEnforcerHitHandler(function(player: Player, origin: Vector3, reason: string, pushVel: Vector3)
+		local char = player.Character
+		local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+		local meta = DataProfileService.GetMeta(player)
+		if root then
+			MovementAuthorityService.GrantLaunchGrace(player, 1.5)
+			root.AssemblyLinearVelocity = pushVel
+		end
+		if meta then
+			meta.SlowedUntil = math.max(meta.SlowedUntil, workspace:GetServerTimeNow() + 1.2)
+		end
+		if #CarryAndHatchService.GetCarried(player) > 0 then
+			CarryAndHatchService.DropOneCarriedRelic(player, reason, true, function(entry)
+				grantSingleEntryCashInsurance(player, entry)
+			end)
+		else
+			DataProfileService.Notify(player, "HIT BY " .. reason .. "! -20% Bounty Fine!", "Warning", 2.8)
+		end
+		DataProfileService.FireVFX(player, "HazardHit", origin)
+	end)
 	Players.PlayerRemoving:Connect(function(player)
 		hitCooldown[player.UserId] = nil
 		lastAlertNotify[player.UserId] = nil
+		hitWaveIdByUser[player.UserId] = nil
 		for _, g in guards do
 			if g.PursuitTargetUserId == player.UserId then
 				g.PursuitTargetUserId = nil
@@ -700,6 +857,7 @@ function PvEGuardService.Start()
 		end
 		stepHazards(now, snaps)
 		stepGuardsAndBosses(now, snaps)
+		stepTsunamiWave(now, snaps)
 	end)
 end
 

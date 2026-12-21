@@ -36,7 +36,7 @@
 
 ## 2. 核心机制：「海啸 = 威胁 + 发牌员」
 
-全服只需要盯 **1 个核心倒计时胶囊**。每 `22–28` 秒从 Zone 6 向南席卷一道 `120` stud 高的发光透明能量海啸（提前 `5` 秒巨响与颜色预告）：
+全服只需要盯 **1 个核心倒计时胶囊**。每 **`60–75` 秒**（开局首波 `18s`）从 Zone 6 向南席卷一道 `120` stud 高的发光透明能量海啸（提前 `5` 秒巨响与颜色预告）：
 
 **海啸冲过时卷走地上无人拾取的旧蛋，并在浪退后的地面逐区留下一批新蛋。**
 
@@ -55,9 +55,26 @@
 - **新手安全线**：海啸在 Zone 1 前段（`Z > -180`）自动消散，12 个新手点位永远安全，新手不会一出门就被浪拍懵。
 
 ### 命中惩戒、延迟容错与防霸凌保护
-- **宽容掩体判定盒**：服务端掩体 AABB 比肉眼看到的发光掩体模型**外扩 `3–4` stud**，且以“玩家在掩体内”优先，解决手机 `150–250ms` 网络延迟导致的“明明躲进去了却被拍”差评。
-- **被浪拍中不秒杀**：向上/向后击飞并掉落手里 `1` 枚遗物（保留现有 **`25%` 现金保险**），强化 `SaveMyLoot`（`29 Robux`）救援动机。
+- **宽容掩体判定盒**：服务端掩体 AABB 比肉眼看到的发光掩体模型**外扩 `3.5` stud**（Y 上外扩 `4.0` stud），且以“玩家在掩体内”优先，解决手机 `150–250ms` 网络延迟导致的“明明躲进去了却被拍”差评。
+- **分档混合受击与持续水下反馈（均掉 `1` 枚蛋 + `25%` 现金保险 + `SaveMyLoot`）**：
+  - **滞留海啸体内**：持续水下滤镜 + 轻度模糊 + 震屏 + 顺浪水流拖拽，玩家无法逆流硬穿浪墙。
+  - **青浪（`48` stud/s）**：强力顺浪冲回 + 翻滚（`LinearVelocity` + `PlatformStand` `1.15s`）+ 青色浪涌滤镜/FOV 拉远。
+  - **紫浪（`74` stud/s）**：重击冲回 + 更长翻滚（`1.55s` + `2.2s` 减速）+ 紫色浪涌滤镜。
+  - **金浪（`102` stud/s）**：**直接淹死 KO**（深金黑屏模糊 + `Health = 0`，白盒内自动重生回白盒安全甲板），同样只掉 `1` 枚遗物并保留 `25%` 保险。
 - **电击棍防无限连晕**：保留野外 PvP 拍人进海啸截胡，但命中后赋予目标 **`4` 秒击晕免疫**，防止老玩家守在掩体门口无限电新人。
+
+### 原创「黑市电子悬赏令 · NEON BOUNTY」（无星级、无 1–5 格、无幸运/变异加成）
+彻底摒弃 GTA 星级/5 格换皮与“恶名加幸运”的反直觉数值，改用滚动现金悬赏价签与纯现金黑市激励：
+- **滚动悬赏池（`$0 → $100K`）**：抱起高稀有/陨石蛋（`Legendary +$600 / Mythic +$2.5K / Secret·Meteor +$8K`，带 `BountyAwarded` 防刷）、偷基地（`+$1.8K`）、电击非通缉玩家（`+$500`）、顶着悬赏在掩体躲过海啸（**`+25%` 滚雪球**，单波上限 `+$2.5K`）。
+- **双轨纯现金回报（融合选项 1+2）**：
+  - **黑市销赃分成（Street Cut）**：按当前赏金档位提升黑市即时售卖现金（`+5% / +12% / +22% / +35%`），且带货回基地完成扫描可领 **`15%` 悬赏分红**。
+  - **安全区洗白套现（`LAUNDER 40%`）**：回到安全区后可随时在右上电子价签一键洗白，套现当前悬赏池的 **`40%`** 并清空通缉与追击无人机。
+- **AI 黑市追击无人机 + 天基锁定激光（单人服也有压迫感）**：
+  - `$1,500+`（`HOT BOUNTY`）：部署 `1` 架 `26` stud/s 无人机；
+  - `$5,000+`（`HIGH TARGET`）：部署 `2` 架 `34` stud/s 无人机 + `170` stud 光柱 + 全服播报 + 每 `8.0s` 天基锁定预警激光；
+  - `$15,000+`（`APEX BOUNTY`）：`2` 架 `42` stud/s 极速无人机 + `280` stud 警报光柱 + 每 `5.5s` 天基激光。
+  - **公平约束**：无人机止步于安全区边界（`Z <= -12`），进安全区 `8s` 后自动撤离；掩体内不穿墙攻击；`[2] Optical Cloak` 可屏蔽定位让无人机丢失目标；命中不秒杀（掉 1 蛋 + `25%` 保险 + 扣 `20%` 赏金罚款）。
+- **PvP 截胡与 KO 清零**：用电击棍击倒通缉目标直接领走 **`100%` 悬赏金**（保留 `4s` 击晕免疫）；被金浪淹死或死亡则未洗白赏金归零。
 
 ---
 
@@ -78,15 +95,17 @@
 当前项目开启了 `workspace.StreamingEnabled = true`，**严禁在服务端推动巨大 3D 海啸模型**。统一采用 **「服务端纯数学 + 客户端本地 60FPS 渲染」**：
 
 ### 服务端职责
-- **`WorldCycleService.luau`**：整合为唯一波次导演，负责 `22–28s` 节拍调度，仅在发波/切换时向全服广播 `(waveType, startTime, startZ, endZ, speed)`。昼夜保留纯光影平滑切换，取消 `10s` 锁门踢人。
-- **`PvEGuardService.luau`（保留 `--!native` 与 `GetSummary()`）**：在现有 20Hz 循环中以数学公式 `waveZ = startZ + (workspace:GetServerTimeNow() - startTime) * speed` 计算海啸位置，对照宽容掩体 AABB（视觉盒外扩 `3–4` stud）判定命中并触发击飞掉蛋 + `25%` 现金保险。精简冗余小激光。
-- **`RelicSpawnerService.luau`**：监听 `waveZ` 经过各区边界，分批清旧蛋并补发 `8–12` 个对应波次权重的新蛋（全图总活蛋 `55–75`）。
-- **`RaidAndGadgetService.luau`**：在 `useStunBaton` 中为被击中玩家增加 **`4` 秒击晕免疫**（防掩体门口连晕霸凌），保持偷基地与单击返还赃物逻辑不变。
-- **`CarryAndHatchService.luau`**：抱起 `Mythic / Secret / Meteor` 时广播全服通缉横幅并挂载彩虹光柱。
+- **`TsunamiConfig.luau`（单一数据源）**：集中定义 600-stud 白盒轨道参数、波次档位（`Aqua 48 / Void 74 / Gold 102`、`FirstWaveDelay = 18s`、`Cadence = 60–75s`、`Telegraph = 5.0s`）、宽容掩体 AABB 外扩量（`+3.5` XZ / `+4.0` Y-up）与 5 分段配置。
+- **`WorldCycleService.luau`**：整合为唯一波次导演，负责 `60–75s` 节拍调度（`FirstWaveDelay = 18s`，`5s` 预告），仅在发波/切换时向全服广播 `(waveType, startTime, startZ, endZ, speed)`。昼夜保留纯光影平滑切换，白盒内跳过 `NightLockdownWall`（Step 2 正式图同步取消 `10s` 锁门踢人）。
+- **`PvEGuardService.luau`（保留 `--!native` 与 `GetSummary()`）**：在现有 20Hz 循环中以数学公式 `waveZ = startZ + (workspace:GetServerTimeNow() - startTime) * speed` 计算海啸位置，对照宽容掩体 AABB（视觉盒外扩 `+3.5` XZ / `+4.0` Y-up）判定命中并触发分层海啸惩罚（`Aqua 48` 冲飞翻滚 / `Void 74` 重拍减速 / `Gold 102` 淹死 KO，统一掉落 `1` 件遗物 + `25%` 现金保险 + `SaveMyLoot`），幸存玩家触发 `+25%` 海啸生存悬赏复利。精简冗余小激光。
+- **`BountyConfig.luau` / `BountyService.luau`**：原创「黑市电子悬赏令 · NEON BOUNTY」（`$0–$100K` 滚动现金池，无星级/5 格、无幸运/变异加成），通过 `BlackMarketService` 发放 `+5%/+12%/+22%/+35%` 黑市溢价、通过 `CarryAndHatchService` 发放 `15%` 交付分红、安全区 `LAUNDER 40%` 洗钱落袋、`100%` PvP 击杀赏金、10Hz AI `EnforcerDrone` 追击（尊重安全区与宽容掩体）、预告式 `Sky-Lock Laser` 打击与 `Optical Cloak` 雷达干扰。
+- **`RelicSpawnerService.luau`**：监听 `waveZ` 经过各区边界，分批清旧蛋并补发 `8–12` 个对应波次权重的新蛋（正式图全图总活蛋 `55–75`），并维护白盒 `BountyAwarded` 防刷标记。
+- **`RaidAndGadgetService.luau`**：在 `useStunBaton` 中为被击中玩家增加 **`4` 秒击晕免疫**（防掩体门口连晕霸凌），并接入 `BountyService`（袭击/偷窃增加悬赏、击杀通缉目标领取赏金、隐身斗篷干扰雷达），保持偷基地与单击返还赃物逻辑不变。
+- **`CarryAndHatchService.luau`**：野外拾取遗物时授予悬赏（带 `BountyAwarded` 防刷标记），De-Rust 交付后发放 `15%` Delivery Dividend 分红，抱起 `Mythic / Secret / Meteor` 时广播全服通缉横幅并挂载彩虹光柱。
 
 ### 客户端职责
-- **`VFXAndGuideController.client.luau`**：在 `RenderStepped` 按同一服务器时间戳本地移动 `120` stud 高的半透明发光海啸墙、水花粒子、镜头震动与水声（完全不受 `StreamingEnabled` 限制，低端手机稳 60 帧）。
-- **`HUDController.client.luau`**：精简顶部状态栏为 **1 个核心波次倒计时胶囊**（青/紫/金配色预告）+ 神蛋全服通缉横幅。
+- **`VFXAndGuideController.client.luau`**：在 `RenderStepped` 按同一服务器时间戳本地移动 `120` stud 高的半透明发光海啸墙、水花粒子、镜头震动与水声（完全不受 `StreamingEnabled` 限制，低端手机稳 60 帧）；驱动客户端属主 `LinearVelocity` + `PlatformStand` 冲飞/翻滚物理、连续水下色调/模糊/水阻拖拽，以及 `BountyLaserTelegraph`/`BountyLaserStrike`/`BountyDroneHit`/`BountyLaunder`/`BountyClaimed` 特效。
+- **`HUDController.client.luau`**：白盒态展示核心波次倒计时胶囊 `TsunamiWavePill` + `ShelterStatusPill` + Studio 调参栏 `ProtoTunerBar`；右上角常驻高对比度电子悬赏价签 `BountyTagCard`（滚动 `$`、排名、无人机/隐身/安全区状态、`+X% BM CUT` 与安全区语境按钮 `LAUNDER 40%`）。
 
 ### 不可破坏的工程红线
 - 保留 `BaseIncomeService.luau`、`PvEGuardService.luau`、`BlackMarketService.luau` 的 `--!native` 头。
@@ -99,6 +118,6 @@
 
 | 阶段 | 目标 | 交付内容 | 验收标准 |
 | :--- | :--- | :--- | :--- |
-| **Step 0 · 白盒原型（下一步立即执行）** | 低成本验证「海啸发牌」核心手感 | 在独立 `600` stud 白盒跑道上搭建：5 个宽容发光掩体（外扩 `3–4` stud）+ 服务端数学波次导演（`48 / 74 / 102` stud/s、`22–28s` 间隔）+ 客户端 60FPS 发光海啸 + 浪退逐段刷蛋 + 掉蛋不死（保留 `25%` 保险） | 进 Studio 实测 10 分钟确认浪速、间隔、掩体间距与掉蛋手感爽快；控制台 `0` 报错/`0` 警告 |
-| **Step 1 · 1600 stud 六区实景铺装** | 替换白盒，全面落地高饱和轻卡通阶梯 | 按 Step 0 定稿参数建造 `~1600 × 220` 阶梯长廊、6 区鲜艳主题与 `100+` stud 巨型地标、收益招牌、掩体梯队与 **Zone 6 单向返程滑道**，接入 `55–75` 活蛋分批刷蛋 | 射线 `0` 断层、所有掩体 AABB 与视觉严丝合缝、低端模拟视角流畅无掉帧 |
-| **Step 2 · 通缉、防连晕与全量验收** | 闭环 PvP 与长线体验 | 实装神蛋全服通缉播报与通天彩虹光柱、`StunBaton` `4s` 击晕免疫、昼夜纯光影化、全量 `rojo build` + Playtest 回归 | 基地互偷正常、`0` 报错/`0` 警告、`SaveMyLoot` / 扫描 / 融合 / 黑市均正常闭环 |
+| **Step 0 · 白盒原型 + 黑市电子悬赏令（✅ 已完成并验收）** | 低成本验证「海啸发牌」核心手感与悬赏闭环 | 独立 `600` stud 白盒跑道（`X=1200`，5 个宽容掩体外扩 `+3.5` XZ / `+4.0` Y-up）+ 固定浪速与节奏（`48 / 74 / 102` stud/s、`60–75s` 间隔、`FirstWaveDelay=18s`、`5s` 预告）+ 分层命中反馈（Aqua 冲飞翻滚 / Void 重拍减速 / Gold 淹死 KO、水下拖曳）+ 掉 `1` 件遗物与 `25%` 现金保险 + 原创 `NEON BOUNTY`（`$0–$100K` 滚动池、Enforcer Drones、Sky-Lock Laser、`LAUNDER 40%`）+ `4s` 击晕免疫 | `rojo build` 退出码 `0`、5 车道射线 `0` 断层、正式 6 区零件数零改动、Playtest `0` 报错/`0` 警告（已全部验收通过） |
+| **Step 1 · 1600 stud 六区实景铺装（下一步立即执行）** | 替换白盒，全面落地高饱和轻卡通阶梯 | 按 Step 0 定稿参数建造 `~1600 × 220` 阶梯长廊、6 区鲜艳主题与 `100+` stud 巨型地标、收益招牌、掩体梯队与 **Zone 6 单向返程滑道**，接入 `55–75` 活蛋分批刷蛋，上线后退役临时白盒与传送门 | 射线 `0` 断层、所有掩体 AABB 与视觉严丝合缝、低端模拟视角流畅无掉帧 |
+| **Step 2 · 正式图接入、昼夜纯光影化与全量验收** | 闭环 PvP 与长线体验 | 正式图全面接入海啸与 `NEON BOUNTY`、移除 `NightLockdownWall` 实现昼夜纯光影化、全量 `rojo build` + Playtest 回归 | 基地互偷正常、`0` 报错/`0` 警告、`SaveMyLoot` / 扫描 / 融合 / 黑市 / 悬赏均正常闭环 |
