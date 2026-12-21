@@ -1,6 +1,7 @@
 ## Current State
-- In Progress (NOT merged / NOT pushed / NOT in PR-23): `feat/pr-21-zone3-4-rebuild` (**Studio Cloud v53**, PlaceId `117241834947833`)
-- Completed this session:
+- Pushed on GitHub (NOT merged into `main`): `origin/feat/pr-21-zone3-4-rebuild` (**Studio Cloud v53**, PlaceId `117241834947833`)
+- **Approved Next-Phase Architecture**: [`docs/v2-tsunami-redesign.md`](v2-tsunami-redesign.md) — **v2.0「海啸发牌」重构定稿** (compact `~1600 × 220` vibrant ascending neon staircase + single-rhythm Tsunami Dealer wave `48 / 74 / 102` stud/s every `22–28s` + `+3–4` stud forgiving shelter AABBs + drop-not-kill w/ `25%` insurance + `4s` StunBaton stun immunity + Zone 6-only return chute + Mythic/Secret/Meteor global bounty beam). Replaces the earlier v1.0 Google Doc discussion draft.
+- Completed previously on this branch (commits `e5f6589`, `d8b8d3b`, Studio Cloud v53):
   - **Seamless Multi-Zone Continuity & Unblocked Updrafts (`Studio Cloud v53`)**:
     - **Zone 2 (`Zone2_ContinuityPaths`) + `ZoneThresholds`**: central cobblestone trail spine (`Z=-380..-960`) + two angled branch trails guiding straight to Zone 3 Twin Bridges (`X=±110`), plus 4 flush seam-blending threshold rugs (`SeamRug_Z1Z2/Z2Z3/Z3Z4/Z4Z5`).
     - **Zone 3 (`Zone3_ContinuityLinks`)**: centered `CausewayBollard_11_±1` to `X=±22`, built `ChasmCenterRamp_South` & `ChasmCenterRamp_North` (`WedgePart`, `34x27.2x60`, flush `Y=0 <-> -27.2`), added non-ramp Dam Ledge Balustrades (`Z=-981.2 / -1538.8`, leaving all 5 lanes open), relocated 4 bridge-blocked `ChasmUpdraft` pads to open sky (`X=±74, Z=-1180/-1340`).
@@ -17,5 +18,9 @@
 - Key files: `GameConfig.luau`, `RelicConfig.luau`, `RelicSpawnerService.luau`, `WorldCycleService.luau`, `MovementAuthorityService.luau`, `PvEGuardService.luau`, `MonetizationAndRewardsService.luau`, `HUDController.client.luau`, `HUD/Panels.luau`, `VFXAndGuideController.client.luau`
 
 ## Next Step
-- Target: Open Studio viewport for a quick visual walkthrough of the rebuilt Zones 3, 4, 5 seam, and 6 (especially lighting/crystal brightness & bridge laser feel), then polish anything desired before pushing/merging `feat/pr-21-zone3-4-rebuild`
-- Must NOT touch: `--!native` headers (`BaseIncomeService`, `PvEGuardService`, `BlackMarketService`) or remaining `GameConfig.GamePasses` (6) / `GameConfig.DevProducts` (4: `SaveMyLoot`, `ShieldExtend`, `ServerLuck2x`, `ShieldBreaker`) keys
+- Target: Read `docs/v2-tsunami-redesign.md` and build **Step 0 (600-stud Whitebox Tsunami-Dealer Prototype)** first to validate core feel before scaling to the full 1600-stud 6-zone rebuild:
+  - Fixed wave tiers (`48 / 74 / 102` stud/s, `22–28s` cadence, `5s` telegraph) — never scale wave speed to max-speed veterans.
+  - Server pure-math `waveZ` in 20Hz loop (`PvEGuardService` / `WorldCycleService`) + `+3–4` stud forgiving shelter AABBs (5 whitebox shelters).
+  - Client 60FPS `RenderStepped` glowing 120-stud wave (`StreamingEnabled = true` compatible) + wave-dealt relics per segment + drop-not-kill with `25%` Cash Insurance.
+  - Verify `rojo build` exit `0`, Playtest `0` errors/warnings, and tune wave/shelter feel for 10 min before starting Step 1.
+- Must NOT touch: `--!native` headers (`BaseIncomeService`, `PvEGuardService`, `BlackMarketService`), `PvEGuardService.GetSummary()`, or remaining `GameConfig.GamePasses` (6) / `GameConfig.DevProducts` (4: `SaveMyLoot`, `ShieldExtend`, `ServerLuck2x`, `ShieldBreaker`) keys (keep `SummonMeteor` removed).
