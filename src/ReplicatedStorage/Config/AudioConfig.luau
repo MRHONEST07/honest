@@ -86,6 +86,14 @@ AudioConfig.Cues = {
 		PitchJitter = 0.08,
 		Cooldown = 0.10,
 	},
+	RelicPickup = {
+		Asset = "rbxassetid://87663626769514",
+		Volume = 0.48,
+		PlaybackSpeed = 1.18,
+		Looping = false,
+		PitchJitter = 0.07,
+		Cooldown = 0.10,
+	},
 	ImpactHit = {
 		Asset = "rbxassetid://73168198865721",
 		Volume = 0.58,
@@ -172,6 +180,7 @@ AudioConfig.VFXToCue = {
 	StunSwing = "SwishAction",
 	StunHit = "ImpactHit",
 	GrappleZip = "SwishAction",
+	RelicPickup = "RelicPickup",
 	ShieldLocked = "RewardChime",
 	JumpPadBoost = "SpringBoing",
 	OverdriveBoost = "UpgradeBought",

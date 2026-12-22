@@ -779,8 +779,7 @@ function CarryAndHatchService.Start()
 				model:Destroy()
 				local grabbedDef = RelicConfig.ById[entry.RelicId]
 				if not grabbedDef or (grabbedDef.Rarity ~= "Secret" and grabbedDef.Rarity ~= "Mythic") then
-					-- Reuse SwishAction cue mapping with no Vector3 args (zero beam VFX) for normal grab audio.
-					DataProfileService.FireVFX(player, "GrappleZip")
+					DataProfileService.FireVFX(player, "RelicPickup", grabPos, grabbedDef and grabbedDef.Rarity or "Common")
 				end
 				if typeof(starterPadIdx) == "number" then
 					RelicSpawnerService.ScheduleStarterPadRestock(starterPadIdx)
