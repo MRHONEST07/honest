@@ -1,7 +1,7 @@
 ## Current State
-- Local branch: `feat/pr-22-polish` (based on `origin/feat/pr-21-zone3-4-rebuild` `75c8202`; **NOT pushed yet**; PR #21 remains `OPEN`/`CONFLICTING` against `origin/main` — do not touch `main` until resolved). **Studio Cloud PlaceVersion `v73` / TeamCreate Saved**, PlaceId `117241834947833`.
+- Branch: `feat/pr-22-polish` (rebased onto `origin/main` `666dcec` after PR #21 merged into `main`; PR #22 targets `main`). **Studio Cloud PlaceVersion `v73` / TeamCreate Saved**, PlaceId `117241834947833`.
 - **Active Architecture Spec**: [`docs/v2-tsunami-redesign.md`](v2-tsunami-redesign.md) — **v2.0「海啸发牌」重构定稿 (Steps 0, 1, 2 + PR #22 Visual/0–30s Polish COMPLETED)**.
-- **Completed in PR #22 (commits `9c1c5d0` + final pre-PR commit, synced Disk ↔ Studio Edit DataModel & Cloud `v72`→`v73`)**:
+- **Completed in PR #22 (commits `dd2ded0` + `9a49afd`, rebased from `9c1c5d0` + `4ef985d` onto `origin/main` `666dcec`; synced Disk ↔ Studio Edit DataModel & Cloud `v72`→`v73`)**:
   - **6 Zone Landmarks & 10 Safe Shelters Polish (`Workspace.World` `PR22_Polish`, v72→v73)**:
     - Added **160/160** decorative parts (`Anchored=true, CanCollide=false, CanQuery=false, CanTouch=false, CastShadow=false`), **4/4** `Shadows=false` `SurfaceLight`s (`Shelter_Z1_A, Z1_B, Z3_A, Z6_A`), `castShadow=-11` net (`SafeAvenue` flat strips + Zone 6 decor cleanup).
     - Seated Z1 `SunVane_1..4`, Z4 `PrismShard_1..4` + 8-point lotus collar, and Z5 `AnchorFinN/S` buttresses with zero floating gaps; upgraded Z6 Singularity Crown Portal framing around `Zone6GiantHoloEgg`.
@@ -26,7 +26,7 @@
 ## Next Step
 - **PR #22 (`feat/pr-22-polish`) is COMPLETE & saved to Cloud `v73` — ready for PR submission / PR #23!**
 - Open items before/after next PR:
-  1. Resolve PR #21 merge conflicts with `origin/main` (or stack PR #22 targeting `feat/pr-21-zone3-4-rebuild`), then push `feat/pr-22-polish` and open PR when approved by user.
+  1. Review & merge PR #22 (`feat/pr-22-polish` → `main`) once approved by user (PR #21 is already merged into `main` at `666dcec`).
   2. Minor optional follow-ups (PR #23): dedicated `RelicPickup` `VFXToCue` key instead of zero-arg `GrappleZip`; optional `FrontierPylon_0` / `RebirthPortal` framing polish for `FallbackSpawn`; optional low-angle (`y=10`) `ShelterSign` offset tweak if needed.
   3. Recommended: user manual Galaxy A06 / multiplayer end-to-end playtest before publishing live build.
 - **Must NOT touch**: `--!native` headers (`BaseIncomeService`, `PvEGuardService`, `BlackMarketService`), `PvEGuardService.GetSummary()`, `GameConfig.GamePasses` (6) / `GameConfig.DevProducts` (4: `SaveMyLoot`, `ShieldExtend`, `ServerLuck2x`, `ShieldBreaker`; keep `SummonMeteor` removed).
