@@ -398,7 +398,7 @@ local function useStunBaton(player: Player)
 			DataProfileService.Notify(bestTarget, "ZAPPED by " .. player.DisplayName .. "'s Neon Stun Baton! (4s stun immunity)", "Warning", 3)
 		end
 	elseif blockedByShelter then
-		DataProfileService.Notify(player, "Blocked! Target is protected inside a Safe Shelter!", "Info", 2.5)
+		DataProfileService.Notify(player, "Blocked! Target is inside a Signal Shield!", "Info", 2.5)
 	elseif blockedBySafeZone then
 		DataProfileService.Notify(player, "Safe Zone (Z >= -180)! You can only stun rivals north of Zone 1 Arch or intercept base thieves!", "Info", 2.5)
 	else

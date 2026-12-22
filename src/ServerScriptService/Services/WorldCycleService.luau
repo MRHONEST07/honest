@@ -103,11 +103,11 @@ local function beginTelegraph(chosenTier: string)
 	WorldCycleService.BroadcastTsunamiState()
 
 	if tier.Id == "Gold" then
-		DataProfileService.Broadcast("GOLD METEOR WAVE (102/s) IN 5s! HIGH-TIER EGGS + 60s SCAN BOOST!", "Secret", 4.5)
+		DataProfileService.Broadcast("OVERDRIVE SCAN (102/s) IN 5s! HIGH-TIER CONTRABAND + 60s SCAN BOOST!", "Secret", 4.5)
 	elseif tier.Id == "Void" then
-		DataProfileService.Broadcast("VOID WAVE (74/s) IN 5s! TAKE SHELTER!", "Warning", 3.5)
+		DataProfileService.Broadcast("BLACKOUT PURGE (74/s) IN 5s! ENTER SIGNAL SHIELD!", "Warning", 3.5)
 	else
-		DataProfileService.Broadcast("AQUA WAVE (48/s) IN 5s! FRESH EGGS INCOMING!", "Info", 3.5)
+		DataProfileService.Broadcast("EMP SWEEP (48/s) IN 5s! CONTRABAND DROPPING!", "Info", 3.5)
 	end
 end
 
