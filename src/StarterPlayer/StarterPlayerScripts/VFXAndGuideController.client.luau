@@ -486,13 +486,24 @@ local lastTelegraphedWaveId = -1
 local playerGui = player:WaitForChild("PlayerGui")
 local oldOverlay = playerGui:FindFirstChild("TsunamiFeedbackOverlay")
 if oldOverlay then oldOverlay:Destroy() end
+local oldBannerOverlay = playerGui:FindFirstChild("TsunamiBannerOverlay")
+if oldBannerOverlay then oldBannerOverlay:Destroy() end
 
 local feedbackGui = Instance.new("ScreenGui")
 feedbackGui.Name = "TsunamiFeedbackOverlay"
 feedbackGui.IgnoreGuiInset = true
+feedbackGui.ScreenInsets = Enum.ScreenInsets.None
 feedbackGui.ResetOnSpawn = false
 feedbackGui.DisplayOrder = 15
 feedbackGui.Parent = playerGui
+
+local bannerGui = Instance.new("ScreenGui")
+bannerGui.Name = "TsunamiBannerOverlay"
+bannerGui.ScreenInsets = Enum.ScreenInsets.CoreUISafeInsets
+bannerGui.ClipToDeviceSafeArea = true
+bannerGui.ResetOnSpawn = false
+bannerGui.DisplayOrder = 16
+bannerGui.Parent = playerGui
 
 local surgeTint = Instance.new("Frame")
 surgeTint.Name = "SurgeTint"
@@ -528,8 +539,8 @@ edgeGlowStroke.Parent = edgeGlow
 local impactBanner = Instance.new("TextLabel")
 impactBanner.Name = "ImpactBanner"
 impactBanner.AnchorPoint = Vector2.new(0.5, 0.5)
-impactBanner.Size = UDim2.new(0.72, 0, 0, 58)
-impactBanner.Position = UDim2.new(0.5, 0, 0.36, 0)
+impactBanner.Size = UDim2.fromScale(0.72, 0.11)
+impactBanner.Position = UDim2.fromScale(0.5, 0.36)
 impactBanner.BackgroundTransparency = 1
 impactBanner.Font = Enum.Font.GothamBlack
 impactBanner.Text = ""
@@ -538,7 +549,12 @@ impactBanner.TextStrokeColor3 = Color3.fromRGB(14, 18, 32)
 impactBanner.TextStrokeTransparency = 0.1
 impactBanner.TextScaled = true
 impactBanner.Visible = false
-impactBanner.Parent = feedbackGui
+impactBanner.Parent = bannerGui
+
+local impactBannerSizeConstraint = Instance.new("UISizeConstraint")
+impactBannerSizeConstraint.MinSize = Vector2.new(220, 34)
+impactBannerSizeConstraint.MaxSize = Vector2.new(900, 74)
+impactBannerSizeConstraint.Parent = impactBanner
 
 local impactBannerScale = Instance.new("UIScale")
 impactBannerScale.Scale = 1
