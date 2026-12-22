@@ -943,6 +943,7 @@ local function stepTsunamiWave(now: number, snaps: {PlayerSnapshot})
 	local track = TsunamiConfig.Track
 	local waveZ = TsunamiConfig.ComputeWaveZ(w.StartZ, w.StartTime, w.Speed, now)
 	local tier = TsunamiConfig.Tiers[w.WaveType] or TsunamiConfig.Tiers.Aqua
+	local halfFront, halfBack = TsunamiConfig.GetWaveHalfExtents(w.WaveType)
 
 	-- Wave-dealt per-segment relic refresh (zero single-frame spike!)
 	for _, seg in TsunamiConfig.Segments do
@@ -955,12 +956,12 @@ local function stepTsunamiWave(now: number, snaps: {PlayerSnapshot})
 		end
 	end
 
-	if waveZ > w.EndZ + track.WaveHitHalfBack then
+	if waveZ > w.EndZ + halfBack then
 		return
 	end
 
-	local minWaveZ = waveZ - track.WaveHitHalfBack
-	local maxWaveZ = waveZ + track.WaveHitHalfFront
+	local minWaveZ = waveZ - halfBack
+	local maxWaveZ = waveZ + halfFront
 
 	for _, snap in snaps do
 		local uid = snap.Player.UserId
@@ -968,7 +969,7 @@ local function stepTsunamiWave(now: number, snaps: {PlayerSnapshot})
 		if not TsunamiConfig.IsInTrackHitBounds(pos) then continue end
 		if isSnapSafeHaven(snap) then
 			if hitWaveIdByUser[uid] ~= w.WaveId
-				and waveZ > pos.Z + 18
+				and waveZ > pos.Z + halfBack + 4
 				and TsunamiConfig.FindContainingShelter(pos) ~= nil
 			then
 				BountyService.AwardTsunamiSurvivalBonus(snap.Player, w.WaveId)

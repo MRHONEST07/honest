@@ -92,13 +92,14 @@ local function beginTelegraph(chosenTier: string)
 	local tier = TsunamiConfig.Tiers[chosenTier] or TsunamiConfig.Tiers.Aqua
 	local now = workspace:GetServerTimeNow()
 	local track = TsunamiConfig.Track
+	local _, halfBack = TsunamiConfig.GetWaveHalfExtents(tier.Id)
 	waveId += 1
 	wavePhase = "Telegraph"
 	waveType = tier.Id
 	waveSpeed = tier.Speed
 	waveTelegraphStartTime = now
 	waveStartTime = now + track.TelegraphSeconds
-	waveEndTime = waveStartTime + ((track.EndZ - track.StartZ) / tier.Speed)
+	waveEndTime = waveStartTime + ((track.EndZ + halfBack - track.StartZ) / tier.Speed)
 	nextWaveAt = waveStartTime
 	WorldCycleService.BroadcastTsunamiState()
 
