@@ -1,32 +1,29 @@
 ## Current State
-- Branch: `feat/pr-22-polish` (rebased onto `origin/main` `666dcec` after PR #21 merged into `main`; PR #22 targets `main`). **Studio Cloud PlaceVersion `v73` / TeamCreate Saved**, PlaceId `117241834947833`.
-- **Active Architecture Spec**: [`docs/v2-tsunami-redesign.md`](v2-tsunami-redesign.md) — **v2.0「海啸发牌」重构定稿 (Steps 0, 1, 2 + PR #22 Visual/0–30s Polish COMPLETED)**.
-- **Completed in PR #22 (commits `dd2ded0` + `9a49afd`, rebased from `9c1c5d0` + `4ef985d` onto `origin/main` `666dcec`; synced Disk ↔ Studio Edit DataModel & Cloud `v72`→`v73`)**:
-  - **6 Zone Landmarks & 10 Safe Shelters Polish (`Workspace.World` `PR22_Polish`, v72→v73)**:
-    - Added **160/160** decorative parts (`Anchored=true, CanCollide=false, CanQuery=false, CanTouch=false, CastShadow=false`), **4/4** `Shadows=false` `SurfaceLight`s (`Shelter_Z1_A, Z1_B, Z3_A, Z6_A`), `castShadow=-11` net (`SafeAvenue` flat strips + Zone 6 decor cleanup).
-    - Seated Z1 `SunVane_1..4`, Z4 `PrismShard_1..4` + 8-point lotus collar, and Z5 `AnchorFinN/S` buttresses with zero floating gaps; upgraded Z6 Singularity Crown Portal framing around `Zone6GiantHoloEgg`.
-    - Unified lime-emerald `SAFE_NEON` (`RGB(82,255,76)`) across all 10 shelters (high contrast vs cyan floors/pillars & Aqua/Void/Gold waves); trimmed fascia `<= canopyTop - 0.14`; lifted all 10 `ShelterSign.StudsOffset` `4.50→5.60`.
-    - Relocated `CentralAbyssPlaza.GlobalLeaderboardBoard` `(0,6.5,15) → (16.8,6.5,15)` yaw `-50°` (all 6 `LB_RAY` checks `CLEAR`, `DataProfileService.luau:617` lookup intact); removed dead `SoundService.GameAudio.StealBGM` (`0` refs in `src/`, `18` AudioPlayers remain).
-  - **0–30s Onboarding, Guide Beam, Wave VFX & Bounty Tag Clearance**:
-    - `VFXAndGuideController.client.luau`: refined `Onboarding3DBeam` + reused `OnboardingGuideRing` (smooth lerp, proximity fade, `Active`-wave shelter priority using `workspace:GetServerTimeNow()`), `TsunamiEdgeGlow` border pulse/shelter green, `ImpactBanner` `UIScale` punch, harmonic shake + `FOV` tweens, `DrownKO` 4.0s failsafe, precomputed tables & capped pools (zero per-frame allocs).
-    - `BountyService.luau`: `BountyPriceTag` `Size` `9.6×2.5→6.6×1.7`, `StudsOffset` `7.8→4.55`, `MaxDistance` `360→260` (clears `TsunamiWavePill` cleanly with zero overlap).
-  - **Audio Mix, Cooldowns & First-Grab SFX**:
-    - `AudioConfig.luau`: rebalanced all 18 cues (peak `0.68`, exact `18` `rbxassetid://` preserved, zero invented IDs), added optional `Cooldown` + `PitchJitter` tuning, mapped `OverdriveBoost → UpgradeBought`.
-    - `AudioController.client.luau`: enforced per-cue `spec.Cooldown` (non-looping cues; `DayBGM` & existing throttles preserved).
-    - `CarryAndHatchService.luau`: emits zero-arg `FireVFX(player, "GrappleZip")` on Common/Rare/Epic/Legendary relic grabs (reuses `SwishAction` `vol=0.46`, zero stray VFX parts).
-- **Previous Baseline — Step 2 (`7eb88ae`, Cloud `v68`) / Step 1 (`84404bf` + `838d943`, Cloud `v67`) / Step 0 (`eee47d3`, Cloud `v53`)**:
-  - Pure Day/Night lighting ambiance (`NightLockdownWall`/`ReturnChute` removed), 1600-stud 6-zone ascending neon staircase, 10 forgiving shelters, `Zone6GiantHoloEgg`, responsive mobile HUD, `Neon Bounty`.
+- Branch: `feat/pr-23-pickup-mobile-polish` (branched from `origin/main` `2e3c08b` after PR #21 `666dcec` and PR #22 `2e3c08b` both merged into `main`; PR #23 targets `main`). **Studio Cloud PlaceVersion `v75` / TeamCreate Saved**, PlaceId `117241834947833`.
+- **Active Architecture Spec**: [`docs/v2-tsunami-redesign.md`](v2-tsunami-redesign.md) — **v2.0「海啸发牌」重构定稿 (Steps 0, 1, 2 + PR #22 + PR #23 COMPLETED)**.
+- **Completed in PR #23 (synced Disk ↔ Studio Edit DataModel & Cloud `v75`)**:
+  - **Dedicated `RelicPickup` Audio Cue & Rarity-Tinted VFX**:
+    - `AudioConfig.luau`: added `AudioConfig.Cues.RelicPickup` (reusing verified `rbxassetid://87663626769514`, `Volume=0.48`, `PlaybackSpeed=1.18`, `PitchJitter=0.07`, `Cooldown=0.10`) + `VFXToCue.RelicPickup = "RelicPickup"` (exact `11` unique asset IDs preserved, zero invented IDs).
+    - `CarryAndHatchService.luau`: switched zero-arg `"GrappleZip"` → `FireVFX(player, "RelicPickup", grabPos, rarity)` (non-`Secret`/`Mythic` grabs; `GrappleZip` is now exclusively used by `RaidAndGadgetService.luau:423`).
+    - `VFXAndGuideController.client.luau`: nil-safe `RelicPickup` handler using precomputed `RELIC_PICKUP_STYLES` + capped `spawnBurstRing` / `spawnParticlePop` (`Common` mint, `Rare` cyan, `Epic` violet, `Legendary` gold); deduped `OnboardingSync` `step==2` double-pop (`0.45s`); smoothly lerped `currentGuideRingY` across elevation changes.
+  - **`SafeAvenue` / `FallbackSpawn` Framing Polish (`Workspace.World.SafeAvenue.PR23_Polish`, v75)**:
+    - Widened center gateway by moving `FrontierPylon_0` + `PylonRing` `(0,*,0) → (-42,*,0)` with non-colliding shadowless symmetric twins at `(+42,*,0)` (`MaterialVariant` matched: `BrushedSciFiArmorMetal`); anchored overhead `WorldSign` (`EGG & RELIC HUNT ZONE`) at `X=0, Y=18.5`.
+    - Relocated `CentralAbyssPlaza.GlobalLeaderboardBoard` → `(-11.8, 6.5, 5.0)` yaw `+22°` (`ALL_10_RAYS=CLEAR`, `PR22_POLISH_PARTS_INTACT=160`).
+- **Previous Baselines — PR #22 (`2e3c08b`, Cloud `v73`) / Step 2 (`7eb88ae`, Cloud `v68`) / Step 1 (`84404bf` + `838d943`, Cloud `v67`) / Step 0 (`eee47d3`, Cloud `v53`)**:
+  - 6 zone landmarks + 10 lime-emerald safe shelters (`PR22_Polish` 160 parts + 4 non-shadow `SurfaceLight`s), `BountyPriceTag` HUD clearance, audio mix & cooldowns, pure Day/Night ambiance (`NightLockdownWall`/`ReturnChute`/`StealBGM` removed), 1600-stud 6-zone staircase, `Zone6GiantHoloEgg`, responsive mobile HUD, `Neon Bounty`.
 - **Verified by**:
-  - `rojo build default.project.json -o _verify.rbxl` (`ROJO_EXIT=0`, `VERIFY_SIZE=166277`, deleted); byte-exact DJB2 LF-normalized sync verified across all 5 modified scripts (`AudioConfig`, `AudioController`, `VFXAndGuideController`, `BountyService`, `CarryAndHatchService`).
-  - Redlines intact: `--!native` line 1 on `BaseIncomeService`, `PvEGuardService`, `BlackMarketService`; `PvEGuardService.GetSummary()` intact; `GameConfig` `GP=6, DP=4` (`SummonMeteor` removed); `TsunamiConfig.Shelters` `mismatches=0`; sightline rays `X=-25,0,+25` CLEAR to `CrownBase`.
-  - Playtest regression (`v73`, `ViewportSize=1332.8×548`, **`0` Lua errors / `0` warnings**): **`56.5 FPS`** (`avgMs=17.71, medianMs=17.62, p95Ms=21.08`; `v72` measured `59.6 FPS`), `GameAudio=18` (`StealBGM` gone, `DayBGM` playing), zero-arg `GrappleZip` (`sawPlaying=true, maxTimePos=0.086, workspaceDelta=0`), live `BountyPriceTag` (`$2.00K BOUNTY`) + `AQUA` wave (`0` overlap), live `Void` shelter cover & `Onboarding3DBeam` verified.
-  - Cloud save: `save_place` → **TeamCreate `v73`**.
+  - `rojo build default.project.json -o _verify.rbxl` (`ROJO_EXIT=0`, `VERIFY_SIZE=166938`, deleted); byte-exact DJB2 LF-normalized sync verified across all 5 scripts (`AudioConfig`, `AudioController`, `VFXAndGuideController`, `BountyService`, `CarryAndHatchService`).
+  - Redlines intact: `--!native` line 1 on `BaseIncomeService`, `PvEGuardService`, `BlackMarketService`; `PvEGuardService.GetSummary()=1`; `GameConfig` `GP=6, DP=4` (`SummonMeteor` removed); `TsunamiConfig.Shelters` untouched; `PR22_Polish=160`.
+  - Playtest regression (`v75`, **`0` Lua errors / `0` warnings**, **`60.0 FPS`**, `avgMs=16.66, medianMs=16.73, p95Ms=19.59`, `ViewportSize=1332.8×548`): `GameAudio=19` (`RelicPickup` `1.18x/0.48`, `StealBGM` gone, `DayBGM` playing), live `RelicPickup` E2E (`sawPlay=true, maxTimePos=0.104, hadBurstRing=true, hadPopAnchor=true, leaksAfterDecay=0`), multi-wave (`Aqua` + `Void`), pure Day/Night (`ClockTime 14→20.5`, `NightLockdownWall=false`).
+  - Galaxy A06 `800×360` HUD math audit: `UIScale=0.50`, `clipping_800x360=[]`, `overlaps_800x360=[]`, `inset302_check=[]`.
+  - Visual captures: `PR23_FallbackSpawn_View`, `PR23_Base6_Doorway`, `PR23_Base7_Doorway`, `PR23_Client_Spawn` verified clean (note: Studio 3D capture hit a transient `#17171C` GPU blank glitch after `PR23_Client_Spawn`, so `RelicPickup` pop was verified functionally via `ChildAdded` + `Debris` decay rather than screenshot pixels).
+  - Cloud save: `save_place` → **TeamCreate `v75`**.
 - **Key files**: `GameConfig.luau`, `TsunamiConfig.luau`, `AudioConfig.luau`, `AudioController.client.luau`, `VFXAndGuideController.client.luau`, `BountyService.luau`, `CarryAndHatchService.luau`, `RelicSpawnerService.luau`, `PvEGuardService.luau`, `WorldCycleService.luau`, `MovementAuthorityService.luau`, `RaidAndGadgetService.luau`, `GameBootstrap.server.luau`, `HUD/UIKit.luau`, `HUDController.client.luau`.
 
 ## Next Step
-- **PR #22 (`feat/pr-22-polish`) is COMPLETE & saved to Cloud `v73` — ready for PR submission / PR #23!**
-- Open items before/after next PR:
-  1. Review & merge PR #22 (`feat/pr-22-polish` → `main`) once approved by user (PR #21 is already merged into `main` at `666dcec`).
-  2. Minor optional follow-ups (PR #23): dedicated `RelicPickup` `VFXToCue` key instead of zero-arg `GrappleZip`; optional `FrontierPylon_0` / `RebirthPortal` framing polish for `FallbackSpawn`; optional low-angle (`y=10`) `ShelterSign` offset tweak if needed.
-  3. Recommended: user manual Galaxy A06 / multiplayer end-to-end playtest before publishing live build.
+- **PR #23 (`feat/pr-23-pickup-mobile-polish`) is COMPLETE & saved to Cloud `v75` — ready for review/merge!**
+- Open items:
+  1. Review & merge PR #23 (`feat/pr-23-pickup-mobile-polish` → `main`) once approved by user (PR #21 `666dcec` & PR #22 `2e3c08b` are already merged into `main`).
+  2. Manual Galaxy A06 physical-device & multiplayer end-to-end playtest (and optional `RelicPickup` live visual check after refreshing Studio GPU viewport) before publishing live build.
+  3. Optional follow-ups: low-angle (`y=10`) `ShelterSign` offset tweak if needed; live player retention / wave cadence balancing.
 - **Must NOT touch**: `--!native` headers (`BaseIncomeService`, `PvEGuardService`, `BlackMarketService`), `PvEGuardService.GetSummary()`, `GameConfig.GamePasses` (6) / `GameConfig.DevProducts` (4: `SaveMyLoot`, `ShieldExtend`, `ServerLuck2x`, `ShieldBreaker`; keep `SummonMeteor` removed).

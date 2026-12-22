@@ -140,9 +140,19 @@ local guideRingPart: Part? = nil
 local guideAtt0: Attachment? = nil
 local guideAtt1: Attachment? = nil
 local currentGuidePos: Vector3? = nil
+local currentGuideRingY = 0.18
 local lastGuideMode = ""
 local lastGuidePulseIdx = -1
 local guideHidden = true
+local lastRelicPickupAt = -10
+
+type PickupStyle = { Main: Color3, Spark: Color3, Radius: number, Count: number }
+local RELIC_PICKUP_STYLES: {[string]: PickupStyle} = {
+	Common = { Main = Color3.fromRGB(145, 255, 210), Spark = Color3.fromRGB(240, 255, 248), Radius = 6.5, Count = 8 },
+	Rare = { Main = Color3.fromRGB(64, 224, 255), Spark = Color3.fromRGB(215, 250, 255), Radius = 7.5, Count = 10 },
+	Epic = { Main = Color3.fromRGB(190, 95, 255), Spark = Color3.fromRGB(242, 215, 255), Radius = 8.5, Count = 12 },
+	Legendary = { Main = Color3.fromRGB(255, 215, 64), Spark = Color3.fromRGB(255, 248, 200), Radius = 10.0, Count = 14 },
+}
 
 local function ensureGuideBeam()
 	local char = player.Character
@@ -322,10 +332,12 @@ local function updateGuideBeam(root: BasePart?, hum: Humanoid?, now: number, dt:
 
 	if guideHidden or not currentGuidePos then
 		currentGuidePos = target
+		currentGuideRingY = ringY
 		guideHidden = false
 	else
 		local alpha = 1 - math.exp(-10 * dt)
 		currentGuidePos = currentGuidePos:Lerp(target, alpha)
+		currentGuideRingY += (ringY - currentGuideRingY) * alpha
 	end
 
 	local pos = currentGuidePos :: Vector3
@@ -361,7 +373,7 @@ local function updateGuideBeam(root: BasePart?, hum: Humanoid?, now: number, dt:
 	local baseDiam = (mode == "shelter") and 8.2 or 4.6
 	local diam = baseDiam + pulseNorm * ((mode == "shelter") and 2.2 or 1.4)
 	rp.Size = Vector3.new(0.16, diam, diam)
-	rp.CFrame = CFrame.new(pos.X, ringY, pos.Z) * CFrame.Angles(0, 0, math.rad(90))
+	rp.CFrame = CFrame.new(pos.X, currentGuideRingY, pos.Z) * CFrame.Angles(0, 0, math.rad(90))
 	rp.Transparency = math.clamp(0.42 + (1 - pulseNorm) * 0.26 + (1 - proxScale) * 0.32, 0.25, 0.96)
 end
 
@@ -634,6 +646,7 @@ local function resetWaveFeedbackVisuals()
 	desiredWaveRumble = 0
 	guideHidden = true
 	currentGuidePos = nil
+	currentGuideRingY = 0.18
 	if activeFovTween then
 		activeFovTween:Cancel()
 		activeFovTween = nil
@@ -1341,8 +1354,10 @@ OnboardingSync.OnClientEvent:Connect(function(step: number, baseIdx: number)
 		local pos = getPlayerPos()
 		if pos then
 			if step == 2 then
-				spawnBurstRing(pos - Vector3.new(0, 1.5, 0), 10, Color3.fromRGB(72, 224, 255), 0.5)
-				spawnParticlePop(pos, Color3.fromRGB(255, 224, 88), Color3.fromRGB(72, 224, 255), 10, 14, 0.45)
+				if (os.clock() - lastRelicPickupAt) > 0.45 then
+					spawnBurstRing(pos - Vector3.new(0, 1.5, 0), 10, Color3.fromRGB(72, 224, 255), 0.5)
+					spawnParticlePop(pos, Color3.fromRGB(255, 224, 88), Color3.fromRGB(72, 224, 255), 10, 14, 0.45)
+				end
 			elseif step == 3 or step == 5 or step == 6 then
 				spawnBurstRing(pos - Vector3.new(0, 1.5, 0), 12, Color3.fromRGB(60, 255, 145), 0.55)
 				spawnParticlePop(pos, Color3.fromRGB(255, 228, 92), Color3.fromRGB(60, 255, 145), 12, 16, 0.5)
@@ -1426,6 +1441,15 @@ end
 VFXEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any, arg3: any)
 	if kind == "OpenPanel" and clientBus then
 		clientBus:Fire("OpenPanel", arg1)
+	elseif kind == "RelicPickup" then
+		local popPos = (typeof(arg1) == "Vector3" and arg1) or getPlayerPos()
+		if popPos then
+			local rarity = (typeof(arg2) == "string" and arg2) or "Common"
+			local style = RELIC_PICKUP_STYLES[rarity] or RELIC_PICKUP_STYLES.Common
+			lastRelicPickupAt = os.clock()
+			spawnBurstRing(popPos + Vector3.new(0, 0.9, 0), style.Radius, style.Main, 0.44)
+			spawnParticlePop(popPos + Vector3.new(0, 1.2, 0), style.Spark, style.Main, style.Count, 14, 0.42)
+		end
 	elseif kind == "DeRustStart" and typeof(arg1) == "Vector3" then
 		spawnBurstRing(arg1 + Vector3.new(0, 1.5, 0), 9.5, Color3.fromRGB(0, 255, 225), 0.65)
 		spawnBurstRing(arg1 + Vector3.new(0, 2.2, 0), 5.5, Color3.fromRGB(220, 255, 255), 0.38)
