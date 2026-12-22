@@ -64,6 +64,7 @@ gui.Name = "AbyssStealHUD"
 gui.ScreenInsets = Enum.ScreenInsets.CoreUISafeInsets
 gui.ClipToDeviceSafeArea = true
 gui.ResetOnSpawn = false
+gui.DisplayOrder = 20
 gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 gui.Parent = playerGui
 
@@ -114,7 +115,9 @@ local function bindViewportScale()
 	local cam = workspace.CurrentCamera
 	if cam then
 		vpConn = cam:GetPropertyChangedSignal("ViewportSize"):Connect(updateHudScale)
-		updateHudScale()
+		if applyResponsiveLayout then
+			updateHudScale()
+		end
 	end
 end
 workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(bindViewportScale)
@@ -394,13 +397,13 @@ modalBody.Parent = modalBackdrop
 -- Re-tune rail & modal dynamically across mobile landscape (2-col upper-left clearing thumbstick) vs tablet/PC
 applyResponsiveLayout = function(_safeW: number, _safeH: number)
 	if isCompactLayout then
-		leftRail.Position = UDim2.fromScale(0.015, 0.20)
-		leftRail.Size = UDim2.fromScale(0.195, 0.32)
-		leftRailConstraint.MinSize = Vector2.new(190, 140)
-		leftRailConstraint.MaxSize = Vector2.new(244, 188)
+		leftRail.Position = UDim2.fromScale(0.015, 0.18)
+		leftRail.Size = UDim2.fromScale(0.195, 0.375)
+		leftRailConstraint.MinSize = Vector2.new(190, 190)
+		leftRailConstraint.MaxSize = Vector2.new(244, 224)
 		railLayout.FillDirectionMaxCells = 2
-		railLayout.CellSize = UDim2.fromScale(0.48, 0.225)
-		railLayout.CellPadding = UDim2.fromScale(0.04, 0.033)
+		railLayout.CellSize = UDim2.fromScale(0.48, 0.234)
+		railLayout.CellPadding = UDim2.fromScale(0.04, 0.018)
 
 		modalBackdrop.Position = UDim2.fromScale(0.555, 0.50)
 		modalBackdrop.Size = UDim2.fromScale(0.62, 0.62)
