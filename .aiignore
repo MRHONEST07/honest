@@ -1,0 +1,40 @@
+# Roblox binary / XML place & model files (context-heavy)
+*.rbxl
+*.rbxlx
+*.rbxm
+*.rbxmx
+*.rbxl.lock
+*.rbxlx.lock
+
+# Build outputs & generated sourcemaps
+build/
+sourcemap.json
+_verify.rbxl*
+
+# Dependency packages & lockfiles
+Packages/
+DevPackages/
+ServerPackages/
+wally.lock
+package-lock.json
+pnpm-lock.yaml
+yarn.lock
+Cargo.lock
+*.lock
+
+# Large binary media & 3D source assets
+*.mp3
+*.wav
+*.ogg
+*.flac
+*.mp4
+*.mov
+*.webm
+*.fbx
+*.obj
+*.glb
+*.gltf
+*.blend
+*.psd
+*.zip
+*.tar.gz
