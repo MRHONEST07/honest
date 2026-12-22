@@ -4,20 +4,22 @@
 
 ---
 
-## 已完成里程碑（截至 PR #23 / `main` `8eeaa57`）
+## 已完成里程碑（截至 PR #28 / `main` `cfd777c`）
 
-- **v2.0「海啸发牌」核心重构（PR #21，`666dcec` / Cloud `v66`–`v68`）**
-  - 重建 1,600-stud 6 区霓虹阶梯长廊、10 座宽容掩体、顶层旋转神蛋地标与新手安全线（`Z >= -180`）。
-  - 落地固定分档浪速海啸发牌机制（Aqua `48` / Void `74` / Gold `102` stud/s）、`Neon Bounty` 电子通缉、纯光影昼夜氛围、移动端自适应 HUD 及电击棍防蹲点平衡。
-- **场景视觉与 0–30s 新手体验打磨（PR #22，`2e3c08b` / Cloud `v72`–`v73`）**
-  - 完成 6 区地标与 10 座掩体装饰升级、统一高对比霓虹绿掩体标识，移位排行榜以清空出生点望穿全图的视线。
-  - 优化 3D 新手引导光束、海啸边缘脉冲与震屏 VFX、悬赏标签防遮挡尺寸，完成 18 条音效混音/冷却与拾蛋音效回归（Playtest 0 Lua 报错，约 `56.5 FPS`）。
-- **AI 协作文档体系与忽略规则上线（PR #24，`f014e6b`）**
-  - 新增 `AGENTS.md`、`docs/CODEBASE_MAP.md`、`docs/NEXT_GOAL.md`、`docs/VIBE_GUIDE.md`、`docs/ASSET_RESOURCES.md`、`.aiignore` 与 `.cursorignore`，并清理已应用的 `chore-ai-docs-setup.patch`。
-- **独立 `RelicPickup` 音画反馈与 `SafeAvenue` 构图打磨（PR #23，`8eeaa57` / Cloud `v75`）**
-  - 拆分 `RelicPickup` 独立音效键（`GameAudio=19`，暂复用 `SwishAction` 同源 `rbxassetid://87663626769514`、`1.18x/0.48`）与 4 档稀有度分色爆发 VFX；`OnboardingSync` `step==2` 增加 `0.45s` 防双弹去重；引导环新增 `currentGuideRingY` 高度平滑插值。
-  - 拓宽 `SafeAvenue` 中央入口（`FrontierPylon_0` 与 `PylonRing` 移至 `(-42,*,0)` 并补 `(+42,*,0)` 对称无碰撞装饰柱），锚定 `WorldSign`（`Y=18.5`）并调整 `GlobalLeaderboardBoard` 至 `(-11.8, 6.5, 5.0)`（10 射线全通，`PR22_Polish=160`）。
-  - 回归验证通过：Playtest `0` Lua 报错 / `0` 警告、`60.0 FPS`（`avgMs=16.66`，`p95Ms=19.59`），Galaxy A06 `800×360` HUD 数学审计无裁剪/重叠，`RelicPickup` 端到端触发及衰减零泄漏（`leaksAfterDecay=0`）。
+- **v2.0 核心重构与场景打磨（PR #21–#23，Cloud `v66`–`v75`）**
+  - 完成 1,600-stud 6 区霓虹阶梯长廊、10 座宽容掩体、顶层神蛋地标、固定分档波次与 `Neon Bounty` 电子通缉。
+  - 拆分独立 `RelicPickup` 音效键、拓宽 `SafeAvenue` 中央入口并完成 Galaxy A06 HUD 数学审计（PR #23，`8eeaa57`）。
+- **AI 协作文档与忽略规则（PR #24–#25，`f014e6b`、`2e7c42d`）**
+  - 建立 `AGENTS.md`、`.aiignore` / `.cursorignore`、`docs/CODEBASE_MAP.md`、`docs/VIBE_GUIDE.md`、`docs/ASSET_RESOURCES.md` 与本看板。
+- **拾取反馈与低视角标牌打磨（PR #26，`c1a3c68`）**
+  - 收紧 `RelicPickup` 音画节奏（`1.28x` / `0.18–0.25s` `Exponential` Out）并加入轻度微震屏（`Trauma 0.08–0.15`）。
+  - 为 `ShelterSign` 引入 `CollectionService` Tag 优先样式化（含按名回退与暗底霓虹描边）。
+- **多设备自适应 HUD（PR #27，`76cd789`）**
+  - `AbyssStealHUD` 接入 `CoreUISafeInsets` + `hudRoot` 逆缩放，全量改用 `Scale/AnchorPoint` 布局；紧凑屏（`safeH < 460`）切换 2 列左栏。
+  - 拆出独立 `TsunamiBannerOverlay`（`DisplayOrder = 16`），补全 `Panels.luau` 换行与 `UIKit.luau` 字号约束。
+- **黑市 EMP 清场扫描墙换皮与去蛋化文案（PR #28，`cfd777c`）**
+  - 将客户端扫描墙改造为 90/8/2 暗底霓虹 **`ClientEMPSweepWall`**（哑光 `SmoothPlastic` 暗芯 + `ForceField` 网格 + 3 条扫动激光 + `EMPStatic` 粒子）。
+  - 统一 3 档扫描命名/配色（`EMP SWEEP` / `BLACKOUT PURGE` / `OVERDRIVE SCAN`）与 Signal Shield / Contraband 去蛋化玩家侧文案。
 
 *(历史验收明细与技术红线见 `docs/handoff.md`，v2.0 玩法定稿见 `docs/v2-tsunami-redesign.md`。)*
 
@@ -25,26 +27,24 @@
 
 ## 当前目标（Current Goal）
 
-> 每次开启新迭代前，直接在此更新目标即可。
+### P0：Studio 侧场景对齐与 v79 脚本回流 Git
+- **要达成什么效果 / 玩家体验**
+  - 让 Studio 场景静态美术、标牌文案与 `main` 最新 EMP 扫描/黑市基调完全一致，并将 Cloud `v79` 侧改动干净回流到 Git，确保代码与场景零漂移。
+- **验收标准（Acceptance Criteria）**
+  - [ ] 完成 **Studio 侧屏蔽舱（Signal Shield）白模改造**，并给 10 座掩体的 `ShelterSign` 统一打上 `CollectionService` Tag（后续可移除代码中的按名回退）。
+  - [ ] 对齐 **Studio 静态标牌文案**（清除旧的 "egg / wave / safe shelter" 静态文字，与 EMP Sweep / Signal Shield / Contraband 保持一致）。
+  - [ ] 完成 **`v79` 脚本回流 Git** 并同步更新 `docs/handoff.md`，确保 `rojo build default.project.json -o _verify.rbxl` 编译通过且无多余临时文件。
 
-### P0：真机与多人端到端发布前验收 + 补看 `RelicPickup` 实机视觉
-- **目标体验**：确保线上发布版在低端安卓真机（如 Galaxy A06 `800×360`）与多人同服并发场景下画面、操作、性能与防作弊链路稳定可靠，并确认 PR #23 新增 `RelicPickup` 爆发特效的实机观感清晰且不糊屏。
-- **验收标准（Acceptance Criteria）**：
-  - [ ] 在 Galaxy A06（或同级低端安卓机）与 PC 端完成完整核心循环实机验证（出生 → 拾蛋 → 去锈/放展台 → 躲浪 → 黑市/悬赏），HUD 无遮挡/裁剪，帧率与触控手感达标。
-  - [ ] 完成多人同服联机验收（偷蛋/护盾/电击棍防蹲点/悬赏结算/存档读写无冲突与复制漏洞）。
-  - [ ] 刷新 Studio GPU 视口后补截并核验 `RelicPickup`（`Common`/`Rare`/`Epic`/`Legendary`）实机爆发画面，确认光晕、配色与颗粒衰减无异常（补齐 PR #23 截图瞬态 `#17171C` 黑屏留下的视觉确认项）。
-  - [ ] Playtest 无新增 Lua 报错/警告。
-
-### P1：拾蛋音效/节奏微调与低视角掩体标牌可读性打磨
-- **目标体验**：让常规拾蛋反馈与 `SwishAction` 动作音效听感区分更鲜明、节奏利落，同时提升玩家贴地/低视角冲刺时对安全掩体标牌（`ShelterSign`）的快速识别率，并按实测微调海啸波次节奏。
-- **验收标准（Acceptance Criteria）**：
-  - [ ] 评估是否将 `AudioConfig.Cues.RelicPickup` 从暂复用的 `SwishAction` 音源（`rbxassetid://87663626769514`）替换为独立上传的清脆拾蛋采样（保持 `11`→`12` 个唯一 ID 均经实测可加载、峰值音量不超过移动端安全上限 `0.68`），并校核连续拾蛋时的音高抖动与冷却节奏。
-  - [ ] 在低视角（如 `y=10`）下实测 `10` 座掩体的 `ShelterSign` 高度与朝向，必要时微调偏移确保不挡视线且在奔跑中一眼可读。
-  - [ ] `rojo build default.project.json -o _verify.rbxl` 编译通过（验证后清理临时文件），分支可干净合入 `main`。
+### P1：真机与多人联机验收（兼修 HUD/标牌细节）
+- **要达成什么效果 / 玩家体验**
+  - 在真实中低端安卓机（如 Galaxy A06）与多人联机下跑通完整闭环，同时顺手收掉 PR #26–#28 体检中标记的轻量体验优化项。
+- **验收标准（Acceptance Criteria）**
+  - [ ] 真机实测 `ClientEMPSweepWall`、`RelicPickup` 震屏/爆环与去蛋化长文案（如 `! EXPOSED TO SCAN — SEEK SHIELD !`）清晰不遮挡，帧率稳定、0 Lua 报错。
+  - [ ] 视实测效果调整：`ShelterSign` 穿墙/重叠参数（`AlwaysOnTop`、`MaxDistance`、`Size`）、`LeftNavRail` 紧凑模式单键高度（`21.7px → 26–28px`）、`TsunamiBannerOverlay` 与打开中弹窗的层级避让。
+  - [ ] 核对上线前配置清单（`README.md`：API Services、RTBF key、6 GamePass 与 4 DevProduct 正式 ID）。
 
 ---
 
 ## 可选备忘（Backlog）
-- 视线上玩家留存与实测数据持续微调三档海啸波次节奏与收益曲线。
-- 按 `docs/CODEBASE_MAP.md` 逐步将 10 个脚本中的硬编码 `workspace.World` 路径迁移至 `CollectionService` Tag，并按子模块拆分 `VFXAndGuideController.client.luau`（`1,633` 行）。
-- 顺手修正 `PvEGuardService.luau` 首行过时注释（`18 total + 3 Bosses` → v2.0 实际 `6` 守卫 + `1` Boss）。
+- 上传专属拾蛋音效并替换 `AudioConfig.luau` 中 `RelicPickup` 暂复用的 `SwishAction` Asset ID。
+- 逐步拆分 `VFXAndGuideController.client.luau`（1,763 行），修正 `PvEGuardService.luau` 过时头部注释。
