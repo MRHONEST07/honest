@@ -87,12 +87,12 @@ AudioConfig.Cues = {
 		Cooldown = 0.10,
 	},
 	RelicPickup = {
-		Asset = "rbxassetid://87663626769514",
-		Volume = 0.48,
-		PlaybackSpeed = 1.18,
+		Asset = "rbxassetid://87663626769514", -- verified SwishAction asset; tuned brighter & tighter until a dedicated pickup SFX is uploaded
+		Volume = 0.50,
+		PlaybackSpeed = 1.28,
 		Looping = false,
-		PitchJitter = 0.07,
-		Cooldown = 0.10,
+		PitchJitter = 0.06,
+		Cooldown = 0.09,
 	},
 	ImpactHit = {
 		Asset = "rbxassetid://73168198865721",

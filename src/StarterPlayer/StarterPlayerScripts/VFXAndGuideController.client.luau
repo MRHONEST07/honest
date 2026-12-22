@@ -7,6 +7,7 @@ local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 local Lighting = game:GetService("Lighting")
 local Debris = game:GetService("Debris")
+local CollectionService = game:GetService("CollectionService")
 
 local player = Players.LocalPlayer
 local GameConfig = require(RS:WaitForChild("Config"):WaitForChild("GameConfig"))
@@ -146,12 +147,21 @@ local lastGuidePulseIdx = -1
 local guideHidden = true
 local lastRelicPickupAt = -10
 
-type PickupStyle = { Main: Color3, Spark: Color3, Radius: number, Count: number }
+type PickupStyle = {
+	Main: Color3,
+	Spark: Color3,
+	Radius: number,
+	Count: number,
+	RingDur: number,
+	ParticleLife: number,
+	ParticleSpeed: number,
+	Trauma: number,
+}
 local RELIC_PICKUP_STYLES: {[string]: PickupStyle} = {
-	Common = { Main = Color3.fromRGB(145, 255, 210), Spark = Color3.fromRGB(240, 255, 248), Radius = 6.5, Count = 8 },
-	Rare = { Main = Color3.fromRGB(64, 224, 255), Spark = Color3.fromRGB(215, 250, 255), Radius = 7.5, Count = 10 },
-	Epic = { Main = Color3.fromRGB(190, 95, 255), Spark = Color3.fromRGB(242, 215, 255), Radius = 8.5, Count = 12 },
-	Legendary = { Main = Color3.fromRGB(255, 215, 64), Spark = Color3.fromRGB(255, 248, 200), Radius = 10.0, Count = 14 },
+	Common = { Main = Color3.fromRGB(145, 255, 210), Spark = Color3.fromRGB(240, 255, 248), Radius = 6.5, Count = 8, RingDur = 0.18, ParticleLife = 0.22, ParticleSpeed = 20, Trauma = 0.08 },
+	Rare = { Main = Color3.fromRGB(64, 224, 255), Spark = Color3.fromRGB(215, 250, 255), Radius = 7.5, Count = 10, RingDur = 0.20, ParticleLife = 0.23, ParticleSpeed = 21, Trauma = 0.10 },
+	Epic = { Main = Color3.fromRGB(190, 95, 255), Spark = Color3.fromRGB(242, 215, 255), Radius = 8.5, Count = 12, RingDur = 0.22, ParticleLife = 0.24, ParticleSpeed = 22, Trauma = 0.12 },
+	Legendary = { Main = Color3.fromRGB(255, 215, 64), Spark = Color3.fromRGB(255, 248, 200), Radius = 10.0, Count = 14, RingDur = 0.24, ParticleLife = 0.25, ParticleSpeed = 24, Trauma = 0.15 },
 }
 
 local function ensureGuideBeam()
@@ -1223,7 +1233,7 @@ local function spawnQuickBeam(p1: Vector3, p2: Vector3, color: Color3, duration:
 end
 
 -- === SHOCKWAVE RING HELPER ===
-local function spawnBurstRing(center: Vector3, maxRadius: number, color: Color3, dur: number)
+local function spawnBurstRing(center: Vector3, maxRadius: number, color: Color3, dur: number, easingStyle: Enum.EasingStyle?)
 	if activeBurstRings >= MAX_BURST_RINGS then return end
 	activeBurstRings += 1
 
@@ -1240,7 +1250,7 @@ local function spawnBurstRing(center: Vector3, maxRadius: number, color: Color3,
 	ring.Size = Vector3.new(0.48, 3.6, 3.6)
 	ring.CFrame = CFrame.new(center) * CFrame.Angles(0, 0, math.rad(90))
 	ring.Parent = workspace
-	TweenService:Create(ring, TweenInfo.new(dur, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
+	TweenService:Create(ring, TweenInfo.new(dur, easingStyle or Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
 		Size = Vector3.new(0.28, maxRadius * 2, maxRadius * 2),
 		Transparency = 1,
 	}):Play()
@@ -1447,8 +1457,9 @@ VFXEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any, arg3
 			local rarity = (typeof(arg2) == "string" and arg2) or "Common"
 			local style = RELIC_PICKUP_STYLES[rarity] or RELIC_PICKUP_STYLES.Common
 			lastRelicPickupAt = os.clock()
-			spawnBurstRing(popPos + Vector3.new(0, 0.9, 0), style.Radius, style.Main, 0.44)
-			spawnParticlePop(popPos + Vector3.new(0, 1.2, 0), style.Spark, style.Main, style.Count, 14, 0.42)
+			spawnBurstRing(popPos + Vector3.new(0, 0.9, 0), style.Radius, style.Main, style.RingDur, Enum.EasingStyle.Exponential)
+			spawnParticlePop(popPos + Vector3.new(0, 1.2, 0), style.Spark, style.Main, style.Count, style.ParticleSpeed, style.ParticleLife)
+			addCameraTrauma(style.Trauma)
 		end
 	elseif kind == "DeRustStart" and typeof(arg1) == "Vector3" then
 		spawnBurstRing(arg1 + Vector3.new(0, 1.5, 0), 9.5, Color3.fromRGB(0, 255, 225), 0.65)
@@ -1629,5 +1640,79 @@ VFXEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any, arg3
 		if seg then
 			spawnBurstRing(Vector3.new(TsunamiConfig.Track.CenterX, seg.FloorY + 0.6, (seg.MinZ + seg.MaxZ) * 0.5), 56, tier.Color, 0.7)
 		end
+	end
+end)
+
+-- === LOW-ANGLE & MOBILE (800x360) SHELTER SIGNAGE POLISH (90/8/2 Abyss Neon, Tag-first / zero World path hardcoding) ===
+local SHELTER_SIGN_TAG = "ShelterSign"
+local SHELTER_SIGN_SIZE = UDim2.new(20, 0, 5.8, 0)
+local SHELTER_SIGN_OFFSET = Vector3.new(0, 4.35, 0)
+local SHELTER_SIGN_MAX_DISTANCE = 240
+local SHELTER_SIGN_BG = Color3.fromRGB(10, 14, 24)
+local SHELTER_SIGN_STROKE = Color3.fromRGB(52, 255, 178)
+local SHELTER_SIGN_TITLE = Color3.fromRGB(76, 255, 192)
+local SHELTER_SIGN_SUB = Color3.fromRGB(230, 245, 240)
+local SHELTER_SIGN_TEXT_STROKE = Color3.fromRGB(4, 8, 16)
+
+local styledShelterSigns: {[BillboardGui]: boolean} = setmetatable({}, { __mode = "k" }) :: any
+
+local function styleShelterSignDescendants(gui: BillboardGui)
+	for _, desc in gui:GetDescendants() do
+		if desc:IsA("Frame") then
+			desc.BackgroundColor3 = SHELTER_SIGN_BG
+			desc.BackgroundTransparency = 0.06
+		elseif desc:IsA("UIStroke") then
+			desc.Color = SHELTER_SIGN_STROKE
+			desc.Thickness = 2.4
+			desc.Transparency = 0.05
+		elseif desc:IsA("TextLabel") then
+			desc.TextStrokeColor3 = SHELTER_SIGN_TEXT_STROKE
+			desc.TextStrokeTransparency = 0.25
+			if desc.LayoutOrder == 1 or desc.Size.Y.Scale >= 0.45 then
+				desc.TextColor3 = SHELTER_SIGN_TITLE
+			else
+				desc.TextColor3 = SHELTER_SIGN_SUB
+			end
+		end
+	end
+end
+
+local function applyShelterSignStyle(inst: Instance)
+	if not inst:IsA("BillboardGui") or styledShelterSigns[inst] then
+		return
+	end
+	styledShelterSigns[inst] = true
+
+	inst.Size = SHELTER_SIGN_SIZE
+	inst.StudsOffset = SHELTER_SIGN_OFFSET
+	inst.MaxDistance = SHELTER_SIGN_MAX_DISTANCE
+	inst.AlwaysOnTop = true
+	inst.LightInfluence = 0
+
+	if #inst:GetChildren() > 0 then
+		styleShelterSignDescendants(inst)
+	else
+		task.defer(function()
+			if inst.Parent then
+				styleShelterSignDescendants(inst)
+			end
+		end)
+	end
+end
+
+for _, tagged in CollectionService:GetTagged(SHELTER_SIGN_TAG) do
+	applyShelterSignStyle(tagged)
+end
+CollectionService:GetInstanceAddedSignal(SHELTER_SIGN_TAG):Connect(applyShelterSignStyle)
+
+-- Fallback while Studio Edit places have not yet added the "ShelterSign" CollectionService tag (StreamingEnabled-safe)
+for _, desc in workspace:GetDescendants() do
+	if desc.Name == SHELTER_SIGN_TAG and desc:IsA("BillboardGui") then
+		applyShelterSignStyle(desc)
+	end
+end
+workspace.DescendantAdded:Connect(function(desc: Instance)
+	if desc.Name == SHELTER_SIGN_TAG and desc:IsA("BillboardGui") then
+		applyShelterSignStyle(desc)
 	end
 end)
