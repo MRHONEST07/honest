@@ -26,13 +26,26 @@ local TICK_INTERVAL = 0.05
 local TURN_WARN_WINDOW = 0.5
 local COLOR_WARN_RED = Color3.fromRGB(255, 55, 65)
 local COLOR_WARN_AMBER = Color3.fromRGB(255, 190, 45)
+local GUARD_HOVER_BOB_AMP = 0.6
+local GUARD_MIN_FLOOR_CLEARANCE = 0.45
+local GUARD_ROOKIE_TILT_MARGIN = 0.15
+local GUARD_ROOKIE_MIN_CLEARANCE = 0.50
+local GUARD_SHELTER_MARGIN = 1.0
+local GUARD_HIGH_PLATFORM_RAMP_EXTRA_Z = 14.0
+local GUARD_WALL_SKIN_PAD = 0.35
+local RAY_WALL_MAX_NORMAL_Y = 0.7
+local BOSS_HOVER_BOB_AMP = 1.4
+local BOSS_MIN_FLOOR_CLEARANCE = 1.40
+local BOSS_HOME_POS = Vector3.new(0, 42.0, -1502)
+local BOSS_ORBIT_RADIUS = 28
 
 type HazardDamage = {Lethal: boolean, PushForce: number, SlowDuration: number, CanDropRelic: boolean, Reason: string}
 type PlayerSnapshot = {Player: Player, Pos: Vector3, FeetOffset: number, HeadOffset: number, Cloaked: boolean, NewbieProtected: boolean, Carrying: boolean}
 type FlashPart = {Part: BasePart, BaseColor: Color3}
+type ShelterBox = {MinX: number, MaxX: number, MinZ: number, MaxZ: number, CenterX: number, CenterZ: number}
 type GuardSpec = {Name: string, Rookie: boolean, A: Vector3, B: Vector3, Speed: number, ChaseSpeed: number, DetectRadius: number, MinX: number, MaxX: number, MinZ: number, MaxZ: number, Phase: number, HoverY: number, Radius: number, VertTol: number, Label: string}
-type GuardAgent = {Model: Model, PointA: Vector3, PointB: Vector3, DirAB: Vector3, LegTime: number, Phase: number, HoverY: number, CurrentPos: Vector3, ChaseSpeed: number, DetectRadiusSq: number, MinX: number, MaxX: number, MinZ: number, MaxZ: number, ContactRadiusSq: number, VerticalTolerance: number, UseWaddle: boolean, IsZone1Rookie: boolean, ZoneLabel: string, FlashParts: {FlashPart}, WarnState: number, IsChasing: boolean, PursuitTargetUserId: number?, BurstUntil: number, AlertGui: BillboardGui?, AlertLabel: TextLabel?, HideGuiWhenIdle: boolean, IdleLabel: string, IdleColor: Color3}
-type BossEntity = {Name: string, Model: Model, HomePos: Vector3, OrbitRadius: number, AttackRadius: number, NextAttackAt: number, AttackInterval: number}
+type GuardAgent = {Model: Model, PointA: Vector3, PointB: Vector3, DirAB: Vector3, LegTime: number, Phase: number, HoverY: number, HoverOffset: number, BodyRadius: number, SphereRadius: number, SkinMargin: number, ShelterBoxes: {ShelterBox}, FlankSign: number, CurrentPos: Vector3, ChaseSpeed: number, DetectRadiusSq: number, MinX: number, MaxX: number, MinZ: number, MaxZ: number, ContactRadiusSq: number, VerticalTolerance: number, UseWaddle: boolean, IsZone1Rookie: boolean, ZoneLabel: string, FlashParts: {FlashPart}, WarnState: number, IsChasing: boolean, PursuitTargetUserId: number?, BurstUntil: number, AlertGui: BillboardGui?, AlertLabel: TextLabel?, HideGuiWhenIdle: boolean, IdleLabel: string, IdleColor: Color3}
+type BossEntity = {Name: string, Model: Model, HomePos: Vector3, HoverOffset: number, OrbitRadius: number, AttackRadius: number, NextAttackAt: number, AttackInterval: number}
 type PulseStyle = {Cycle: number, WarnAt: number, ActiveAt: number, OffColor: Color3, OffTrans: number, WarnColor: Color3, WarnTrans: number, ActiveColor: Color3, ActiveTrans: number}
 type PulseHazard = {Part: BasePart, Half: Vector3, IsCylinder: boolean, HalfX: number, RadiusSq: number, CycleOffset: number, Style: PulseStyle?, LastPhase: number, Damage: HazardDamage, VisualBars: {BasePart}?}
 type SweeperHazard = {Part: BasePart, Half: Vector3, BaseX: number, BaseY: number, BaseZ: number, Phase: number, YAmp: number, YFreq: number, ZAmp: number, ZFreq: number, Damage: HazardDamage}
@@ -68,6 +81,234 @@ local pulseHazards: {PulseHazard} = {}
 local sweeperHazards: {SweeperHazard} = {}
 local rotatorHazards: {RotatorHazard} = {}
 local hazardsFolder: Folder
+local guardCastParams: RaycastParams? = nil
+
+local function measureModelBounds(model: Model): (number, number)
+	local pivot = model:GetPivot()
+	local minLocalY = math.huge
+	local maxHoriz = 0
+	for _, d in model:GetDescendants() do
+		if d:IsA("BasePart") then
+			local rel = pivot:ToObjectSpace(d.CFrame)
+			local sz = d.Size
+			local hx = (math.abs(rel.XVector.X) * sz.X + math.abs(rel.YVector.X) * sz.Y + math.abs(rel.ZVector.X) * sz.Z) * 0.5
+			local hy = (math.abs(rel.XVector.Y) * sz.X + math.abs(rel.YVector.Y) * sz.Y + math.abs(rel.ZVector.Y) * sz.Z) * 0.5
+			local hz = (math.abs(rel.XVector.Z) * sz.X + math.abs(rel.YVector.Z) * sz.Y + math.abs(rel.ZVector.Z) * sz.Z) * 0.5
+			minLocalY = math.min(minLocalY, rel.Position.Y - hy)
+			maxHoriz = math.max(maxHoriz, math.abs(rel.Position.X) + hx, math.abs(rel.Position.Z) + hz)
+		end
+	end
+	if minLocalY == math.huge then
+		minLocalY = -3.6
+	end
+	return minLocalY, math.clamp(maxHoriz, 2.8, 4.2)
+end
+
+local function buildShelterBoxes(minX: number, maxX: number, minZ: number, maxZ: number, padXZ: number): {ShelterBox}
+	local boxes: {ShelterBox} = {}
+	for _, s in TsunamiConfig.Shelters do
+		local half = s.VisualSize * 0.5
+		local extraZ = (s.Archetype == "HighPlatform") and GUARD_HIGH_PLATFORM_RAMP_EXTRA_Z or 0.0
+		local bMinX = s.Center.X - half.X - padXZ
+		local bMaxX = s.Center.X + half.X + padXZ
+		local bMinZ = s.Center.Z - half.Z - extraZ - padXZ
+		local bMaxZ = s.Center.Z + half.Z + extraZ + padXZ
+		if bMaxX >= minX - padXZ and bMinX <= maxX + padXZ and bMaxZ >= minZ - padXZ and bMinZ <= maxZ + padXZ then
+			table.insert(boxes, {
+				MinX = bMinX,
+				MaxX = bMaxX,
+				MinZ = bMinZ,
+				MaxZ = bMaxZ,
+				CenterX = s.Center.X,
+				CenterZ = s.Center.Z,
+			})
+		end
+	end
+	return boxes
+end
+
+local function isStrictlyInsideBox(x: number, z: number, b: ShelterBox): boolean
+	return x > b.MinX and x < b.MaxX and z > b.MinZ and z < b.MaxZ
+end
+
+local function pushOutOfBox(x: number, z: number, b: ShelterBox): (number, number)
+	local dLeft = x - b.MinX
+	local dRight = b.MaxX - x
+	local dNorth = z - b.MinZ
+	local dSouth = b.MaxZ - z
+	local best = dLeft
+	local outX, outZ = b.MinX, z
+	if dRight < best then
+		best, outX, outZ = dRight, b.MaxX, z
+	end
+	if dNorth < best then
+		best, outX, outZ = dNorth, x, b.MinZ
+	end
+	if dSouth < best then
+		outX, outZ = x, b.MaxZ
+	end
+	return outX, outZ
+end
+
+local function castHorizontalWall(origin: Vector3, dirXZ: Vector3, dist: number, sphereR: number): RaycastResult?
+	if not guardCastParams or dist <= 0.001 then return nil end
+	local hit = workspace:Spherecast(origin, sphereR, dirXZ * dist, guardCastParams)
+	if hit and math.abs(hit.Normal.Y) < RAY_WALL_MAX_NORMAL_Y then
+		return hit
+	end
+	return nil
+end
+
+local function trySphereMove(originY: number, fromX: number, fromZ: number, moveX: number, moveZ: number, g: GuardAgent): (number, number)
+	local moveLen = math.sqrt(moveX * moveX + moveZ * moveZ)
+	if moveLen <= 0.0001 then
+		return fromX, fromZ
+	end
+	local dir = Vector3.new(moveX / moveLen, 0, moveZ / moveLen)
+	local origin = Vector3.new(fromX, originY, fromZ)
+	local hit = castHorizontalWall(origin, dir, moveLen + g.SkinMargin, g.SphereRadius)
+	if not hit then
+		return fromX + moveX, fromZ + moveZ
+	end
+
+	local allowed = math.max(0, hit.Distance - g.SkinMargin)
+	local curX = fromX + dir.X * allowed
+	local curZ = fromZ + dir.Z * allowed
+	local remX = moveX - dir.X * allowed
+	local remZ = moveZ - dir.Z * allowed
+
+	local nLen = math.sqrt(hit.Normal.X * hit.Normal.X + hit.Normal.Z * hit.Normal.Z)
+	if nLen > 0.01 then
+		local nx, nz = hit.Normal.X / nLen, hit.Normal.Z / nLen
+		local dot = remX * nx + remZ * nz
+		local slideX = remX - nx * dot
+		local slideZ = remZ - nz * dot
+		local slideLen = math.sqrt(slideX * slideX + slideZ * slideZ)
+		if slideLen > 0.01 then
+			local slideDir = Vector3.new(slideX / slideLen, 0, slideZ / slideLen)
+			local slideHit = castHorizontalWall(Vector3.new(curX, originY, curZ), slideDir, slideLen + g.SkinMargin, g.SphereRadius)
+			if not slideHit then
+				curX += slideX
+				curZ += slideZ
+			else
+				local slideAllowed = math.max(0, slideHit.Distance - g.SkinMargin)
+				curX += slideDir.X * slideAllowed
+				curZ += slideDir.Z * slideAllowed
+			end
+		end
+	end
+	return curX, curZ
+end
+
+local function moveGuardWithCollision(g: GuardAgent, aimX: number, aimZ: number, stepDist: number): (number, number, number)
+	local prevX, prevZ = g.CurrentPos.X, g.CurrentPos.Z
+	local dx, dz = aimX - prevX, aimZ - prevZ
+	local dist = math.sqrt(dx * dx + dz * dz)
+	if dist <= 0.0001 or stepDist <= 0.0001 then
+		local fy = TsunamiConfig.GetFloorYAtZ(prevZ)
+		return prevX, prevZ, fy + g.HoverOffset
+	end
+
+	local moveLen = math.min(dist, stepDist)
+	local moveX = (dx / dist) * moveLen
+	local moveZ = (dz / dist) * moveLen
+	local originY = TsunamiConfig.GetFloorYAtZ(prevZ) + math.max(g.HoverOffset, 3.8)
+
+	local candX, candZ = trySphereMove(originY, prevX, prevZ, moveX, moveZ, g)
+	local hitShelter = false
+
+	for _, b in g.ShelterBoxes do
+		if not isStrictlyInsideBox(candX, candZ, b) then continue end
+		hitShelter = true
+		if isStrictlyInsideBox(prevX, prevZ, b) then
+			candX, candZ = pushOutOfBox(candX, candZ, b)
+			continue
+		end
+
+		local bestX, bestZ = prevX, prevZ
+		local bestDistSq = math.huge
+		local hasSlide = false
+
+		if not isStrictlyInsideBox(candX, prevZ, b) then
+			local sx, sz = trySphereMove(originY, prevX, prevZ, candX - prevX, 0, g)
+			if not isStrictlyInsideBox(sx, sz, b) then
+				local adx, adz = aimX - sx, aimZ - sz
+				bestDistSq = adx * adx + adz * adz
+				bestX, bestZ = sx, sz
+				hasSlide = true
+			end
+		end
+		if not isStrictlyInsideBox(prevX, candZ, b) then
+			local sx, sz = trySphereMove(originY, prevX, prevZ, 0, candZ - prevZ, g)
+			if not isStrictlyInsideBox(sx, sz, b) then
+				local adx, adz = aimX - sx, aimZ - sz
+				local dSq = adx * adx + adz * adz
+				if not hasSlide or dSq < bestDistSq then
+					bestX, bestZ = sx, sz
+					hasSlide = true
+				end
+			end
+		end
+
+		local slidLen = math.sqrt((bestX - prevX) * (bestX - prevX) + (bestZ - prevZ) * (bestZ - prevZ))
+		if g.FlankSign == 0 and hasSlide and slidLen >= moveLen * 0.25 then
+			candX, candZ = bestX, bestZ
+		else
+			-- Head-on shelter block: flank around the closer side (sticky sign prevents oscillation)
+			local blockedZ = (prevZ <= b.MinZ or prevZ >= b.MaxZ)
+			if blockedZ then
+				if g.FlankSign == 0 then
+					local dLeft = prevX - b.MinX
+					local dRight = b.MaxX - prevX
+					if math.abs(dLeft - dRight) < 0.5 then
+						g.FlankSign = (aimX >= b.CenterX) and 1 or -1
+					else
+						g.FlankSign = (dLeft < dRight) and -1 or 1
+					end
+				end
+				candX, candZ = trySphereMove(originY, prevX, prevZ, g.FlankSign * moveLen, 0, g)
+			else
+				if g.FlankSign == 0 then
+					local dNorth = prevZ - b.MinZ
+					local dSouth = b.MaxZ - prevZ
+					if math.abs(dNorth - dSouth) < 0.5 then
+						g.FlankSign = (aimZ >= b.CenterZ) and 1 or -1
+					else
+						g.FlankSign = (dNorth < dSouth) and -1 or 1
+					end
+				end
+				candX, candZ = trySphereMove(originY, prevX, prevZ, 0, g.FlankSign * moveLen, g)
+			end
+			if isStrictlyInsideBox(candX, candZ, b) then
+				candX, candZ = pushOutOfBox(candX, candZ, b)
+			end
+		end
+	end
+
+	if not hitShelter then
+		g.FlankSign = 0
+	end
+
+	candX = math.clamp(candX, g.MinX, g.MaxX)
+	candZ = math.clamp(candZ, g.MinZ, g.MaxZ)
+	for _, b in g.ShelterBoxes do
+		if isStrictlyInsideBox(candX, candZ, b) then
+			candX, candZ = pushOutOfBox(candX, candZ, b)
+		end
+	end
+	candX = math.clamp(candX, g.MinX, g.MaxX)
+	candZ = math.clamp(candZ, g.MinZ, g.MaxZ)
+
+	local finalFloorY = TsunamiConfig.GetFloorYAtZ(candZ)
+	return candX, candZ, finalFloorY + g.HoverOffset
+end
+
+local function isInAnyShelterBox(g: GuardAgent, x: number, z: number): boolean
+	for _, b in g.ShelterBoxes do
+		if isStrictlyInsideBox(x, z, b) then return true end
+	end
+	return false
+end
 
 local function pingpong(t: number): (number, boolean, number)
 	local u = t % 2
@@ -245,7 +486,15 @@ local function spawnEnemies()
 		m.Name = sp.Name
 		m:SetAttribute("TurnWarning", false)
 		m:SetAttribute("Chasing", false)
-		m:PivotTo(CFrame.new(sp.A))
+		local minLocalY, bodyRadius = measureModelBounds(m)
+		local bobClearance = sp.Rookie and (GUARD_ROOKIE_TILT_MARGIN + GUARD_ROOKIE_MIN_CLEARANCE) or (GUARD_HOVER_BOB_AMP + GUARD_MIN_FLOOR_CLEARANCE)
+		local hoverOffset = math.max(0, -minLocalY) + bobClearance
+		local spawnHoverY = TsunamiConfig.GetFloorYAtZ(sp.A.Z) + hoverOffset
+		local spawnPos = Vector3.new(sp.A.X, spawnHoverY, sp.A.Z)
+		local sphereR = math.clamp(bodyRadius * 0.6, 1.6, 2.2)
+		local skinMargin = math.max(0.5, bodyRadius - sphereR + GUARD_WALL_SKIN_PAD)
+		local shelterBoxes = buildShelterBoxes(sp.MinX, sp.MaxX, sp.MinZ, sp.MaxZ, bodyRadius + GUARD_SHELTER_MARGIN)
+		m:PivotTo(CFrame.new(spawnPos))
 		m.Parent = hazardsFolder
 		local flashParts: {FlashPart} = {}
 		for _, d in m:GetDescendants() do
@@ -275,11 +524,16 @@ local function spawnEnemies()
 
 		local delta = sp.B - sp.A
 		local horiz = Vector3.new(delta.X, 0, delta.Z)
+		local pointA = Vector3.new(sp.A.X, spawnHoverY, sp.A.Z)
+		local pointB = Vector3.new(sp.B.X, TsunamiConfig.GetFloorYAtZ(sp.B.Z) + hoverOffset, sp.B.Z)
 		table.insert(guards, {
-			Model = m, PointA = sp.A, PointB = sp.B,
+			Model = m, PointA = pointA, PointB = pointB,
 			DirAB = horiz.Magnitude > 0.01 and horiz.Unit or Vector3.new(1, 0, 0),
-			LegTime = math.max(1, delta.Magnitude) / sp.Speed, Phase = sp.Phase, HoverY = sp.HoverY,
-			CurrentPos = sp.A, ChaseSpeed = sp.ChaseSpeed, DetectRadiusSq = sp.DetectRadius * sp.DetectRadius,
+			LegTime = math.max(1, delta.Magnitude) / sp.Speed, Phase = sp.Phase,
+			HoverY = spawnHoverY, HoverOffset = hoverOffset,
+			BodyRadius = bodyRadius, SphereRadius = sphereR, SkinMargin = skinMargin,
+			ShelterBoxes = shelterBoxes, FlankSign = 0,
+			CurrentPos = spawnPos, ChaseSpeed = sp.ChaseSpeed, DetectRadiusSq = sp.DetectRadius * sp.DetectRadius,
 			MinX = sp.MinX, MaxX = sp.MaxX, MinZ = sp.MinZ, MaxZ = sp.MaxZ,
 			ContactRadiusSq = sp.Radius * sp.Radius, VerticalTolerance = sp.VertTol,
 			UseWaddle = sp.Rookie, IsZone1Rookie = sp.Rookie, ZoneLabel = sp.Label,
@@ -294,9 +548,20 @@ local function spawnEnemies()
 	if overlordTpl then
 		local vaultBoss = overlordTpl:Clone() :: Model
 		vaultBoss.Name = "SingularityOverlordBoss"
-		vaultBoss:PivotTo(CFrame.new(0, 54.5, -1515))
+		local bossMinY = measureModelBounds(vaultBoss)
+		local bossHoverOffset = math.max(0, -bossMinY) + BOSS_HOVER_BOB_AMP + BOSS_MIN_FLOOR_CLEARANCE
+		vaultBoss:PivotTo(CFrame.new(BOSS_HOME_POS.X, BOSS_HOME_POS.Y + bossHoverOffset, BOSS_HOME_POS.Z))
 		vaultBoss.Parent = hazardsFolder
-		table.insert(bosses, {Name = "Singularity Overlord", Model = vaultBoss, HomePos = Vector3.new(0, 42.0, -1515), OrbitRadius = 46, AttackRadius = 32, NextAttackAt = now + 3.0, AttackInterval = 3.6})
+		table.insert(bosses, {
+			Name = "Singularity Overlord",
+			Model = vaultBoss,
+			HomePos = BOSS_HOME_POS,
+			HoverOffset = bossHoverOffset,
+			OrbitRadius = BOSS_ORBIT_RADIUS,
+			AttackRadius = 32,
+			NextAttackAt = now + 3.0,
+			AttackInterval = 3.6,
+		})
 	end
 end
 
@@ -558,10 +823,12 @@ local function stepGuardsAndBosses(now: number, snaps: {PlayerSnapshot})
 			if dist > 0.2 then
 				local spd = (now < g.BurstUntil) and (g.ChaseSpeed * 1.35) or g.ChaseSpeed
 				local stepDist = math.min(dist, spd * TICK_INTERVAL)
-				local nx = math.clamp(g.CurrentPos.X + (dx / dist) * stepDist, g.MinX, g.MaxX)
-				local nz = math.clamp(g.CurrentPos.Z + (dz / dist) * stepDist, g.MinZ, g.MaxZ)
-				pos = Vector3.new(nx, g.HoverY, nz)
-				lookDir = Vector3.new(dx / dist, 0, dz / dist)
+				local nx, nz, nhy = moveGuardWithCollision(g, aimX, aimZ, stepDist)
+				local mdx, mdz = nx - g.CurrentPos.X, nz - g.CurrentPos.Z
+				local mLen = math.sqrt(mdx * mdx + mdz * mdz)
+				g.HoverY = nhy
+				pos = Vector3.new(nx, nhy, nz)
+				lookDir = (mLen > 0.05) and Vector3.new(mdx / mLen, 0, mdz / mLen) or Vector3.new(dx / dist, 0, dz / dist)
 			else
 				pos = g.CurrentPos
 				lookDir = patrolDir
@@ -570,6 +837,7 @@ local function stepGuardsAndBosses(now: number, snaps: {PlayerSnapshot})
 			if g.IsChasing then
 				g.IsChasing = false
 				g.PursuitTargetUserId = nil
+				g.FlankSign = 0
 				g.Model:SetAttribute("Chasing", false)
 				if g.AlertGui and g.AlertLabel then
 					if g.HideGuiWhenIdle then
@@ -584,16 +852,25 @@ local function stepGuardsAndBosses(now: number, snaps: {PlayerSnapshot})
 			local dist = math.sqrt(dx * dx + dz * dz)
 			if dist > 1.5 then
 				local stepDist = math.min(dist, g.ChaseSpeed * 1.1 * TICK_INTERVAL)
-				pos = Vector3.new(g.CurrentPos.X + (dx / dist) * stepDist, g.HoverY, g.CurrentPos.Z + (dz / dist) * stepDist)
-				lookDir = Vector3.new(dx / dist, 0, dz / dist)
+				local nx, nz, nhy = moveGuardWithCollision(g, patrolPos.X, patrolPos.Z, stepDist)
+				local mdx, mdz = nx - g.CurrentPos.X, nz - g.CurrentPos.Z
+				local mLen = math.sqrt(mdx * mdx + mdz * mdz)
+				g.HoverY = nhy
+				pos = Vector3.new(nx, nhy, nz)
+				lookDir = (mLen > 0.05) and Vector3.new(mdx / mLen, 0, mdz / mLen) or Vector3.new(dx / dist, 0, dz / dist)
+			elseif not isInAnyShelterBox(g, patrolPos.X, patrolPos.Z) then
+				g.FlankSign = 0
+				g.HoverY = TsunamiConfig.GetFloorYAtZ(patrolPos.Z) + g.HoverOffset
+				pos = Vector3.new(patrolPos.X, g.HoverY, patrolPos.Z)
+				lookDir = patrolDir
 			else
-				pos = patrolPos
+				pos = g.CurrentPos
 				lookDir = patrolDir
 			end
 		end
 		g.CurrentPos = pos
 
-		local y = g.HoverY + (g.UseWaddle and (math.abs(math.sin(now * 5.5 + i)) * 0.45) or (math.sin(now * 3.5 + i) * 0.7))
+		local y = g.HoverY + (g.UseWaddle and (math.abs(math.sin(now * 5.5 + i)) * 0.45) or (math.sin(now * 3.5 + i) * GUARD_HOVER_BOB_AMP))
 		local cf = CFrame.lookAt(Vector3.new(pos.X, y, pos.Z), Vector3.new(pos.X + lookDir.X, y, pos.Z + lookDir.Z))
 		g.Model:PivotTo(g.UseWaddle and (cf * CFrame.Angles(0, 0, math.sin(now * 5.5 + i) * math.rad(7))) or cf)
 
@@ -625,7 +902,7 @@ local function stepGuardsAndBosses(now: number, snaps: {PlayerSnapshot})
 	for i, b in bosses do
 		local ang = now * 0.65 + i * 2
 		local bx, bz = b.HomePos.X + math.cos(ang) * b.OrbitRadius, b.HomePos.Z + math.sin(ang) * b.OrbitRadius
-		local hoverY = b.HomePos.Y + 11.5 + math.sin(now * 2.2) * 1.4
+		local hoverY = b.HomePos.Y + b.HoverOffset + math.sin(now * 2.2) * BOSS_HOVER_BOB_AMP
 		b.Model:PivotTo(CFrame.lookAt(Vector3.new(bx, hoverY, bz), Vector3.new(b.HomePos.X + math.cos(ang + 0.3) * b.OrbitRadius, hoverY, b.HomePos.Z + math.sin(ang + 0.3) * b.OrbitRadius)))
 		if now >= b.NextAttackAt then
 			local closestPos: Vector3? = nil
@@ -772,6 +1049,18 @@ function PvEGuardService.Start()
 	local world = workspace:WaitForChild("World")
 	hazardsFolder = world:WaitForChild("RuntimeHazards") :: Folder
 	hazardsFolder:ClearAllChildren()
+	local staticWorld: {Instance} = {}
+	for _, child in world:GetChildren() do
+		if child.Name ~= "RuntimeHazards" and child.Name ~= "RuntimeRelics" and child.Name ~= "RuntimeVFX" then
+			table.insert(staticWorld, child)
+		end
+	end
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Include
+	params.FilterDescendantsInstances = staticWorld
+	params.IgnoreWater = true
+	params.RespectCanCollide = true
+	guardCastParams = params
 	spawnEnemies()
 	collectHazards(world)
 	CarryAndHatchService.SetRelicGrabbedHandler(onRelicGrabbed)
