@@ -1645,9 +1645,9 @@ end)
 
 -- === LOW-ANGLE & MOBILE (800x360) SHELTER SIGNAGE POLISH (90/8/2 Abyss Neon, Tag-first / zero World path hardcoding) ===
 local SHELTER_SIGN_TAG = "ShelterSign"
-local SHELTER_SIGN_SIZE = UDim2.new(20, 0, 5.8, 0)
-local SHELTER_SIGN_OFFSET = Vector3.new(0, 4.35, 0)
-local SHELTER_SIGN_MAX_DISTANCE = 240
+local SHELTER_SIGN_SIZE = UDim2.new(16, 0, 4.6, 0)
+local SHELTER_SIGN_OFFSET = Vector3.new(0, 5.2, 0)
+local SHELTER_SIGN_MAX_DISTANCE = 140
 local SHELTER_SIGN_BG = Color3.fromRGB(10, 14, 24)
 local SHELTER_SIGN_STROKE = Color3.fromRGB(52, 255, 178)
 local SHELTER_SIGN_TITLE = Color3.fromRGB(76, 255, 192)
@@ -1686,7 +1686,7 @@ local function applyShelterSignStyle(inst: Instance)
 	inst.Size = SHELTER_SIGN_SIZE
 	inst.StudsOffset = SHELTER_SIGN_OFFSET
 	inst.MaxDistance = SHELTER_SIGN_MAX_DISTANCE
-	inst.AlwaysOnTop = true
+	inst.AlwaysOnTop = false
 	inst.LightInfluence = 0
 
 	if #inst:GetChildren() > 0 then
