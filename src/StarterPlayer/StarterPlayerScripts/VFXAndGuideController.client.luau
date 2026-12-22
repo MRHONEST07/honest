@@ -18,6 +18,7 @@ local VFXEvent = Remotes:WaitForChild("VFXEvent") :: RemoteEvent
 local FloatingCash = Remotes:WaitForChild("FloatingCash") :: RemoteEvent
 local OnboardingSync = Remotes:WaitForChild("OnboardingSync") :: RemoteEvent
 local TsunamiSync = Remotes:WaitForChild("TsunamiSync") :: RemoteEvent
+local ShelterStateSync = Remotes:WaitForChild("ShelterStateSync") :: RemoteEvent
 
 local clientBus = UIKit.GetClientBus()
 
@@ -245,6 +246,12 @@ local function getBasesFolder(): Instance?
 end
 
 local tsunamiState: any = nil
+local shelterStates: {[string]: any} = {}
+
+local function isDomeCurrentlyDisabled(shelterId: string): boolean
+	local rec = shelterStates[shelterId]
+	return rec ~= nil and rec.State == "DISABLED"
+end
 
 local function findNearestSafeShelterTarget(rootPos: Vector3, isActive: boolean, waveZ: number, halfFront: number): (Vector3, number)
 	local track = TsunamiConfig.Track
@@ -254,6 +261,7 @@ local function findNearestSafeShelterTarget(rootPos: Vector3, isActive: boolean,
 	local bestScore = (bestPos - rootPos).Magnitude + ((isActive and bestPos.Z < waveZ + halfFront) and 999 or 0)
 
 	for _, s in TsunamiConfig.Shelters do
+		if isDomeCurrentlyDisabled(s.Id) then continue end
 		local cand = Vector3.new(s.Center.X, s.DeckY + 2.0, s.Center.Z)
 		local score = (cand - rootPos).Magnitude
 		if isActive and s.Center.Z < waveZ + halfFront then
@@ -286,7 +294,8 @@ local function computeGuideTarget(root: BasePart?, hum: Humanoid?): (Vector3?, n
 		local inDangerCorridor = root.Position.Z < track.EndZ + 4
 		local waveStillApproaching = (not isActive) or (waveZ <= root.Position.Z + halfBack + 4 and waveZ <= track.EndZ + halfBack + 16)
 		if inDangerCorridor and waveStillApproaching then
-			if TsunamiConfig.FindContainingShelter(root.Position) ~= nil then
+			local curShelter = TsunamiConfig.FindContainingShelter(root.Position)
+			if curShelter ~= nil and not isDomeCurrentlyDisabled(curShelter.Id) then
 				return nil, 0, nil
 			end
 			local sPos, sRingY = findNearestSafeShelterTarget(root.Position, isActive, waveZ, halfFront)
@@ -993,7 +1002,8 @@ local function updateClientWave(root: BasePart?, hum: Humanoid?, dt: number)
 	local now = workspace:GetServerTimeNow()
 	local w = track.HalfWidth * 2 + 12
 	local playerZ = root and root.Position.Z or 0
-	local inShelter = (root ~= nil) and (TsunamiConfig.FindContainingShelter(root.Position) ~= nil)
+	local curShelter = root and TsunamiConfig.FindContainingShelter(root.Position) or nil
+	local inShelter = (curShelter ~= nil) and not isDomeCurrentlyDisabled(curShelter.Id)
 	local wantEdgeGlowTrans = 1
 	local wantEdgeGlowColor = tier.Color
 
@@ -1245,6 +1255,11 @@ TsunamiSync.OnClientEvent:Connect(function(payload: any)
 			addCameraTrauma(payload.WaveType == "Gold" and 0.28 or 0.16)
 		end
 	end
+end)
+
+ShelterStateSync.OnClientEvent:Connect(function(payload: any)
+	if typeof(payload) ~= "table" then return end
+	shelterStates = payload
 end)
 
 -- Update guide beam, tsunami wave, holo egg, shake & camera safety each frame!
@@ -1750,6 +1765,45 @@ VFXEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any, arg3
 		if seg then
 			spawnBurstRing(Vector3.new(TsunamiConfig.Track.CenterX, seg.FloorY + 0.6, (seg.MinZ + seg.MaxZ) * 0.5), 56, tier.Color, 0.7)
 		end
+	elseif kind == "EMPShove" and typeof(arg1) == "Vector3" then
+		spawnBurstRing(arg1 + Vector3.new(0, 0.4, 0), 10, Color3.fromRGB(0, 225, 255), 0.32, Enum.EasingStyle.Exponential)
+		local myPos = getPlayerPos()
+		if myPos and (myPos - arg1).Magnitude < 28 then
+			addCameraTrauma(0.14)
+		end
+	elseif kind == "EMPShoveVictim" and typeof(arg1) == "Vector3" then
+		local speed = tonumber(arg2) or TsunamiConfig.Shove.KnockbackSpeed
+		local upY = tonumber(arg3) or TsunamiConfig.Shove.KnockbackY
+		local dir = Vector3.new(arg1.X, 0, arg1.Z)
+		if dir.Magnitude > 0.05 then
+			dir = dir.Unit
+			local startT = os.clock()
+			local conn: RBXScriptConnection? = nil
+			local appliedUp = false
+			conn = RunService.Heartbeat:Connect(function()
+				local elapsed = os.clock() - startT
+				local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+				if not root or elapsed >= 0.26 then
+					if conn then conn:Disconnect() end
+					return
+				end
+				local curVel = root.AssemblyLinearVelocity
+				local yVel = appliedUp and curVel.Y or upY
+				appliedUp = true
+				root.AssemblyLinearVelocity = Vector3.new(dir.X * speed, yVel, dir.Z * speed)
+			end)
+		end
+		addCameraTrauma(0.20)
+	elseif kind == "EMPShoveCooldown" then
+		if clientBus then
+			clientBus:Fire("EMPShoveCooldown", tonumber(arg1) or TsunamiConfig.Shove.CasterCooldown)
+		end
+	elseif kind == "ShelterOverloadBreak" and typeof(arg1) == "Vector3" then
+		spawnBurstRing(arg1 + Vector3.new(0, 0.8, 0), 14, Color3.fromRGB(255, 48, 62), 0.5)
+		local myPos = getPlayerPos()
+		if myPos and (myPos - arg1).Magnitude < 32 then
+			addCameraTrauma(0.22)
+		end
 	end
 end)
 
@@ -1765,8 +1819,50 @@ local SHELTER_SIGN_SUB = Color3.fromRGB(230, 245, 240)
 local SHELTER_SIGN_TEXT_STROKE = Color3.fromRGB(4, 8, 16)
 
 local styledShelterSigns: {[BillboardGui]: boolean} = setmetatable({}, { __mode = "k" }) :: any
+local shelterSignRecords: {{Gui: BillboardGui, Sub: TextLabel?, BaseSub: string, ShelterId: string?}} = {}
+local statusRingRecords: {{Model: Instance, Parts: {BasePart}, ShelterId: string?}} = {}
+
+local RING_COLOR_SAFE = Color3.fromRGB(0, 215, 255)
+local RING_COLOR_CONTESTED = Color3.fromRGB(255, 178, 42)
+local RING_COLOR_OVERLOAD_A = Color3.fromRGB(255, 48, 62)
+local RING_COLOR_OVERLOAD_B = Color3.fromRGB(115, 16, 24)
+local RING_COLOR_DISABLED = Color3.fromRGB(84, 18, 26)
+
+local function resolveNearestShelterId(pos: Vector3, maxDist: number): string?
+	local bestId: string? = nil
+	local bestDistSq = maxDist * maxDist
+	for _, s in TsunamiConfig.Shelters do
+		local dx = pos.X - s.Center.X
+		local dz = pos.Z - s.Center.Z
+		local dSq = dx * dx + dz * dz
+		if dSq <= bestDistSq then
+			bestDistSq = dSq
+			bestId = s.Id
+		end
+	end
+	return bestId
+end
+
+local function registerStatusRing(inst: Instance)
+	if inst.Name ~= "StatusRing" or (not inst:IsA("Model") and not inst:IsA("Folder")) then return end
+	for _, rec in statusRingRecords do
+		if rec.Model == inst then return end
+	end
+	local parts: {BasePart} = {}
+	local samplePos: Vector3? = nil
+	for _, d in inst:GetDescendants() do
+		if d:IsA("BasePart") then
+			table.insert(parts, d)
+			if not samplePos then samplePos = d.Position end
+		end
+	end
+	local attrId = inst:GetAttribute("ShelterId")
+	local sId: string? = (typeof(attrId) == "string" and attrId) or (samplePos and resolveNearestShelterId(samplePos, 45)) or nil
+	table.insert(statusRingRecords, {Model = inst, Parts = parts, ShelterId = sId})
+end
 
 local function styleShelterSignDescendants(gui: BillboardGui)
+	local subLbl: TextLabel? = nil
 	for _, desc in gui:GetDescendants() do
 		if desc:IsA("Frame") then
 			desc.BackgroundColor3 = SHELTER_SIGN_BG
@@ -1782,8 +1878,16 @@ local function styleShelterSignDescendants(gui: BillboardGui)
 				desc.TextColor3 = SHELTER_SIGN_TITLE
 			else
 				desc.TextColor3 = SHELTER_SIGN_SUB
+				subLbl = desc
 			end
 		end
+	end
+	if subLbl then
+		local adornee = gui.Parent
+		local pos = (adornee and adornee:IsA("BasePart")) and adornee.Position or nil
+		local attrId = gui:GetAttribute("ShelterId")
+		local sId: string? = (typeof(attrId) == "string" and attrId) or (pos and resolveNearestShelterId(pos, 32)) or nil
+		table.insert(shelterSignRecords, {Gui = gui, Sub = subLbl, BaseSub = subLbl.Text, ShelterId = sId})
 	end
 end
 
@@ -1819,10 +1923,89 @@ CollectionService:GetInstanceAddedSignal(SHELTER_SIGN_TAG):Connect(applyShelterS
 for _, desc in workspace:GetDescendants() do
 	if desc.Name == SHELTER_SIGN_TAG and desc:IsA("BillboardGui") then
 		applyShelterSignStyle(desc)
+	elseif desc.Name == "StatusRing" then
+		registerStatusRing(desc)
 	end
 end
 workspace.DescendantAdded:Connect(function(desc: Instance)
 	if desc.Name == SHELTER_SIGN_TAG and desc:IsA("BillboardGui") then
 		applyShelterSignStyle(desc)
+	elseif desc.Name == "StatusRing" then
+		task.defer(registerStatusRing, desc)
+	end
+end)
+
+-- Drive StatusRing 3-state visuals & ShelterSign capacity labels (10Hz, lightweight)
+task.spawn(function()
+	while true do
+		task.wait(0.1)
+		local st = tsunamiState
+		local inWave = (st ~= nil and (st.Phase == "Telegraph" or st.Phase == "Active"))
+		local flashOn = (math.floor(os.clock() * 10) % 2) == 0
+		local waveMaxSafe = (st and tonumber(st.MaxSafe)) or TsunamiConfig.Tiers.Aqua.MaxSafe
+
+		for i = #statusRingRecords, 1, -1 do
+			local rec = statusRingRecords[i]
+			if not rec.Model.Parent then
+				table.remove(statusRingRecords, i)
+				continue
+			end
+			local sRec = rec.ShelterId and shelterStates[rec.ShelterId] or nil
+			if #rec.Parts == 0 then
+				for _, d in rec.Model:GetDescendants() do
+					if d:IsA("BasePart") then table.insert(rec.Parts, d) end
+				end
+			end
+			local stName = (inWave and sRec and sRec.State) or "SAFE"
+			local col = RING_COLOR_SAFE
+			if stName == "CONTESTED" then
+				col = RING_COLOR_CONTESTED
+			elseif stName == "OVERLOAD" then
+				col = flashOn and RING_COLOR_OVERLOAD_A or RING_COLOR_OVERLOAD_B
+			elseif stName == "DISABLED" then
+				col = RING_COLOR_DISABLED
+			end
+			if rec.Model:GetAttribute("State") ~= stName then
+				rec.Model:SetAttribute("State", stName)
+			end
+			for _, p in rec.Parts do
+				if p.Parent and p.Color ~= col then
+					p.Color = col
+				end
+			end
+		end
+
+		for i = #shelterSignRecords, 1, -1 do
+			local rec = shelterSignRecords[i]
+			if not rec.Gui.Parent or not rec.Sub or not rec.Sub.Parent then
+				table.remove(shelterSignRecords, i)
+				continue
+			end
+			if not inWave then
+				if rec.Sub.Text ~= rec.BaseSub then
+					rec.Sub.Text = rec.BaseSub
+					rec.Sub.TextColor3 = SHELTER_SIGN_SUB
+				end
+			else
+				local sRec = rec.ShelterId and shelterStates[rec.ShelterId] or nil
+				local count = (sRec and tonumber(sRec.Count)) or 0
+				local maxSafe = (sRec and tonumber(sRec.MaxSafe)) or waveMaxSafe
+				local domeCap = TsunamiConfig.FormatCapLabel(maxSafe)
+				local stName = (sRec and sRec.State) or "SAFE"
+				if stName == "DISABLED" then
+					rec.Sub.Text = string.format("SHIELD DOWN (%.1fs)", math.max(0, (sRec and tonumber(sRec.DisabledRemaining)) or 0))
+					rec.Sub.TextColor3 = RING_COLOR_OVERLOAD_A
+				elseif stName == "OVERLOAD" then
+					rec.Sub.Text = string.format("OVERLOAD %.1fs (%d/%d)", math.max(0, (sRec and tonumber(sRec.OverloadRemaining)) or 0), count, maxSafe)
+					rec.Sub.TextColor3 = flashOn and RING_COLOR_OVERLOAD_A or RING_COLOR_CONTESTED
+				elseif stName == "CONTESTED" then
+					rec.Sub.Text = string.format("%s · %d/%d CONTESTED", domeCap, count, maxSafe)
+					rec.Sub.TextColor3 = RING_COLOR_CONTESTED
+				else
+					rec.Sub.Text = string.format("%s · %d/%d SAFE", domeCap, count, maxSafe)
+					rec.Sub.TextColor3 = SHELTER_SIGN_TITLE
+				end
+			end
+		end
 	end
 end)

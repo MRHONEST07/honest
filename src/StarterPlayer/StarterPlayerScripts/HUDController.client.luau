@@ -26,6 +26,7 @@ local MarketSync = Remotes:WaitForChild("MarketSync") :: RemoteEvent
 local GlobalEventSync = Remotes:WaitForChild("GlobalEventSync") :: RemoteEvent
 local DayNightSync = Remotes:WaitForChild("DayNightSync") :: RemoteEvent
 local TsunamiSync = Remotes:WaitForChild("TsunamiSync") :: RemoteEvent
+local ShelterStateSync = Remotes:WaitForChild("ShelterStateSync") :: RemoteEvent
 local BountySync = Remotes:WaitForChild("BountySync") :: RemoteEvent
 local SaveLootPrompt = Remotes:WaitForChild("SaveLootPrompt") :: RemoteEvent
 local ShopAction = Remotes:WaitForChild("ShopAction") :: RemoteEvent
@@ -48,6 +49,9 @@ local marketState: any = {HotList = {}, RefreshAt = 0, RefreshRemaining = 900}
 local eventState: any = {ServerLuck = 1, GoldBoostEndsAt = 0}
 local dayNightState: any = {IsNight = false, DayNumber = 1, Remaining = 180}
 local tsunamiState: any = nil
+local shelterStates: {[string]: any} = {}
+local shoveCooldownUntil = 0
+local shoveCooldownDuration = TsunamiConfig.Shove.CasterCooldown
 local bountyState: any = {Bounty = 0, Tag = "", StreetCut = 0, LaunderPayout = 0, CloakJammed = false, ActiveDrones = 0, IsTopTarget = false}
 local lastTsunamiHudUpdate = 0
 local preferredInputMode = "Keyboard"
@@ -532,6 +536,35 @@ dropQuickBtn.MouseButton1Click:Connect(function()
 	ActionRequest:FireServer("DropRelic")
 end)
 
+-- Dedicated Dome EMP Shove button (right-thumb friendly for Galaxy A06 above default Touch Jump button)
+local shoveBtn = UIKit.MakeButton(hudRoot, "", UDim2.fromScale(0.115, 0.145), UDim2.fromScale(0.975, 0.71), C.DARK_BG, C.CYAN, C.CYAN, 16)
+shoveBtn.Name = "EMPShoveButton"
+shoveBtn.AnchorPoint = Vector2.new(1, 1)
+shoveBtn.Visible = false
+local shoveConstraint = Instance.new("UISizeConstraint")
+shoveConstraint.MinSize = Vector2.new(76, 62)
+shoveConstraint.MaxSize = Vector2.new(112, 88)
+shoveConstraint.Parent = shoveBtn
+local shoveStroke = shoveBtn:FindFirstChildOfClass("UIStroke")
+local shoveKeyLbl = UIKit.MakeLabel(shoveBtn, "[F]", UDim2.fromScale(0.86, 0.28), UDim2.fromScale(0.07, 0.06), C.CYAN, {MaxTextSize = 14})
+local shoveTitleLbl = UIKit.MakeLabel(shoveBtn, "SHOVE", UDim2.fromScale(0.90, 0.36), UDim2.fromScale(0.05, 0.32), C.PURE_WHITE, {MaxTextSize = 18})
+local shoveSubLbl = UIKit.MakeLabel(shoveBtn, "READY", UDim2.fromScale(0.90, 0.26), UDim2.fromScale(0.05, 0.68), C.EMERALD, {Bold = false, MaxTextSize = 13})
+
+local function tryTriggerEMPShove()
+	local st = tsunamiState
+	if not st or (st.Phase ~= "Telegraph" and st.Phase ~= "Active") then return end
+	local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if not root then return end
+	if not TsunamiConfig.FindNearestDomeWithin(root.Position, TsunamiConfig.Shove.UseRadius) then return end
+	if os.clock() < shoveCooldownUntil then return end
+	shoveCooldownDuration = TsunamiConfig.Shove.CasterCooldown
+	shoveCooldownUntil = os.clock() + shoveCooldownDuration
+	clientBus:Fire("PlaySFX", "UIClick")
+	ActionRequest:FireServer("RequestEMPShove")
+end
+
+shoveBtn.MouseButton1Click:Connect(tryTriggerEMPShove)
+
 local fuelFrame = Instance.new("Frame")
 fuelFrame.AnchorPoint = Vector2.new(0.5, 1)
 fuelFrame.Size = UDim2.fromScale(0.18, 0.024)
@@ -738,6 +771,11 @@ TsunamiSync.OnClientEvent:Connect(function(ts: any)
 	tsunamiState = ts
 end)
 
+ShelterStateSync.OnClientEvent:Connect(function(map: any)
+	if typeof(map) ~= "table" then return end
+	shelterStates = map
+end)
+
 BountySync.OnClientEvent:Connect(function(bs: any)
 	if typeof(bs) ~= "table" then return end
 	bountyState = bs
@@ -753,7 +791,14 @@ clientBus.Event:Connect(function(cmd: string, a: any)
 		refreshHUD()
 	elseif cmd == "PreferredInputChanged" then
 		preferredInputMode = tostring(a)
+		shoveKeyLbl.Text = (preferredInputMode == "Touch") and "TAP" or "[F]"
 		refreshHUD()
+	elseif cmd == "TriggerEMPShove" then
+		tryTriggerEMPShove()
+	elseif cmd == "EMPShoveCooldown" then
+		local sec = tonumber(a) or TsunamiConfig.Shove.CasterCooldown
+		shoveCooldownDuration = sec
+		shoveCooldownUntil = os.clock() + sec
 	elseif cmd == "AudioMuteChanged" then
 		local muted = (a == true)
 		audioMuteBtn.Text = muted and "MUTE" or "SFX"
@@ -833,6 +878,33 @@ RunService.RenderStepped:Connect(function()
 		end
 	end
 
+	local inWave = (tsunamiState ~= nil and (tsunamiState.Phase == "Telegraph" or tsunamiState.Phase == "Active"))
+	local nearDome = (root ~= nil and TsunamiConfig.FindNearestDomeWithin(root.Position, TsunamiConfig.Shove.UseRadius) ~= nil)
+	local shoveCdRem = math.max(0, shoveCooldownUntil - now)
+	local showShove = inWave and (nearDome or shoveCdRem > 0.05)
+	shoveBtn.Visible = showShove
+	if showShove then
+		if shoveCdRem > 0.05 then
+			shoveBtn.BackgroundColor3 = C.CARD_BG
+			if shoveStroke then shoveStroke.Color = C.GOLD end
+			shoveTitleLbl.TextColor3 = Color3.fromRGB(190, 200, 220)
+			shoveSubLbl.Text = string.format("CD %.1fs", shoveCdRem)
+			shoveSubLbl.TextColor3 = C.GOLD
+		elseif nearDome then
+			shoveBtn.BackgroundColor3 = Color3.fromRGB(12, 48, 64)
+			if shoveStroke then shoveStroke.Color = C.CYAN end
+			shoveTitleLbl.TextColor3 = C.PURE_WHITE
+			shoveSubLbl.Text = "READY"
+			shoveSubLbl.TextColor3 = C.EMERALD
+		else
+			shoveBtn.BackgroundColor3 = C.DARK_BG
+			if shoveStroke then shoveStroke.Color = Color3.fromRGB(90, 108, 130) end
+			shoveTitleLbl.TextColor3 = Color3.fromRGB(150, 165, 185)
+			shoveSubLbl.Text = "EDGE"
+			shoveSubLbl.TextColor3 = Color3.fromRGB(150, 165, 185)
+		end
+	end
+
 	if root and (now - lastTsunamiHudUpdate) >= 0.1 then
 		lastTsunamiHudUpdate = now
 		local st = tsunamiState
@@ -840,28 +912,30 @@ RunService.RenderStepped:Connect(function()
 		if st then
 			local displayTierId = (st.Phase == "Idle") and (st.NextWaveType or "Aqua") or (st.WaveType or "Aqua")
 			local tier = TsunamiConfig.Tiers[displayTierId] or TsunamiConfig.Tiers.Aqua
+			local capLabel = TsunamiConfig.FormatCapLabel(tonumber(st.MaxSafe) or tier.MaxSafe)
 			tsunamiStroke.Color = tier.Color
 			tsunamiTitleLbl.TextColor3 = tier.Color
 
 			if st.Phase == "Telegraph" then
 				local rem = math.max(0, (st.StartTime or sNow) - sNow)
 				tsunamiTitleLbl.Text = string.format("%s INCOMING! %.1fs", tier.Name, rem)
-				tsunamiSubLbl.Text = string.format("%d stud/s  |  ENTER SIGNAL SHIELD!", tier.Speed)
+				tsunamiSubLbl.Text = string.format("%d stud/s  |  %s  |  ENTER DOME!", tier.Speed, capLabel)
 			elseif st.Phase == "Active" then
 				local waveZ = TsunamiConfig.ComputeWaveZ(st.StartZ or TsunamiConfig.Track.StartZ, st.StartTime or sNow, st.Speed or tier.Speed, sNow)
 				local dist = root.Position.Z - waveZ
 				if waveZ > (st.EndZ or TsunamiConfig.Track.EndZ) then
 					tsunamiTitleLbl.Text = string.format("%s CLEARING", tier.Name)
-					tsunamiSubLbl.Text = "Contraband dropped across Sectors 1-6!"
+					tsunamiSubLbl.Text = string.format("%s  |  Contraband dropped across Sectors 1-6!", capLabel)
 				elseif dist >= 0 then
 					tsunamiTitleLbl.Text = string.format("%s ACTIVE! %.0fm AWAY", tier.Name, dist)
-					tsunamiSubLbl.Text = string.format("%d stud/s  |  Clearing & Dropping Contraband!", tier.Speed)
+					tsunamiSubLbl.Text = string.format("%d stud/s  |  %s  |  HOLD YOUR DOME!", tier.Speed, capLabel)
 				else
 					tsunamiTitleLbl.Text = string.format("%s PASSED!", tier.Name)
 					tsunamiSubLbl.Text = "Fresh relics dropped behind the scan!"
 				end
 			else
 				local rem = math.max(0, (st.NextWaveAt or sNow) - sNow)
+				local nextCapLabel = TsunamiConfig.FormatCapLabel(tonumber(st.NextMaxSafe) or tier.MaxSafe)
 				tsunamiTitleLbl.Text = string.format("NEXT: %s IN %.1fs", tier.Name, rem)
 				local step = state.OnboardingStep or 1
 				if step < 7 and STEP_HINTS[step] then
@@ -873,22 +947,48 @@ RunService.RenderStepped:Connect(function()
 					elseif (eventState.GoldBoostEndsAt or 0) > sNow then
 						boostTag = " | OVERDRIVE BOOST!"
 					end
-					tsunamiSubLbl.Text = string.format("%d stud/s  |  Sectors 1-6 Corridor%s", tier.Speed, boostTag)
+					tsunamiSubLbl.Text = string.format("%d stud/s  |  %s%s", tier.Speed, nextCapLabel, boostTag)
 				end
 			end
 		end
 
 		local shelter = TsunamiConfig.FindContainingShelter(root.Position)
 		if shelter then
-			shelterStatusLbl.Text = "✓ " .. shelter.Label .. " (SHIELDED)"
-			shelterStatusLbl.TextColor3 = C.EMERALD
-			shelterStroke.Color = C.EMERALD
+			local dRec = shelterStates[shelter.Id]
+			local maxSafe = (dRec and tonumber(dRec.MaxSafe)) or (st and tonumber(st.MaxSafe)) or TsunamiConfig.Tiers.Aqua.MaxSafe
+			local count = (dRec and tonumber(dRec.Count)) or 1
+			local dState = (inWave and dRec and dRec.State) or "SAFE"
+			local capShort = TsunamiConfig.FormatCapLabel(maxSafe)
+			if not inWave then
+				shelterStatusLbl.Text = string.format("✓ %s (%s · STANDBY)", shelter.Label, capShort)
+				shelterStatusLbl.TextColor3 = C.CYAN
+				shelterStroke.Color = C.CYAN
+			elseif dState == "DISABLED" then
+				local rem = math.max(0, (dRec and tonumber(dRec.DisabledRemaining)) or 0)
+				shelterStatusLbl.Text = string.format("! SHIELD DOWN %.1fs — EXPOSED !", rem)
+				shelterStatusLbl.TextColor3 = C.CRIMSON
+				shelterStroke.Color = C.CRIMSON
+			elseif dState == "OVERLOAD" then
+				local rem = math.max(0, (dRec and tonumber(dRec.OverloadRemaining)) or 0)
+				local flash = (math.floor(now * 10) % 2) == 0
+				shelterStatusLbl.Text = string.format("! OVERLOAD %.1fs (%d/%d) — SHOVE [F] !", rem, count, maxSafe)
+				shelterStatusLbl.TextColor3 = flash and C.CRIMSON or C.GOLD
+				shelterStroke.Color = flash and C.CRIMSON or Color3.fromRGB(160, 24, 34)
+			elseif dState == "CONTESTED" then
+				shelterStatusLbl.Text = string.format("⚠ %s (%d/%d · CONTESTED)", shelter.Label, count, maxSafe)
+				shelterStatusLbl.TextColor3 = C.GOLD
+				shelterStroke.Color = C.GOLD
+			else
+				shelterStatusLbl.Text = string.format("✓ %s (%d/%d · %s)", shelter.Label, count, maxSafe, capShort)
+				shelterStatusLbl.TextColor3 = C.EMERALD
+				shelterStroke.Color = C.EMERALD
+			end
 		elseif root.Position.Z >= TsunamiConfig.Track.EndZ then
 			shelterStatusLbl.Text = "SAFE SECTOR (Z >= -180)"
 			shelterStatusLbl.TextColor3 = C.CYAN
 			shelterStroke.Color = C.CYAN
 		else
-			shelterStatusLbl.Text = "! EXPOSED TO SCAN — SEEK SHIELD !"
+			shelterStatusLbl.Text = "! EXPOSED TO SCAN — SEEK DOME !"
 			shelterStatusLbl.TextColor3 = C.CRIMSON
 			shelterStroke.Color = C.CRIMSON
 		end

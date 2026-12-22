@@ -19,7 +19,7 @@ local function ensureRemotes()
 	local eventNames = {
 		"StateSync", "Notify", "VFXEvent", "FloatingCash", "OnboardingSync",
 		"MarketSync", "GlobalEventSync", "SaveLootPrompt", "UseGadget",
-		"ActionRequest", "ShopAction", "DayNightSync", "TsunamiSync", "BountySync",
+		"ActionRequest", "ShopAction", "DayNightSync", "TsunamiSync", "BountySync", "ShelterStateSync",
 	}
 	for _, name in eventNames do
 		if not remotes:FindFirstChild(name) then
@@ -184,6 +184,7 @@ local actionHandlers: {[string]: (Player) -> ()} = {
 	LaunderBounty = function(player: Player)
 		BountyService.HandleLaunderRequest(player)
 	end,
+	RequestEMPShove = RaidAndGadgetService.HandleEMPShove,
 }
 
 local actionRe = RS.Remotes:WaitForChild("ActionRequest") :: RemoteEvent

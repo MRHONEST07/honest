@@ -166,6 +166,14 @@ AudioConfig.Cues = {
 		PitchJitter = 0.05,
 		Cooldown = 0.18,
 	},
+	EMPShove = {
+		Asset = "rbxassetid://73168198865721", -- verified ImpactHit asset tuned punchy for dome pushback
+		Volume = 0.56,
+		PlaybackSpeed = 1.28,
+		Looping = false,
+		PitchJitter = 0.06,
+		Cooldown = 0.14,
+	},
 } :: {[string]: AudioCueSpec}
 
 AudioConfig.VFXToCue = {
@@ -198,6 +206,8 @@ AudioConfig.VFXToCue = {
 	BountyDroneHit = "ImpactHit",
 	BountyLaserTelegraph = "SwishAction",
 	BountyLaserStrike = "BountyLaser",
+	EMPShove = "EMPShove",
+	ShelterOverloadBreak = "TsunamiSplash",
 } :: {[string]: string}
 
 return AudioConfig

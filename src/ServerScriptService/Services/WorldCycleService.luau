@@ -62,14 +62,78 @@ local function pickWaveType(num: number): string
 	return (math.random() < 0.55) and "Aqua" or "Void"
 end
 
+export type DomeRuntimeState = {
+	Id: string,
+	State: string, -- "SAFE" | "CONTESTED" | "OVERLOAD" | "DISABLED"
+	Count: number,
+	MaxSafe: number,
+	OverloadRatio: number,
+	OverloadRemaining: number,
+	DisabledRemaining: number,
+	DisabledUntil: number,
+}
+
+local domeStatesById: {[string]: DomeRuntimeState} = {}
+for _, s in TsunamiConfig.Shelters do
+	domeStatesById[s.Id] = {
+		Id = s.Id,
+		State = "SAFE",
+		Count = 0,
+		MaxSafe = TsunamiConfig.Tiers.Aqua.MaxSafe,
+		OverloadRatio = 0,
+		OverloadRemaining = 0,
+		DisabledRemaining = 0,
+		DisabledUntil = 0,
+	}
+end
+
+function WorldCycleService.SetDomeStateSnapshot(id: string, state: string, count: number, maxSafe: number, overloadRatio: number, overloadRemaining: number, disabledRemaining: number, disabledUntil: number)
+	local rec = domeStatesById[id]
+	if not rec then return end
+	rec.State = state
+	rec.Count = count
+	rec.MaxSafe = maxSafe
+	rec.OverloadRatio = overloadRatio
+	rec.OverloadRemaining = overloadRemaining
+	rec.DisabledRemaining = disabledRemaining
+	rec.DisabledUntil = disabledUntil
+end
+
+function WorldCycleService.GetDomeStates(): {[string]: DomeRuntimeState}
+	return domeStatesById
+end
+
+function WorldCycleService.IsShelterDisabled(shelterId: string): boolean
+	local rec = domeStatesById[shelterId]
+	return rec ~= nil and workspace:GetServerTimeNow() < rec.DisabledUntil
+end
+
+function WorldCycleService.IsPositionShielded(pos: Vector3): boolean
+	local s = TsunamiConfig.FindContainingShelter(pos)
+	if not s then return false end
+	return not WorldCycleService.IsShelterDisabled(s.Id)
+end
+
+function WorldCycleService.BroadcastShelterStates()
+	local re = RS.Remotes:FindFirstChild("ShelterStateSync") :: RemoteEvent?
+	if re then
+		re:FireAllClients(domeStatesById)
+	end
+end
+
 function WorldCycleService.GetTsunamiState()
 	local track = TsunamiConfig.Track
+	local maxSafe, overloadGrace = TsunamiConfig.GetWaveMaxSafe(waveType)
+	local nextMaxSafe = TsunamiConfig.GetWaveMaxSafe(nextWaveType)
 	return {
 		WaveId = waveId,
 		Phase = wavePhase,
 		WaveType = waveType,
 		NextWaveType = nextWaveType,
 		Speed = waveSpeed,
+		MaxSafe = maxSafe,
+		OverloadGrace = overloadGrace,
+		NextMaxSafe = nextMaxSafe,
 		StartTime = waveStartTime,
 		TelegraphStartTime = waveTelegraphStartTime,
 		EndTime = waveEndTime,
@@ -202,6 +266,8 @@ function WorldCycleService.Start()
 			if evRe then evRe:FireClient(player, buildEventPayload()) end
 			local tsRe = RS.Remotes:FindFirstChild("TsunamiSync") :: RemoteEvent?
 			if tsRe then tsRe:FireClient(player, WorldCycleService.GetTsunamiState()) end
+			local shRe = RS.Remotes:FindFirstChild("ShelterStateSync") :: RemoteEvent?
+			if shRe then shRe:FireClient(player, domeStatesById) end
 		end)
 	end)
 
