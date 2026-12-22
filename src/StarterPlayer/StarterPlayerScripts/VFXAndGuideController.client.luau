@@ -34,23 +34,115 @@ player.CharacterAdded:Connect(attachCameraToCharacter)
 if player.Character then
 	task.spawn(attachCameraToCharacter, player.Character)
 else
-	-- Show a crisp live scenic view of Safe Avenue & Sunny Starter Park while avatar finishes spawning!
+	-- Show a crisp live scenic view of Safe Avenue & ascending Zones 1-6 while avatar finishes spawning!
 	task.spawn(function()
 		local cam = workspace.CurrentCamera
 		if cam and not player.Character then
 			cam.CameraType = Enum.CameraType.Scriptable
-			cam.CFrame = CFrame.lookAt(Vector3.new(0, 28, 65), Vector3.new(0, 4, -85))
+			cam.CFrame = CFrame.lookAt(Vector3.new(0, 26, 62), Vector3.new(0, 11, -145))
 		end
 	end)
 end
 
--- === 3D ONBOARDING GUIDE BEAM (0-30s Zero-Text Intuition!) ===
+-- === SHARED VFX CAPS & POP HELPERS (Low-end mobile budget: Galaxy A06 50+ FPS) ===
+local MAX_BURST_RINGS = 20
+local MAX_PARTICLE_POPS = 8
+local MAX_FLOATING_TEXTS = 14
+local activeBurstRings = 0
+local activeParticlePops = 0
+local activeFloatingTexts = 0
+
+local function spawnParticlePop(
+	pos: Vector3,
+	c1: Color3,
+	c2: Color3,
+	count: number,
+	speed: number?,
+	lifetime: number?
+)
+	if activeParticlePops >= MAX_PARTICLE_POPS then return end
+	activeParticlePops += 1
+	local life = lifetime or 0.55
+	local spd = speed or 16
+
+	local p = Instance.new("Part")
+	p.Name = "VFXPopAnchor"
+	p.Anchored = true
+	p.CanCollide = false
+	p.CanQuery = false
+	p.CanTouch = false
+	p.CastShadow = false
+	p.Transparency = 1
+	p.Size = Vector3.new(0.2, 0.2, 0.2)
+	p.Position = pos
+	p.Parent = workspace
+
+	local pe = Instance.new("ParticleEmitter")
+	pe.Enabled = false
+	pe.Rate = 0
+	pe.Color = ColorSequence.new(c1, c2)
+	pe.LightEmission = 0.6
+	pe.Size = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.85),
+		NumberSequenceKeypoint.new(0.4, 0.5),
+		NumberSequenceKeypoint.new(1, 0),
+	})
+	pe.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.05),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	pe.Speed = NumberRange.new(spd * 0.55, spd)
+	pe.Lifetime = NumberRange.new(life * 0.55, life)
+	pe.Drag = 4.5
+	pe.SpreadAngle = Vector2.new(180, 180)
+	pe.Parent = p
+	pe:Emit(count)
+
+	local cleanupTime = life + 0.15
+	Debris:AddItem(p, cleanupTime)
+	task.delay(cleanupTime, function()
+		activeParticlePops = math.max(0, activeParticlePops - 1)
+	end)
+end
+
+-- === 3D ONBOARDING & TSUNAMI SHELTER GUIDE BEAM (Zero-Text Intuition, Zero Per-Frame Allocs!) ===
+local GUIDE_COLORS: {[string]: ColorSequence} = {
+	egg = ColorSequence.new(Color3.fromRGB(72, 212, 255), Color3.fromRGB(255, 224, 92)),
+	base = ColorSequence.new(Color3.fromRGB(58, 255, 165), Color3.fromRGB(255, 224, 88)),
+	shelter = ColorSequence.new(Color3.fromRGB(255, 178, 56), Color3.fromRGB(62, 255, 178)),
+}
+local GUIDE_RING_COLORS: {[string]: Color3} = {
+	egg = Color3.fromRGB(72, 224, 255),
+	base = Color3.fromRGB(60, 255, 155),
+	shelter = Color3.fromRGB(64, 255, 178),
+}
+local GUIDE_PULSE_STEPS = 16
+local GUIDE_PULSE_TRANSPARENCIES: {NumberSequence} = table.create(GUIDE_PULSE_STEPS)
+for i = 1, GUIDE_PULSE_STEPS do
+	local phase = (i - 1) / GUIDE_PULSE_STEPS
+	local wave = 0.5 + 0.5 * math.sin(phase * math.pi * 2)
+	local t0 = 0.42 + wave * 0.16
+	local tMid = 0.24 + (1 - wave) * 0.14
+	local t1 = 0.36 + wave * 0.18
+	GUIDE_PULSE_TRANSPARENCIES[i] = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, t0),
+		NumberSequenceKeypoint.new(0.5, tMid),
+		NumberSequenceKeypoint.new(1, t1),
+	})
+end
+
 local currentStep = 1
 local myBaseIndex = 0
+local onboardingInitialized = false
 local guideBeam: Beam? = nil
 local guideTargetPart: Part? = nil
+local guideRingPart: Part? = nil
 local guideAtt0: Attachment? = nil
 local guideAtt1: Attachment? = nil
+local currentGuidePos: Vector3? = nil
+local lastGuideMode = ""
+local lastGuidePulseIdx = -1
+local guideHidden = true
 
 local function ensureGuideBeam()
 	local char = player.Character
@@ -62,32 +154,57 @@ local function ensureGuideBeam()
 		tp.Name = "OnboardingGuideAnchor"
 		tp.Anchored = true
 		tp.CanCollide = false
+		tp.CanQuery = false
+		tp.CanTouch = false
+		tp.CastShadow = false
 		tp.Transparency = 1
-		tp.Size = Vector3.new(1, 1, 1)
+		tp.Size = Vector3.new(0.5, 0.5, 0.5)
 		tp.Parent = workspace
 		guideTargetPart = tp
 		guideAtt1 = Instance.new("Attachment")
 		guideAtt1.Parent = tp
 	end
 
+	if not guideRingPart or not guideRingPart.Parent then
+		local rp = Instance.new("Part")
+		rp.Name = "OnboardingGuideRing"
+		rp.Shape = Enum.PartType.Cylinder
+		rp.Anchored = true
+		rp.CanCollide = false
+		rp.CanQuery = false
+		rp.CanTouch = false
+		rp.CastShadow = false
+		rp.Material = Enum.Material.Neon
+		rp.Color = GUIDE_RING_COLORS.egg
+		rp.Transparency = 1
+		rp.Size = Vector3.new(0.16, 4.8, 4.8)
+		rp.Parent = workspace
+		guideRingPart = rp
+	end
+
 	if not guideAtt0 or guideAtt0.Parent ~= root then
 		guideAtt0 = Instance.new("Attachment")
 		guideAtt0.Name = "GuideStartAtt"
+		guideAtt0.Position = Vector3.new(0, -1.6, 0)
 		guideAtt0.Parent = root
 	end
 
 	if not guideBeam or not guideBeam.Parent then
 		local b = Instance.new("Beam")
 		b.Name = "Onboarding3DBeam"
-		b.Width0 = 0.85
-		b.Width1 = 1.25
+		b.Width0 = 0.52
+		b.Width1 = 0.88
+		b.Segments = 6
 		b.FaceCamera = true
-		b.LightEmission = 0.25
-		b.TextureSpeed = 2.0
-		b.Color = ColorSequence.new(Color3.fromRGB(58, 178, 255), Color3.fromRGB(255, 212, 64))
-		b.Transparency = NumberSequence.new(0.22)
+		b.LightInfluence = 0
+		b.LightEmission = 0.6
+		b.TextureSpeed = 1.8
+		b.Color = GUIDE_COLORS.egg
+		b.Transparency = GUIDE_PULSE_TRANSPARENCIES[1]
 		b.Parent = workspace
 		guideBeam = b
+		lastGuideMode = "egg"
+		lastGuidePulseIdx = 1
 	end
 
 	if guideBeam and guideAtt0 and guideAtt1 then
@@ -107,40 +224,146 @@ local function getBasesFolder(): Instance?
 	return cachedBasesFolder
 end
 
-local function computeGuideTarget(): (Vector3?, string?)
+local tsunamiState: any = nil
+
+local function findNearestSafeShelterTarget(rootPos: Vector3, isActive: boolean, waveZ: number): (Vector3, number)
+	local track = TsunamiConfig.Track
+
+	local bestPos = Vector3.new(math.clamp(rootPos.X, -track.HalfWidth + 12, track.HalfWidth - 12), 2.0, track.EndZ + 10)
+	local bestRingY = 0.18
+	local bestScore = (bestPos - rootPos).Magnitude + ((isActive and bestPos.Z < waveZ + 12) and 999 or 0)
+
+	for _, s in TsunamiConfig.Shelters do
+		local cand = Vector3.new(s.Center.X, s.DeckY + 2.0, s.Center.Z)
+		local score = (cand - rootPos).Magnitude
+		if isActive and s.Center.Z < waveZ + 12 then
+			score += 999
+		end
+		if score < bestScore then
+			bestScore = score
+			bestPos = cand
+			bestRingY = s.DeckY + 0.18
+		end
+	end
+	return bestPos, bestRingY
+end
+
+local function computeGuideTarget(root: BasePart?, hum: Humanoid?): (Vector3?, number, string?)
+	-- Priority 1: During wave telegraph/active inside corridor, guide to nearest reachable safe shelter / Safe Line
+	local st = tsunamiState
+	if st and root and hum and hum.Health > 0 and (st.Phase == "Telegraph" or st.Phase == "Active") then
+		local track = TsunamiConfig.Track
+		local tier = TsunamiConfig.Tiers[st.WaveType] or TsunamiConfig.Tiers.Aqua
+		local isActive = (st.Phase == "Active")
+		local waveZ = track.StartZ
+		if isActive then
+			local serverNow = workspace:GetServerTimeNow()
+			waveZ = TsunamiConfig.ComputeWaveZ(st.StartZ or track.StartZ, st.StartTime or serverNow, st.Speed or tier.Speed, serverNow)
+		else
+			waveZ = st.StartZ or track.StartZ
+		end
+		local inDangerCorridor = root.Position.Z < track.EndZ + 4
+		local waveStillApproaching = (not isActive) or (waveZ <= root.Position.Z + 18 and waveZ <= track.DissipateTailZ)
+		if inDangerCorridor and waveStillApproaching then
+			if TsunamiConfig.FindContainingShelter(root.Position) ~= nil then
+				return nil, 0, nil
+			end
+			local sPos, sRingY = findNearestSafeShelterTarget(root.Position, isActive, waveZ)
+			return sPos, sRingY, "shelter"
+		end
+	end
+
+	-- Priority 2: Carrying stolen relic -> crisp return line to own base
+	if root and myBaseIndex > 0 and root:GetAttribute("CarryingStolen") == true then
+		local baseX = -297 + (myBaseIndex - 1) * 54
+		return Vector3.new(baseX, 3.0, 62.5), 0.18, "base"
+	end
+
+	-- Priority 3: 0-30s onboarding progression guide
 	if myBaseIndex <= 0 or currentStep >= 7 then
-		return nil, nil
+		return nil, 0, nil
 	end
 	local bases = getBasesFolder()
 	local base = bases and bases:FindFirstChild("Base_" .. myBaseIndex)
-	if not base then return nil, nil end
+	if not base then return nil, 0, nil end
 	local baseX = -297 + (myBaseIndex - 1) * 54
 
 	if currentStep == 1 then
 		-- Point straight to nearest Starter Relic (25 studs past Z=0 frontier!)
-		return Vector3.new(baseX, 2.5, -25), "GRAB STARTER RELIC"
+		return Vector3.new(baseX, 2.5, -25), 0.18, "egg"
 	elseif currentStep == 2 then
 		-- Carrying relic -> point straight to own 3s Laser De-Rust Station!
-		return Vector3.new(baseX, 3.0, 62.5), "RUN TO 3s DE-RUST STATION"
+		return Vector3.new(baseX, 3.0, 62.5), 0.18, "base"
 	elseif currentStep == 3 or currentStep == 4 then
 		-- Point to Pedestal #1 Green Collect Pad!
-		return Vector3.new(baseX - 15, 1.5, 69.6), "STEP ON GREEN COLLECT PAD"
+		return Vector3.new(baseX - 15, 1.5, 69.6), 0.18, "base"
 	elseif currentStep == 5 then
 		-- Point straight to player's Base Speed Treadmill (jog for FREE or tap E to buy Speed Lv.1!)
-		return Vector3.new(baseX - 9.2, 3.0, 62.5), "RUN ON TREADMILL FOR SPEED LV.1!"
+		return Vector3.new(baseX - 9.2, 3.0, 62.5), 0.18, "base"
 	elseif currentStep == 6 then
 		-- Point into Zone 2 Sunset Candy Canyon across the Z = -380 ramp!
-		return Vector3.new(0, 8.0, -415), "EXPLORE CANDY CANYON OR RAID RIVALS!"
+		return Vector3.new(0, 9.5, -415), TsunamiConfig.GetFloorYAtZ(-415) + 0.18, "egg"
 	end
-	return nil, nil
+	return nil, 0, nil
 end
 
-OnboardingSync.OnClientEvent:Connect(function(step: number, baseIdx: number)
-	currentStep = step
-	if baseIdx and baseIdx > 0 then
-		myBaseIndex = baseIdx
+local function updateGuideBeam(root: BasePart?, hum: Humanoid?, now: number, dt: number)
+	local target, ringY, mode = computeGuideTarget(root, hum)
+	if not target or not mode then
+		guideHidden = true
+		if guideBeam and guideBeam.Enabled then guideBeam.Enabled = false end
+		if guideRingPart and guideRingPart.Transparency < 1 then guideRingPart.Transparency = 1 end
+		return
 	end
-end)
+
+	ensureGuideBeam()
+	local gb, tp, rp = guideBeam, guideTargetPart, guideRingPart
+	if not gb or not tp or not rp then return end
+
+	if guideHidden or not currentGuidePos then
+		currentGuidePos = target
+		guideHidden = false
+	else
+		local alpha = 1 - math.exp(-10 * dt)
+		currentGuidePos = currentGuidePos:Lerp(target, alpha)
+	end
+
+	local pos = currentGuidePos :: Vector3
+	tp.Position = pos
+
+	local dist = root and (pos - root.Position).Magnitude or 99
+	if dist < 4.5 then
+		if gb.Enabled then gb.Enabled = false end
+		rp.Transparency = 1
+		return
+	end
+
+	gb.Enabled = true
+	local proxScale = math.clamp((dist - 4.5) / 7.0, 0.3, 1.0)
+	local pulseRate = (mode == "shelter") and 7.2 or 4.2
+	local pulseNorm = 0.5 + 0.5 * math.sin(now * pulseRate)
+	local pulseIdx = math.clamp(math.floor(((now * pulseRate / (math.pi * 2)) % 1) * GUIDE_PULSE_STEPS) + 1, 1, GUIDE_PULSE_STEPS)
+
+	if lastGuideMode ~= mode then
+		lastGuideMode = mode
+		gb.Color = GUIDE_COLORS[mode] or GUIDE_COLORS.egg
+		rp.Color = GUIDE_RING_COLORS[mode] or GUIDE_RING_COLORS.egg
+	end
+	if lastGuidePulseIdx ~= pulseIdx then
+		lastGuidePulseIdx = pulseIdx
+		gb.Transparency = GUIDE_PULSE_TRANSPARENCIES[pulseIdx]
+	end
+
+	local widthBoost = (mode == "shelter") and 0.14 or 0
+	gb.Width0 = (0.48 + widthBoost + pulseNorm * 0.12) * proxScale
+	gb.Width1 = (0.82 + widthBoost + pulseNorm * 0.2) * proxScale
+
+	local baseDiam = (mode == "shelter") and 8.2 or 4.6
+	local diam = baseDiam + pulseNorm * ((mode == "shelter") and 2.2 or 1.4)
+	rp.Size = Vector3.new(0.16, diam, diam)
+	rp.CFrame = CFrame.new(pos.X, ringY, pos.Z) * CFrame.Angles(0, 0, math.rad(90))
+	rp.Transparency = math.clamp(0.42 + (1 - pulseNorm) * 0.26 + (1 - proxScale) * 0.32, 0.25, 0.96)
+end
 
 -- === OWNER BASE PASS-THROUGH & PER-PLAYER ASSET INTERACTION FILTER ===
 -- Guarantees: (1) Owner can ALWAYS walk through their own laser door (never blocked!),
@@ -198,8 +421,7 @@ end
 task.spawn(function()
 	while true do
 		task.wait(0.25)
-		local world = workspace:FindFirstChild("World")
-		local bases = world and world:FindFirstChild("Bases")
+		local bases = getBasesFolder()
 		if not bases then continue end
 		for i = 1, 12 do
 			local base = bases:FindFirstChild("Base_" .. i)
@@ -233,7 +455,10 @@ task.spawn(function()
 end)
 
 -- === LOCAL 60FPS TSUNAMI WAVE RENDERER (StreamingEnabled = true immune!) ===
-local tsunamiState: any = nil
+local TIER_FOAM_COLORS: {[string]: ColorSequence} = {}
+for tierId, tierDef in TsunamiConfig.Tiers do
+	TIER_FOAM_COLORS[tierId] = ColorSequence.new(tierDef.CrestColor, tierDef.Color)
+end
 local lastTelegraphedWaveId = -1
 
 local playerGui = player:WaitForChild("PlayerGui")
@@ -256,10 +481,32 @@ surgeTint.BorderSizePixel = 0
 surgeTint.Active = false
 surgeTint.Parent = feedbackGui
 
+-- Lightweight edge warning glow (keeps center sightline 100% clear on mobile!)
+local edgeGlow = Instance.new("Frame")
+edgeGlow.Name = "TsunamiEdgeGlow"
+edgeGlow.AnchorPoint = Vector2.new(0.5, 0.5)
+edgeGlow.Position = UDim2.fromScale(0.5, 0.5)
+edgeGlow.Size = UDim2.new(1, -12, 1, -12)
+edgeGlow.BackgroundTransparency = 1
+edgeGlow.BorderSizePixel = 0
+edgeGlow.Active = false
+edgeGlow.Parent = feedbackGui
+
+local edgeCorner = Instance.new("UICorner")
+edgeCorner.CornerRadius = UDim.new(0, 8)
+edgeCorner.Parent = edgeGlow
+
+local edgeGlowStroke = Instance.new("UIStroke")
+edgeGlowStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+edgeGlowStroke.Thickness = 6
+edgeGlowStroke.Color = Color3.fromRGB(0, 220, 255)
+edgeGlowStroke.Transparency = 1
+edgeGlowStroke.Parent = edgeGlow
+
 local impactBanner = Instance.new("TextLabel")
 impactBanner.Name = "ImpactBanner"
 impactBanner.AnchorPoint = Vector2.new(0.5, 0.5)
-impactBanner.Size = UDim2.new(0.75, 0, 0, 66)
+impactBanner.Size = UDim2.new(0.72, 0, 0, 58)
 impactBanner.Position = UDim2.new(0.5, 0, 0.36, 0)
 impactBanner.BackgroundTransparency = 1
 impactBanner.Font = Enum.Font.GothamBlack
@@ -270,6 +517,15 @@ impactBanner.TextStrokeTransparency = 0.1
 impactBanner.TextScaled = true
 impactBanner.Visible = false
 impactBanner.Parent = feedbackGui
+
+local impactBannerScale = Instance.new("UIScale")
+impactBannerScale.Scale = 1
+impactBannerScale.Parent = impactBanner
+
+local impactBannerConstraint = Instance.new("UITextSizeConstraint")
+impactBannerConstraint.MinTextSize = 14
+impactBannerConstraint.MaxTextSize = 38
+impactBannerConstraint.Parent = impactBanner
 
 local oldBlur = Lighting:FindFirstChild("TsunamiBlur")
 if oldBlur then oldBlur:Destroy() end
@@ -283,10 +539,56 @@ local drownOverlayActive = false
 local washToken = 0
 local currentWashLV: LinearVelocity? = nil
 local currentWashAtt: Attachment? = nil
+local activeFovTween: Tween? = nil
+local activeBannerTween: Tween? = nil
+local shakeTrauma = 0
+local desiredWaveRumble = 0
+local lastAppliedCamOffset = Vector3.zero
+local lastFoamTier = ""
 local cachedHoloEgg: Model? = nil
 local cachedHoloInner: BasePart? = nil
 local cachedHoloOuter: BasePart? = nil
 local cachedHoloBaseCF: CFrame? = nil
+
+local function playFovTween(targetFov: number, duration: number)
+	local cam = workspace.CurrentCamera
+	if not cam then return end
+	if activeFovTween then
+		activeFovTween:Cancel()
+		activeFovTween = nil
+	end
+	local tw = TweenService:Create(cam, TweenInfo.new(duration, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+		FieldOfView = targetFov,
+	})
+	activeFovTween = tw
+	tw:Play()
+end
+
+local function addCameraTrauma(amount: number)
+	shakeTrauma = math.min(1, shakeTrauma + amount)
+end
+
+local function updateCameraShake(hum: Humanoid?, now: number, dt: number)
+	if shakeTrauma > 0 then
+		shakeTrauma = math.max(0, shakeTrauma - dt * 1.9)
+	end
+	local amp = math.max(desiredWaveRumble, shakeTrauma * shakeTrauma * 0.68)
+	if not hum then
+		lastAppliedCamOffset = Vector3.zero
+		return
+	end
+	if amp > 0.004 then
+		-- Smooth harmonic rumble feels weighty & comfortable on mobile (no harsh white-noise jitter)
+		local ox = (math.sin(now * 26) * 0.6 + math.cos(now * 41) * 0.4) * amp
+		local oy = (math.cos(now * 31) * 0.65 + math.sin(now * 19) * 0.35) * amp * 0.62
+		local off = Vector3.new(ox, oy, 0)
+		hum.CameraOffset = off
+		lastAppliedCamOffset = off
+	elseif lastAppliedCamOffset ~= Vector3.zero then
+		hum.CameraOffset = Vector3.zero
+		lastAppliedCamOffset = Vector3.zero
+	end
+end
 
 local function clearWashConstraints()
 	if currentWashLV and currentWashLV.Parent then currentWashLV:Destroy() end
@@ -324,13 +626,40 @@ local function updateHoloEgg(now: number)
 end
 
 local function resetWaveFeedbackVisuals()
+	local hadWash = (currentWashLV ~= nil) or drownOverlayActive
 	washToken += 1
 	drownOverlayActive = false
 	impactOverlayUntil = 0
+	shakeTrauma = 0
+	desiredWaveRumble = 0
+	guideHidden = true
+	currentGuidePos = nil
+	if activeFovTween then
+		activeFovTween:Cancel()
+		activeFovTween = nil
+	end
+	if activeBannerTween then
+		activeBannerTween:Cancel()
+		activeBannerTween = nil
+	end
 	surgeTint.BackgroundTransparency = 1
+	edgeGlowStroke.Transparency = 1
 	impactBanner.Visible = false
+	impactBannerScale.Scale = 1
 	tsunamiBlur.Size = 0
 	clearWashConstraints()
+	if hadWash then
+		local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+		if hum and hum.Health > 0 and hum.PlatformStand then
+			hum.PlatformStand = false
+			hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+		end
+	end
+	if lastAppliedCamOffset ~= Vector3.zero then
+		local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+		if hum then hum.CameraOffset = Vector3.zero end
+		lastAppliedCamOffset = Vector3.zero
+	end
 	local cam = workspace.CurrentCamera
 	if cam then cam.FieldOfView = 70 end
 end
@@ -345,6 +674,16 @@ local function showImpactBanner(text: string, color: Color3, duration: number)
 	impactBanner.TextTransparency = 0
 	impactBanner.TextStrokeTransparency = 0.1
 	impactBanner.Visible = true
+	if activeBannerTween then
+		activeBannerTween:Cancel()
+		activeBannerTween = nil
+	end
+	impactBannerScale.Scale = 1.22
+	local tw = TweenService:Create(impactBannerScale, TweenInfo.new(0.18, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+		Scale = 1,
+	})
+	activeBannerTween = tw
+	tw:Play()
 	impactOverlayUntil = math.max(impactOverlayUntil, os.clock() + duration)
 end
 
@@ -359,7 +698,6 @@ local function applyClientWashBack(tier: any, info: any)
 	local char = player.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
-	local cam = workspace.CurrentCamera
 
 	washToken += 1
 	local myToken = washToken
@@ -367,49 +705,62 @@ local function applyClientWashBack(tier: any, info: any)
 	if mode == "DrownKO" then
 		drownOverlayActive = true
 		surgeTint.BackgroundColor3 = Color3.fromRGB(28, 16, 4)
-		surgeTint.BackgroundTransparency = 0.18
-		tsunamiBlur.Size = 22
+		surgeTint.BackgroundTransparency = 0.26
+		edgeGlowStroke.Color = tier.Color
+		edgeGlowStroke.Transparency = 0.08
+		tsunamiBlur.Size = 18
+		addCameraTrauma(0.95)
 		showImpactBanner("ENGULFED BY GOLD METEOR WAVE!", Color3.fromRGB(255, 212, 65), 2.5)
-		if cam then
-			TweenService:Create(cam, TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {FieldOfView = 58}):Play()
-		end
+		playFovTween(60, 0.22)
+		-- Failsafe: guarantee drown overlay/FOV can never stay stuck if respawn is delayed
+		task.delay(4.0, function()
+			if washToken == myToken and drownOverlayActive then
+				resetWaveFeedbackVisuals()
+			end
+		end)
 		return
 	end
 
 	-- WashBack (Aqua) or HeavySlam (Void)
 	surgeTint.BackgroundColor3 = tier.Color
-	surgeTint.BackgroundTransparency = (mode == "HeavySlam") and 0.34 or 0.42
-	tsunamiBlur.Size = (mode == "HeavySlam") and 14 or 9
+	surgeTint.BackgroundTransparency = (mode == "HeavySlam") and 0.40 or 0.48
+	edgeGlowStroke.Color = tier.CrestColor
+	edgeGlowStroke.Transparency = 0.1
+	tsunamiBlur.Size = (mode == "HeavySlam") and 12 or 8
+	addCameraTrauma((mode == "HeavySlam") and 0.85 or 0.65)
 	showImpactBanner(
 		(mode == "HeavySlam") and "SLAMMED BY VOID WAVE!" or "SWEPT BACK BY AQUA WAVE!",
 		tier.CrestColor,
 		tumble + 0.35
 	)
 
-	if cam then
-		TweenService:Create(cam, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {FieldOfView = (mode == "HeavySlam") and 90 or 85}):Play()
-		task.delay(0.45, function()
-			if washToken == myToken and workspace.CurrentCamera then
-				TweenService:Create(workspace.CurrentCamera, TweenInfo.new(0.55, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {FieldOfView = 70}):Play()
-			end
-		end)
-	end
+	playFovTween((mode == "HeavySlam") and 85 or 81, 0.14)
+	task.delay(0.42, function()
+		if washToken == myToken then
+			playFovTween(70, (mode == "HeavySlam") and 0.55 or 0.48)
+		end
+	end)
 
 	if not hum or not root or hum.Health <= 0 then return end
 
 	clearWashConstraints()
 	hum.PlatformStand = true
 
-	-- Splash particles directly on character
+	-- Lean burst-first splash particles (mobile budget friendly)
 	local splash = Instance.new("ParticleEmitter")
 	splash.Name = "TsunamiHitSplash"
-	splash.Color = ColorSequence.new(tier.CrestColor, tier.Color)
-	splash.Size = NumberSequence.new({NumberSequenceKeypoint.new(0, 3.2), NumberSequenceKeypoint.new(1, 0)})
-	splash.Rate = 85
+	splash.Color = TIER_FOAM_COLORS[tier.Id] or ColorSequence.new(tier.CrestColor, tier.Color)
+	splash.LightEmission = 0.3
+	splash.Size = NumberSequence.new({NumberSequenceKeypoint.new(0, 2.6), NumberSequenceKeypoint.new(1, 0)})
+	splash.Rate = 18
 	splash.Speed = NumberRange.new(8, 22)
-	splash.Lifetime = NumberRange.new(0.35, 0.7)
+	splash.Lifetime = NumberRange.new(0.3, 0.62)
 	splash.SpreadAngle = Vector2.new(180, 180)
 	splash.Parent = root
+	splash:Emit(20)
+	task.delay(math.max(0.25, carry * 0.85), function()
+		if splash.Parent then splash.Enabled = false end
+	end)
 	Debris:AddItem(splash, tumble + 0.2)
 
 	local att = Instance.new("Attachment")
@@ -461,7 +812,6 @@ local waveCrest: Part? = nil
 local waveBaseFoam: Part? = nil
 local waveFoamEmitter: ParticleEmitter? = nil
 local safeLinePulse: Part? = nil
-local lastAppliedCamOffset = Vector3.zero
 
 local function makeWavePart(name: string, parent: Instance, mat: Enum.Material, shape: Enum.PartType?): Part
 	local p = Instance.new("Part")
@@ -507,15 +857,17 @@ local function ensureClientWaveRig()
 	local pe = Instance.new("ParticleEmitter")
 	pe.Name = "TsunamiFoam"
 	pe.Enabled = false
-	pe.Rate = 55
-	pe.Speed = NumberRange.new(12, 26)
-	pe.Lifetime = NumberRange.new(0.45, 0.9)
-	pe.Size = NumberSequence.new({NumberSequenceKeypoint.new(0, 5.5), NumberSequenceKeypoint.new(1, 0)})
-	pe.Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 0.2), NumberSequenceKeypoint.new(1, 1)})
+	pe.Rate = 36
+	pe.LightEmission = 0.25
+	pe.Speed = NumberRange.new(10, 22)
+	pe.Lifetime = NumberRange.new(0.35, 0.7)
+	pe.Size = NumberSequence.new({NumberSequenceKeypoint.new(0, 4.5), NumberSequenceKeypoint.new(1, 0)})
+	pe.Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 0.22), NumberSequenceKeypoint.new(1, 1)})
 	pe.SpreadAngle = Vector2.new(35, 35)
 	pe.EmissionDirection = Enum.NormalId.Front
 	pe.Parent = waveBaseFoam
 	waveFoamEmitter = pe
+	lastFoamTier = ""
 
 	safeLinePulse = makeWavePart("SafeLinePulse", m, Enum.Material.Neon)
 	safeLinePulse.Size = Vector3.new(track.HalfWidth * 2, 1.2, 4.0)
@@ -528,25 +880,38 @@ local function hideClientWave()
 	if waveCrest then waveCrest.Transparency = 1 end
 	if waveBaseFoam then waveBaseFoam.Transparency = 1 end
 	if safeLinePulse then safeLinePulse.Transparency = 1 end
-	if waveFoamEmitter then waveFoamEmitter.Enabled = false end
-	if lastAppliedCamOffset ~= Vector3.zero then
-		local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
-		if hum then
-			hum.CameraOffset = Vector3.zero
+	if waveFoamEmitter and waveFoamEmitter.Enabled then waveFoamEmitter.Enabled = false end
+	desiredWaveRumble = 0
+end
+
+local function decayWaveOverlays(dt: number)
+	if not drownOverlayActive and os.clock() >= impactOverlayUntil then
+		if surgeTint.BackgroundTransparency < 0.995 then
+			surgeTint.BackgroundTransparency = math.min(1, surgeTint.BackgroundTransparency + dt * 2.4)
 		end
-		lastAppliedCamOffset = Vector3.zero
+		if tsunamiBlur.Size > 0.05 then
+			tsunamiBlur.Size = math.max(0, tsunamiBlur.Size - dt * 32)
+		end
+		if impactBanner.Visible then
+			impactBanner.TextTransparency = math.min(1, impactBanner.TextTransparency + dt * 5.0)
+			impactBanner.TextStrokeTransparency = math.min(1, impactBanner.TextStrokeTransparency + dt * 5.0)
+			if impactBanner.TextTransparency >= 0.98 then
+				impactBanner.Visible = false
+			end
+		end
 	end
 end
 
-local function updateClientWave()
+local function updateClientWave(root: BasePart?, hum: Humanoid?, dt: number)
 	local st = tsunamiState
 	if not st then
 		hideClientWave()
+		if not drownOverlayActive and edgeGlowStroke.Transparency < 0.995 then
+			edgeGlowStroke.Transparency = math.min(1, edgeGlowStroke.Transparency + dt * 3.0)
+		end
+		decayWaveOverlays(dt)
 		return
 	end
-	local char = player.Character
-	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
-	local hum = char and char:FindFirstChildOfClass("Humanoid")
 
 	ensureClientWaveRig()
 	local wc, ws, wcr, wbf, slp = waveCore, waveShell, waveCrest, waveBaseFoam, safeLinePulse
@@ -556,19 +921,25 @@ local function updateClientWave()
 	local track = TsunamiConfig.Track
 	local now = workspace:GetServerTimeNow()
 	local w = track.HalfWidth * 2 + 12
+	local playerZ = root and root.Position.Z or 0
+	local inShelter = (root ~= nil) and (TsunamiConfig.FindContainingShelter(root.Position) ~= nil)
+	local wantEdgeGlowTrans = 1
+	local wantEdgeGlowColor = tier.Color
 
 	if st.Phase == "Telegraph" then
 		local elapsed = math.max(0, now - (st.TelegraphStartTime or now))
 		local alpha = math.clamp(elapsed / track.TelegraphSeconds, 0, 1)
-		local pulse = 0.5 + 0.5 * math.sin(now * 14)
-		local h = 18 + (track.WaveHeight - 18) * alpha
+		local easedRise = 1 - (1 - alpha) * (1 - alpha)
+		local pulseRate = (alpha > 0.7) and 18 or 10
+		local pulse = 0.5 + 0.5 * math.sin(now * pulseRate)
+		local h = 18 + (track.WaveHeight - 18) * easedRise
 		local z = st.StartZ or track.StartZ
 		local fy = TsunamiConfig.GetFloorYAtZ(z)
 
 		wc.Color = tier.Color
 		wc.Size = Vector3.new(w, h, 10)
 		wc.CFrame = CFrame.new(track.CenterX, fy + h * 0.5, z)
-		wc.Transparency = 0.35 + (1 - alpha) * 0.35
+		wc.Transparency = 0.32 + (1 - easedRise) * 0.35
 
 		ws.Color = tier.ShellColor
 		ws.Size = Vector3.new(w + 6, h + 4, 22)
@@ -576,39 +947,61 @@ local function updateClientWave()
 		ws.Transparency = 0.45
 
 		wcr.Color = tier.CrestColor
-		wcr.Size = Vector3.new(w + 4, 10 + 10 * alpha, 10 + 10 * alpha)
-		wcr.CFrame = CFrame.new(track.CenterX, fy + h, z + 3) * CFrame.Angles(now * 2.0, 0, 0)
+		wcr.Size = Vector3.new(w + 4, 10 + 10 * easedRise, 10 + 10 * easedRise)
+		wcr.CFrame = CFrame.new(track.CenterX, fy + h, z + 3) * CFrame.Angles(now * 2.2, 0, 0)
 		wcr.Transparency = 0.28
 
 		wbf.Color = tier.CrestColor
-		wbf.CFrame = CFrame.new(track.CenterX, fy + 2.5, z + 8)
+		wbf.CFrame = CFrame.new(track.CenterX, fy + 2.5 + math.sin(now * 8) * 0.4, z + 8)
 		wbf.Transparency = 0.35
 
 		slp.Color = tier.Color
 		slp.CFrame = CFrame.new(track.CenterX, 0.7, track.EndZ)
-		slp.Transparency = 0.25 + pulse * 0.45
+		slp.Transparency = (alpha > 0.7) and (0.14 + pulse * 0.52) or (0.28 + pulse * 0.42)
 
 		if waveFoamEmitter then
-			waveFoamEmitter.Color = ColorSequence.new(tier.CrestColor, tier.Color)
-			waveFoamEmitter.Enabled = true
+			if lastFoamTier ~= tier.Id then
+				lastFoamTier = tier.Id
+				waveFoamEmitter.Color = TIER_FOAM_COLORS[tier.Id] or ColorSequence.new(tier.CrestColor, tier.Color)
+			end
+			local nearWave = math.abs(playerZ - z) <= 550
+			if waveFoamEmitter.Enabled ~= nearWave then
+				waveFoamEmitter.Enabled = nearWave
+			end
 		end
-		if hum and lastAppliedCamOffset ~= Vector3.zero then
-			hum.CameraOffset = Vector3.zero
-			lastAppliedCamOffset = Vector3.zero
+
+		if root and playerZ < -120 then
+			if inShelter then
+				wantEdgeGlowColor = Color3.fromRGB(64, 255, 178)
+				wantEdgeGlowTrans = 0.72
+				desiredWaveRumble = 0
+			else
+				wantEdgeGlowTrans = 0.52 + pulse * 0.32
+				desiredWaveRumble = (alpha > 0.65) and 0.06 or 0
+			end
+		else
+			desiredWaveRumble = 0
 		end
+		decayWaveOverlays(dt)
 
 	elseif st.Phase == "Active" then
 		local waveZ = TsunamiConfig.ComputeWaveZ(st.StartZ or track.StartZ, st.StartTime or now, st.Speed or tier.Speed, now)
 		if waveZ > track.DissipateTailZ then
 			hideClientWave()
+			if not drownOverlayActive and edgeGlowStroke.Transparency < 0.995 then
+				edgeGlowStroke.Transparency = math.min(1, edgeGlowStroke.Transparency + dt * 3.0)
+			end
+			decayWaveOverlays(dt)
 			return
 		end
 
+		local elapsedActive = math.max(0, now - (st.StartTime or now))
+		local launchSwell = (elapsedActive < 0.6) and (math.sin((elapsedActive / 0.6) * math.pi) * 0.1) or 0
 		local fade = 0
 		if waveZ > -235 then
 			fade = math.clamp((waveZ - (-235)) / (track.DissipateTailZ - (-235)), 0, 1)
 		end
-		local h = track.WaveHeight * (1 - fade * 0.75)
+		local h = track.WaveHeight * (1 - fade * 0.75) * (1 + launchSwell)
 		local fy = TsunamiConfig.GetFloorYAtZ(waveZ)
 		local rollAng = now * (st.Speed or tier.Speed) * 0.14
 
@@ -628,7 +1021,7 @@ local function updateClientWave()
 		wcr.Transparency = math.clamp(0.18 + fade * 0.82, 0, 1)
 
 		wbf.Color = tier.CrestColor
-		wbf.CFrame = CFrame.new(track.CenterX, fy + 2.8, waveZ + 11)
+		wbf.CFrame = CFrame.new(track.CenterX, fy + 2.8 + math.sin(now * 9) * 0.45, waveZ + 11)
 		wbf.Transparency = math.clamp(0.22 + fade * 0.78, 0, 1)
 
 		slp.Color = tier.Color
@@ -636,16 +1029,23 @@ local function updateClientWave()
 		slp.Transparency = math.clamp(0.35 + fade * 0.65, 0, 1)
 
 		if waveFoamEmitter then
-			waveFoamEmitter.Color = ColorSequence.new(tier.CrestColor, tier.Color)
-			waveFoamEmitter.Enabled = fade < 0.75
+			if lastFoamTier ~= tier.Id then
+				lastFoamTier = tier.Id
+				waveFoamEmitter.Color = TIER_FOAM_COLORS[tier.Id] or ColorSequence.new(tier.CrestColor, tier.Color)
+			end
+			local wantFoam = (fade < 0.72) and (math.abs(playerZ - waveZ) <= 550)
+			if waveFoamEmitter.Enabled ~= wantFoam then
+				waveFoamEmitter.Enabled = wantFoam
+			end
 		end
 
 		local isSubmerged = false
+		desiredWaveRumble = 0
 		if hum and root and hum.Health > 0 then
 			isSubmerged = TsunamiConfig.IsInTrackHitBounds(root.Position)
 				and root.Position.Z >= waveZ - 14
 				and root.Position.Z <= waveZ + 12
-				and TsunamiConfig.FindContainingShelter(root.Position) == nil
+				and (not inShelter)
 				and fade < 0.8
 
 			if isSubmerged and not drownOverlayActive then
@@ -655,51 +1055,47 @@ local function updateClientWave()
 					root.AssemblyLinearVelocity = Vector3.new(curV.X, math.max(curV.Y, 6), waveSpd * 1.15)
 				end
 				surgeTint.BackgroundColor3 = tier.Color
-				surgeTint.BackgroundTransparency = math.min(surgeTint.BackgroundTransparency, 0.55)
-				tsunamiBlur.Size = math.max(tsunamiBlur.Size, 10)
+				surgeTint.BackgroundTransparency = math.min(surgeTint.BackgroundTransparency, 0.56)
+				tsunamiBlur.Size = math.max(tsunamiBlur.Size, 8)
+				wantEdgeGlowTrans = 0.14
 			end
 
 			local dist = math.abs(root.Position.Z - waveZ)
-			if dist < 140 and fade < 0.9 then
-				local atten = (1 - dist / 140) * (1 - fade)
-				if TsunamiConfig.FindContainingShelter(root.Position) ~= nil then
+			if dist < 150 and fade < 0.9 then
+				local atten = (1 - dist / 150) * (1 - fade)
+				if inShelter then
 					atten *= 0.25
+					wantEdgeGlowColor = Color3.fromRGB(64, 255, 178)
+					wantEdgeGlowTrans = 0.62
 				elseif isSubmerged then
-					atten = math.max(atten, 1.15)
+					atten = math.max(atten, 0.95)
+				else
+					wantEdgeGlowTrans = math.min(wantEdgeGlowTrans, 0.24 + (1 - atten) * 0.62)
 				end
-				local amp = atten * 0.95
-				local off = Vector3.new((math.random() * 2 - 1) * amp, (math.random() * 2 - 1) * amp * 0.65, 0)
-				hum.CameraOffset = off
-				lastAppliedCamOffset = off
-			elseif lastAppliedCamOffset ~= Vector3.zero then
-				hum.CameraOffset = Vector3.zero
-				lastAppliedCamOffset = Vector3.zero
+				desiredWaveRumble = atten * 0.46
+			elseif inShelter and playerZ < track.EndZ + 4 and waveZ <= playerZ + 18 then
+				wantEdgeGlowColor = Color3.fromRGB(64, 255, 178)
+				wantEdgeGlowTrans = 0.72
 			end
 		end
 
-		if not isSubmerged and not drownOverlayActive and os.clock() >= impactOverlayUntil then
-			if surgeTint.BackgroundTransparency < 0.99 then
-				surgeTint.BackgroundTransparency = math.min(1, surgeTint.BackgroundTransparency + 0.04)
-			end
-			if tsunamiBlur.Size > 0.1 then
-				tsunamiBlur.Size = math.max(0, tsunamiBlur.Size - 0.6)
-			end
-			if impactBanner.Visible then
-				impactBanner.Visible = false
-			end
+		if not isSubmerged then
+			decayWaveOverlays(dt)
 		end
 	else
 		hideClientWave()
-		if not drownOverlayActive and os.clock() >= impactOverlayUntil then
-			if surgeTint.BackgroundTransparency < 0.99 then
-				surgeTint.BackgroundTransparency = math.min(1, surgeTint.BackgroundTransparency + 0.05)
-			end
-			if tsunamiBlur.Size > 0.1 then
-				tsunamiBlur.Size = math.max(0, tsunamiBlur.Size - 0.8)
-			end
-			if impactBanner.Visible then
-				impactBanner.Visible = false
-			end
+		decayWaveOverlays(dt)
+	end
+
+	-- Smoothly blend edge glow border without snapping
+	if not drownOverlayActive then
+		if wantEdgeGlowTrans < 1 then
+			edgeGlowStroke.Color = wantEdgeGlowColor
+		end
+		local glowAlpha = 1 - math.exp(-10 * dt)
+		edgeGlowStroke.Transparency = edgeGlowStroke.Transparency + (wantEdgeGlowTrans - edgeGlowStroke.Transparency) * glowAlpha
+		if edgeGlowStroke.Transparency > 0.992 and wantEdgeGlowTrans >= 0.999 then
+			edgeGlowStroke.Transparency = 1
 		end
 	end
 end
@@ -711,39 +1107,43 @@ TsunamiSync.OnClientEvent:Connect(function(payload: any)
 	if payload.Phase == "Telegraph" and (payload.WaveId ~= lastTelegraphedWaveId or prevPhase ~= "Telegraph") then
 		lastTelegraphedWaveId = payload.WaveId or -1
 		clientBus:Fire("PlaySFX", payload.WaveType == "Gold" and "TsunamiGoldAlert" or "TsunamiTelegraph")
+		local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if root then
+			addCameraTrauma(payload.WaveType == "Gold" and 0.28 or 0.16)
+		end
 	end
 end)
 
--- Update guide beam target & self-heal camera immediately whenever Character exists!
-RunService.RenderStepped:Connect(function()
+-- Update guide beam, tsunami wave, holo egg, shake & camera safety each frame!
+RunService.RenderStepped:Connect(function(rawDt: number)
+	local dt = math.min(rawDt, 0.1)
+	local now = os.clock()
 	local char = player.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
 	local cam = workspace.CurrentCamera
 	if hum and cam and (cam.CameraType == Enum.CameraType.Scriptable or cam.CameraType == Enum.CameraType.Fixed) then
 		cam.CameraType = Enum.CameraType.Custom
 		cam.CameraSubject = hum
 	end
 
-	updateClientWave()
-	updateHoloEgg(os.clock())
-
-	local target, _ = computeGuideTarget()
-	if not target then
-		if guideBeam then guideBeam.Enabled = false end
-		return
-	end
-	ensureGuideBeam()
-	if guideBeam and guideTargetPart then
-		guideBeam.Enabled = true
-		guideTargetPart.Position = target
-	end
+	updateClientWave(root, hum, dt)
+	updateCameraShake(hum, now, dt)
+	updateHoloEgg(now)
+	updateGuideBeam(root, hum, now, dt)
 end)
 
 -- === FLOATING +$ CASH POPUP ===
 local function spawnFloatingText(pos: Vector3, text: string, color: Color3?)
+	if activeFloatingTexts >= MAX_FLOATING_TEXTS then return end
+	activeFloatingTexts += 1
+
 	local p = Instance.new("Part")
 	p.Anchored = true
 	p.CanCollide = false
+	p.CanQuery = false
+	p.CanTouch = false
+	p.CastShadow = false
 	p.Transparency = 1
 	p.Size = Vector3.new(0.5, 0.5, 0.5)
 	p.Position = pos
@@ -755,6 +1155,8 @@ local function spawnFloatingText(pos: Vector3, text: string, color: Color3?)
 	bb.Parent = p
 
 	local lbl = Instance.new("TextLabel")
+	lbl.AnchorPoint = Vector2.new(0.5, 0.5)
+	lbl.Position = UDim2.fromScale(0.5, 0.5)
 	lbl.Size = UDim2.fromScale(1, 1)
 	lbl.BackgroundTransparency = 1
 	lbl.Font = Enum.Font.GothamBlack
@@ -764,14 +1166,24 @@ local function spawnFloatingText(pos: Vector3, text: string, color: Color3?)
 	lbl.TextScaled = true
 	lbl.Parent = bb
 
-	TweenService:Create(p, TweenInfo.new(1.1, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-		Position = pos + Vector3.new(0, 5.5, 0),
+	local popScale = Instance.new("UIScale")
+	popScale.Scale = 0.65
+	popScale.Parent = lbl
+
+	TweenService:Create(popScale, TweenInfo.new(0.18, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+		Scale = 1,
 	}):Play()
-	TweenService:Create(lbl, TweenInfo.new(1.1, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+	TweenService:Create(p, TweenInfo.new(1.05, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+		Position = pos + Vector3.new(0, 5.2, 0),
+	}):Play()
+	TweenService:Create(lbl, TweenInfo.new(1.05, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
 		TextTransparency = 1,
 		TextStrokeTransparency = 1,
 	}):Play()
-	Debris:AddItem(p, 1.2)
+	Debris:AddItem(p, 1.15)
+	task.delay(1.15, function()
+		activeFloatingTexts = math.max(0, activeFloatingTexts - 1)
+	end)
 end
 
 FloatingCash.OnClientEvent:Connect(function(pos: Vector3, text: string)
@@ -785,34 +1197,44 @@ local function spawnQuickBeam(p1: Vector3, p2: Vector3, color: Color3, duration:
 	local part = Instance.new("Part")
 	part.Anchored = true
 	part.CanCollide = false
+	part.CanQuery = false
+	part.CanTouch = false
 	part.CastShadow = false
-	part.Material = Enum.Material.SmoothPlastic
+	part.Material = Enum.Material.Neon
 	part.Color = color
-	part.Size = Vector3.new(thickness or 0.55, thickness or 0.55, dist)
+	part.Size = Vector3.new(thickness or 0.5, thickness or 0.5, dist)
 	part.CFrame = CFrame.lookAt((p1 + p2) * 0.5, p2)
 	part.Parent = workspace
-	TweenService:Create(part, TweenInfo.new(duration), {Transparency = 1}):Play()
+	TweenService:Create(part, TweenInfo.new(duration, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Transparency = 1}):Play()
 	Debris:AddItem(part, duration + 0.05)
 end
 
 -- === SHOCKWAVE RING HELPER ===
 local function spawnBurstRing(center: Vector3, maxRadius: number, color: Color3, dur: number)
+	if activeBurstRings >= MAX_BURST_RINGS then return end
+	activeBurstRings += 1
+
 	local ring = Instance.new("Part")
 	ring.Shape = Enum.PartType.Cylinder
 	ring.Anchored = true
 	ring.CanCollide = false
+	ring.CanQuery = false
+	ring.CanTouch = false
 	ring.CastShadow = false
-	ring.Material = Enum.Material.SmoothPlastic
+	ring.Material = Enum.Material.Neon
 	ring.Color = color
 	ring.Transparency = 0.25
-	ring.Size = Vector3.new(0.6, 4, 4)
+	ring.Size = Vector3.new(0.48, 3.6, 3.6)
 	ring.CFrame = CFrame.new(center) * CFrame.Angles(0, 0, math.rad(90))
 	ring.Parent = workspace
-	TweenService:Create(ring, TweenInfo.new(dur, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-		Size = Vector3.new(0.4, maxRadius * 2, maxRadius * 2),
+	TweenService:Create(ring, TweenInfo.new(dur, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
+		Size = Vector3.new(0.28, maxRadius * 2, maxRadius * 2),
 		Transparency = 1,
 	}):Play()
 	Debris:AddItem(ring, dur + 0.05)
+	task.delay(dur + 0.05, function()
+		activeBurstRings = math.max(0, activeBurstRings - 1)
+	end)
 end
 
 -- === METEOR STRIKE VFX ===
@@ -821,17 +1243,21 @@ local function playMeteorStrike(impactPos: Vector3)
 	meteor.Shape = Enum.PartType.Ball
 	meteor.Anchored = true
 	meteor.CanCollide = false
+	meteor.CanQuery = false
+	meteor.CanTouch = false
+	meteor.CastShadow = false
 	meteor.Material = Enum.Material.Neon
 	meteor.Color = Color3.fromRGB(255, 168, 72)
 	meteor.Size = Vector3.new(16, 16, 16)
 	meteor.Position = impactPos + Vector3.new(130, 280, -110)
 	meteor.Parent = workspace
+	Debris:AddItem(meteor, 2.5)
 
 	local trail = Instance.new("ParticleEmitter")
 	trail.Color = ColorSequence.new(Color3.fromRGB(255, 220, 72), Color3.fromRGB(255, 58, 204))
-	trail.Size = NumberSequence.new({NumberSequenceKeypoint.new(0, 12), NumberSequenceKeypoint.new(1, 0)})
-	trail.Rate = 95
-	trail.Lifetime = NumberRange.new(0.45, 0.85)
+	trail.Size = NumberSequence.new({NumberSequenceKeypoint.new(0, 10), NumberSequenceKeypoint.new(1, 0)})
+	trail.Rate = 45
+	trail.Lifetime = NumberRange.new(0.4, 0.75)
 	trail.Parent = meteor
 
 	-- Brief sky flash beacon showing players across the whole map where the meteor is about to hit
@@ -839,6 +1265,8 @@ local function playMeteorStrike(impactPos: Vector3)
 	telegraph.Shape = Enum.PartType.Cylinder
 	telegraph.Anchored = true
 	telegraph.CanCollide = false
+	telegraph.CanQuery = false
+	telegraph.CanTouch = false
 	telegraph.CastShadow = false
 	telegraph.Material = Enum.Material.Neon
 	telegraph.Color = Color3.fromRGB(255, 80, 210)
@@ -846,6 +1274,7 @@ local function playMeteorStrike(impactPos: Vector3)
 	telegraph.Size = Vector3.new(280, 4.5, 4.5)
 	telegraph.CFrame = CFrame.new(impactPos + Vector3.new(0, 140, 0)) * CFrame.Angles(0, 0, math.rad(90))
 	telegraph.Parent = workspace
+	Debris:AddItem(telegraph, 2.6)
 	TweenService:Create(telegraph, TweenInfo.new(1.75), {Transparency = 0.25}):Play()
 
 	local tw = TweenService:Create(meteor, TweenInfo.new(1.75, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
@@ -853,21 +1282,35 @@ local function playMeteorStrike(impactPos: Vector3)
 	})
 	tw:Play()
 	tw.Completed:Connect(function()
-		spawnBurstRing(impactPos + Vector3.new(0, 0.8, 0), 72, Color3.fromRGB(255, 85, 220), 1.3)
-		spawnBurstRing(impactPos + Vector3.new(0, 1.5, 0), 46, Color3.fromRGB(255, 220, 60), 0.95)
-		TweenService:Create(telegraph, TweenInfo.new(0.65), {Transparency = 1, Size = Vector3.new(280, 12, 12)}):Play()
-		Debris:AddItem(telegraph, 0.7)
-		meteor:Destroy()
+		spawnBurstRing(impactPos + Vector3.new(0, 0.8, 0), 72, Color3.fromRGB(255, 85, 220), 1.2)
+		spawnBurstRing(impactPos + Vector3.new(0, 1.5, 0), 46, Color3.fromRGB(255, 220, 60), 0.9)
+		spawnParticlePop(impactPos + Vector3.new(0, 4, 0), Color3.fromRGB(255, 230, 95), Color3.fromRGB(255, 70, 200), 18, 42, 0.75)
+		local pRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if pRoot then
+			local d = (pRoot.Position - impactPos).Magnitude
+			if d < 220 then
+				addCameraTrauma((1 - d / 220) * 0.45)
+			end
+		end
+		if telegraph.Parent then
+			TweenService:Create(telegraph, TweenInfo.new(0.65), {Transparency = 1, Size = Vector3.new(280, 12, 12)}):Play()
+			Debris:AddItem(telegraph, 0.7)
+		end
+		if meteor.Parent then meteor:Destroy() end
 	end)
 end
 
 -- === SECRET NEBULA AURORA SKY EVENT ===
+local skyBurstToken = 0
 local function playSecretSkyBurst()
+	skyBurstToken += 1
+	local myToken = skyBurstToken
 	TweenService:Create(Lighting, TweenInfo.new(1.0), {
 		Ambient = Color3.fromRGB(70, 200, 230),
 		OutdoorAmbient = Color3.fromRGB(210, 90, 255),
 	}):Play()
 	task.delay(6.0, function()
+		if skyBurstToken ~= myToken then return end
 		-- Restore ambient matching current Day/Night state instead of stale pre-transition snapshot
 		local isNight = Lighting.ClockTime >= 18.5 or Lighting.ClockTime < 6.0
 		local target = isNight and GameConfig.Lighting.Night or GameConfig.Lighting.Day
@@ -882,6 +1325,36 @@ local function getPlayerPos(): Vector3?
 	local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
 	return root and root.Position or nil
 end
+
+-- Forward-step onboarding pop cadence (triggers only on progression after initial join sync)
+OnboardingSync.OnClientEvent:Connect(function(step: number, baseIdx: number)
+	local prevStep = currentStep
+	currentStep = step
+	if baseIdx and baseIdx > 0 then
+		myBaseIndex = baseIdx
+	end
+	if not onboardingInitialized then
+		onboardingInitialized = true
+		return
+	end
+	if step > prevStep then
+		local pos = getPlayerPos()
+		if pos then
+			if step == 2 then
+				spawnBurstRing(pos - Vector3.new(0, 1.5, 0), 10, Color3.fromRGB(72, 224, 255), 0.5)
+				spawnParticlePop(pos, Color3.fromRGB(255, 224, 88), Color3.fromRGB(72, 224, 255), 10, 14, 0.45)
+			elseif step == 3 or step == 5 or step == 6 then
+				spawnBurstRing(pos - Vector3.new(0, 1.5, 0), 12, Color3.fromRGB(60, 255, 145), 0.55)
+				spawnParticlePop(pos, Color3.fromRGB(255, 228, 92), Color3.fromRGB(60, 255, 145), 12, 16, 0.5)
+			elseif step == 7 then
+				spawnBurstRing(pos - Vector3.new(0, 1.5, 0), 18, Color3.fromRGB(255, 220, 65), 0.8)
+				spawnBurstRing(pos - Vector3.new(0, 1.0, 0), 11, Color3.fromRGB(60, 255, 145), 0.55)
+				spawnParticlePop(pos, Color3.fromRGB(255, 238, 120), Color3.fromRGB(60, 255, 145), 16, 20, 0.65)
+				spawnFloatingText(pos + Vector3.new(0, 4.5, 0), "READY TO EXPLORE!", Color3.fromRGB(255, 224, 78))
+			end
+		end
+	end
+end)
 
 local function showRaidTrackerOnThief(thiefUserId: number)
 	local thief = Players:GetPlayerByUserId(thiefUserId)
@@ -914,9 +1387,12 @@ local function showRaidTrackerOnThief(thiefUserId: number)
 		beam.Name = "RaidAlertBeam"
 		beam.Attachment0 = a0
 		beam.Attachment1 = a1
-		beam.Width0 = 0.75
-		beam.Width1 = 1.1
+		beam.Width0 = 0.7
+		beam.Width1 = 1.0
+		beam.Segments = 4
 		beam.FaceCamera = true
+		beam.LightInfluence = 0
+		beam.LightEmission = 0.55
 		beam.TextureSpeed = 3.0
 		beam.Color = ColorSequence.new(Color3.fromRGB(255, 55, 85), Color3.fromRGB(255, 215, 65))
 		beam.Parent = tChar
@@ -951,10 +1427,19 @@ VFXEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any, arg3
 	if kind == "OpenPanel" and clientBus then
 		clientBus:Fire("OpenPanel", arg1)
 	elseif kind == "DeRustStart" and typeof(arg1) == "Vector3" then
-		spawnBurstRing(arg1 + Vector3.new(0, 1.5, 0), 8, Color3.fromRGB(0, 255, 225), 0.7)
+		spawnBurstRing(arg1 + Vector3.new(0, 1.5, 0), 9.5, Color3.fromRGB(0, 255, 225), 0.65)
+		spawnBurstRing(arg1 + Vector3.new(0, 2.2, 0), 5.5, Color3.fromRGB(220, 255, 255), 0.38)
+		spawnParticlePop(arg1 + Vector3.new(0, 2.0, 0), Color3.fromRGB(0, 255, 225), Color3.fromRGB(220, 255, 255), 10, 14, 0.45)
 	elseif kind == "DeRustComplete" and typeof(arg1) == "table" then
 		if typeof(arg1.Position) == "Vector3" then
-			spawnBurstRing(arg1.Position + Vector3.new(0, 2, 0), 14, Color3.fromRGB(255, 215, 65), 0.85)
+			local dp = arg1.Position
+			spawnBurstRing(dp + Vector3.new(0, 2, 0), 16, Color3.fromRGB(255, 215, 65), 0.78)
+			spawnBurstRing(dp + Vector3.new(0, 2.4, 0), 9, Color3.fromRGB(255, 250, 200), 0.38)
+			spawnParticlePop(dp + Vector3.new(0, 2.5, 0), Color3.fromRGB(255, 240, 120), Color3.fromRGB(255, 195, 45), 18, 22, 0.62)
+			local myPos = getPlayerPos()
+			if myPos and (myPos - dp).Magnitude < 40 then
+				addCameraTrauma(0.16)
+			end
 		end
 		if clientBus then
 			clientBus:Fire("DeRustReveal", arg1)
@@ -970,12 +1455,18 @@ VFXEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any, arg3
 		spawnFloatingText(arg1 + Vector3.new(0, 6.5, 0), "! SPOTTED !", Color3.fromRGB(255, 75, 75))
 	elseif kind == "BossShockwave" and typeof(arg1) == "Vector3" then
 		spawnBurstRing(arg1 + Vector3.new(0, 1, 0), tonumber(arg2) or 32, Color3.fromRGB(255, 90, 35), 0.6)
+		local myPos = getPlayerPos()
+		if myPos then
+			local d = (myPos - arg1).Magnitude
+			if d < 55 then addCameraTrauma((1 - d / 55) * 0.35) end
+		end
 	elseif kind == "HazardHit" and typeof(arg1) == "Vector3" then
 		spawnBurstRing(arg1 + Vector3.new(0, 1, 0), 11, Color3.fromRGB(255, 65, 85), 0.45)
 	elseif kind == "StunSwing" and typeof(arg1) == "Vector3" then
 		spawnBurstRing(arg1, 9, Color3.fromRGB(0, 240, 255), 0.35)
 	elseif kind == "StunHit" and typeof(arg1) == "Vector3" then
 		spawnBurstRing(arg1, 12, Color3.fromRGB(255, 235, 60), 0.5)
+		spawnParticlePop(arg1 + Vector3.new(0, 1.5, 0), Color3.fromRGB(0, 245, 255), Color3.fromRGB(255, 235, 60), 10, 16, 0.38)
 		spawnFloatingText(arg1 + Vector3.new(0, 4, 0), "ZAPPED!", Color3.fromRGB(0, 245, 255))
 	elseif kind == "GrappleZip" and typeof(arg1) == "Vector3" and typeof(arg2) == "Vector3" then
 		spawnQuickBeam(arg1, arg2, Color3.fromRGB(0, 255, 235), 0.45, 0.45)
@@ -984,37 +1475,48 @@ VFXEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any, arg3
 	elseif kind == "StolenRelicReturned" and typeof(arg1) == "Vector3" and typeof(arg2) == "Vector3" then
 		spawnQuickBeam(arg1, arg2, Color3.fromRGB(255, 215, 65), 0.7, 0.9)
 		spawnBurstRing(arg2 + Vector3.new(0, 1.5, 0), 14, Color3.fromRGB(60, 255, 145), 0.7)
+		spawnParticlePop(arg2 + Vector3.new(0, 2.0, 0), Color3.fromRGB(255, 224, 72), Color3.fromRGB(60, 255, 145), 12, 18, 0.52)
 		spawnFloatingText(arg1 + Vector3.new(0, 4.5, 0), "LOOT RETURNED!", Color3.fromRGB(255, 215, 65))
 	elseif kind == "ShieldLocked" and typeof(arg1) == "Vector3" then
 		spawnBurstRing(arg1, 14, Color3.fromRGB(45, 255, 145), 0.6)
+		spawnParticlePop(arg1 + Vector3.new(0, 1.5, 0), Color3.fromRGB(45, 255, 145), Color3.fromRGB(190, 255, 220), 10, 16, 0.45)
 	elseif kind == "JumpPadBoost" and typeof(arg1) == "Vector3" then
 		spawnBurstRing(arg1, 12, Color3.fromRGB(0, 255, 215), 0.5)
+		spawnParticlePop(arg1 + Vector3.new(0, 1.0, 0), Color3.fromRGB(0, 255, 215), Color3.fromRGB(215, 255, 245), 8, 16, 0.4)
 	elseif kind == "OverdriveBoost" and typeof(arg1) == "Vector3" then
 		spawnBurstRing(arg1 + Vector3.new(0, 1.5, 0), 22, Color3.fromRGB(255, 218, 72), 0.75)
 		spawnBurstRing(arg1 + Vector3.new(0, 2.5, 0), 14, Color3.fromRGB(64, 226, 255), 0.6)
+		spawnParticlePop(arg1 + Vector3.new(0, 2.0, 0), Color3.fromRGB(255, 224, 84), Color3.fromRGB(64, 226, 255), 14, 20, 0.55)
 		spawnFloatingText(arg1 + Vector3.new(0, 5.5, 0), "OVERDRIVE +35% SPEED!", Color3.fromRGB(255, 224, 84))
 	elseif kind == "UpgradeBought" then
 		local pos = getPlayerPos()
 		if pos then
 			spawnBurstRing(pos, 11, Color3.fromRGB(45, 235, 120), 0.55)
+			spawnParticlePop(pos + Vector3.new(0, 1.0, 0), Color3.fromRGB(60, 255, 145), Color3.fromRGB(255, 228, 92), 10, 16, 0.48)
 			spawnFloatingText(pos + Vector3.new(0, 4, 0), "UPGRADED!", Color3.fromRGB(60, 255, 145))
 		end
 	elseif kind == "FusionComplete" then
 		local pos = getPlayerPos()
 		if pos then
 			spawnBurstRing(pos, 16, Color3.fromRGB(185, 85, 255), 0.8)
+			spawnBurstRing(pos + Vector3.new(0, 0.8, 0), 9.5, Color3.fromRGB(255, 225, 255), 0.42)
+			spawnParticlePop(pos + Vector3.new(0, 1.5, 0), Color3.fromRGB(215, 115, 255), Color3.fromRGB(255, 230, 110), 14, 20, 0.58)
 			spawnFloatingText(pos + Vector3.new(0, 4.5, 0), "FUSED!", Color3.fromRGB(215, 115, 255))
 		end
 	elseif kind == "SpinResult" then
 		local pos = getPlayerPos()
 		if pos then
 			spawnBurstRing(pos, 15, Color3.fromRGB(255, 210, 55), 0.8)
+			spawnParticlePop(pos + Vector3.new(0, 1.5, 0), Color3.fromRGB(255, 230, 80), Color3.fromRGB(255, 255, 220), 12, 18, 0.52)
 			spawnFloatingText(pos + Vector3.new(0, 4.5, 0), "WIN: " .. tostring(arg1), Color3.fromRGB(255, 220, 65))
 		end
 	elseif kind == "RebirthBurst" then
 		local pos = getPlayerPos()
 		if pos then
 			spawnBurstRing(pos, 26, Color3.fromRGB(255, 215, 55), 1.1)
+			spawnBurstRing(pos + Vector3.new(0, 1.0, 0), 14, Color3.fromRGB(255, 248, 200), 0.55)
+			spawnParticlePop(pos + Vector3.new(0, 2.0, 0), Color3.fromRGB(255, 240, 120), Color3.fromRGB(190, 95, 255), 20, 26, 0.72)
+			addCameraTrauma(0.25)
 		end
 	elseif kind == "TsunamiHit" and typeof(arg1) == "Vector3" then
 		local tier = typeof(arg2) == "string" and TsunamiConfig.Tiers[arg2] or TsunamiConfig.Tiers.Aqua
@@ -1024,6 +1526,7 @@ VFXEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any, arg3
 		applyClientWashBack(tier, arg3)
 	elseif kind == "BountyClaimed" and typeof(arg1) == "Vector3" then
 		spawnBurstRing(arg1 + Vector3.new(0, 2.0, 0), 22, Color3.fromRGB(255, 218, 55), 0.75)
+		spawnParticlePop(arg1 + Vector3.new(0, 2.2, 0), Color3.fromRGB(255, 224, 72), Color3.fromRGB(255, 250, 200), 12, 18, 0.5)
 		spawnFloatingText(arg1 + Vector3.new(0, 6.0, 0), "BOUNTY +$" .. tostring(arg2 or ""), Color3.fromRGB(255, 224, 72))
 	elseif kind == "BountyLaunder" and typeof(arg1) == "Vector3" then
 		spawnBurstRing(arg1 + Vector3.new(0, 1.5, 0), 20, Color3.fromRGB(60, 255, 145), 0.75)
@@ -1039,6 +1542,8 @@ VFXEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any, arg3
 		ring.Shape = Enum.PartType.Cylinder
 		ring.Anchored = true
 		ring.CanCollide = false
+		ring.CanQuery = false
+		ring.CanTouch = false
 		ring.CastShadow = false
 		ring.Material = Enum.Material.Neon
 		ring.Color = Color3.fromRGB(255, 52, 92)
@@ -1057,6 +1562,8 @@ VFXEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any, arg3
 		lockLine.Shape = Enum.PartType.Cylinder
 		lockLine.Anchored = true
 		lockLine.CanCollide = false
+		lockLine.CanQuery = false
+		lockLine.CanTouch = false
 		lockLine.CastShadow = false
 		lockLine.Material = Enum.Material.Neon
 		lockLine.Color = Color3.fromRGB(255, 52, 92)
@@ -1071,6 +1578,8 @@ VFXEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any, arg3
 		pillar.Shape = Enum.PartType.Cylinder
 		pillar.Anchored = true
 		pillar.CanCollide = false
+		pillar.CanQuery = false
+		pillar.CanTouch = false
 		pillar.CastShadow = false
 		pillar.Material = Enum.Material.Neon
 		pillar.Color = Color3.fromRGB(255, 42, 72)
@@ -1085,6 +1594,11 @@ VFXEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any, arg3
 		Debris:AddItem(pillar, 0.5)
 		spawnBurstRing(arg1 + Vector3.new(0, 0.8, 0), rad * 1.5, Color3.fromRGB(255, 65, 85), 0.55)
 		spawnBurstRing(arg1 + Vector3.new(0, 1.8, 0), rad * 0.95, Color3.fromRGB(255, 224, 72), 0.45)
+		local myPos = getPlayerPos()
+		if myPos then
+			local d = (myPos - arg1).Magnitude
+			if d < 50 then addCameraTrauma((1 - d / 50) * 0.3) end
+		end
 	elseif kind == "TsunamiDeal" and typeof(arg1) == "number" then
 		local seg = TsunamiConfig.Segments[arg1]
 		local tier = typeof(arg2) == "string" and TsunamiConfig.Tiers[arg2] or TsunamiConfig.Tiers.Aqua
