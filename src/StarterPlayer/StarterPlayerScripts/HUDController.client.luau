@@ -201,8 +201,8 @@ tsunamiStroke.Color = C.CYAN
 tsunamiStroke.Thickness = 2.6
 tsunamiStroke.Parent = tsunamiPill
 Instance.new("UICorner", tsunamiPill).CornerRadius = UDim.new(0, 16)
-local tsunamiTitleLbl = UIKit.MakeLabel(tsunamiPill, "NEXT: AQUA WAVE IN 18.0s", UDim2.fromScale(0.94, 0.54), UDim2.fromScale(0.03, 0.06), C.CYAN, {MaxTextSize = 22})
-local tsunamiSubLbl = UIKit.MakeLabel(tsunamiPill, "48 stud/s  |  Zones 1-6 Staircase", UDim2.fromScale(0.94, 0.36), UDim2.fromScale(0.03, 0.58), C.WHITE, {Bold = false, MaxTextSize = 15})
+local tsunamiTitleLbl = UIKit.MakeLabel(tsunamiPill, "NEXT: EMP SWEEP IN 18.0s", UDim2.fromScale(0.94, 0.54), UDim2.fromScale(0.03, 0.06), C.CYAN, {MaxTextSize = 22})
+local tsunamiSubLbl = UIKit.MakeLabel(tsunamiPill, "48 stud/s  |  Sectors 1-6 Corridor", UDim2.fromScale(0.94, 0.36), UDim2.fromScale(0.03, 0.58), C.WHITE, {Bold = false, MaxTextSize = 15})
 
 local shelterStatusPill = Instance.new("Frame")
 shelterStatusPill.Name = "ShelterStatusPill"
@@ -218,7 +218,7 @@ shelterStroke.Color = C.EMERALD
 shelterStroke.Thickness = 2
 shelterStroke.Parent = shelterStatusPill
 Instance.new("UICorner", shelterStatusPill).CornerRadius = UDim.new(0, 12)
-local shelterStatusLbl = UIKit.MakeLabel(shelterStatusPill, "NEWBIE SAFE ZONE (Z >= -180)", UDim2.fromScale(0.94, 0.84), UDim2.fromScale(0.03, 0.08), C.CYAN, {MaxTextSize = 16})
+local shelterStatusLbl = UIKit.MakeLabel(shelterStatusPill, "SAFE SECTOR (Z >= -180)", UDim2.fromScale(0.94, 0.84), UDim2.fromScale(0.03, 0.08), C.CYAN, {MaxTextSize = 16})
 
 local protoTunerBar: Frame? = nil
 if RunService:IsStudio() then
@@ -237,11 +237,11 @@ if RunService:IsStudio() then
 	tunerConstraint.MaxSize = Vector2.new(276, 158)
 	tunerConstraint.Parent = tuner
 
-	UIKit.MakeLabel(tuner, "STUDIO WAVE TUNER", UDim2.fromScale(0.92, 0.14), UDim2.fromScale(0.04, 0.04), C.GOLD, {MaxTextSize = 15})
+	UIKit.MakeLabel(tuner, "STUDIO SCAN TUNER", UDim2.fromScale(0.92, 0.14), UDim2.fromScale(0.04, 0.04), C.GOLD, {MaxTextSize = 15})
 
-	local bAqua = UIKit.MakeButton(tuner, "AQUA 48", UDim2.fromScale(0.29, 0.22), UDim2.fromScale(0.04, 0.21), Color3.fromRGB(0, 185, 225), C.PURE_WHITE, C.OUTLINE, 10)
-	local bVoid = UIKit.MakeButton(tuner, "VOID 74", UDim2.fromScale(0.29, 0.22), UDim2.fromScale(0.355, 0.21), Color3.fromRGB(165, 65, 240), C.PURE_WHITE, C.OUTLINE, 10)
-	local bGold = UIKit.MakeButton(tuner, "GOLD 102", UDim2.fromScale(0.29, 0.22), UDim2.fromScale(0.67, 0.21), Color3.fromRGB(235, 175, 25), C.PURE_WHITE, C.OUTLINE, 10)
+	local bAqua = UIKit.MakeButton(tuner, "EMP 48", UDim2.fromScale(0.29, 0.22), UDim2.fromScale(0.04, 0.21), Color3.fromRGB(0, 178, 224), C.PURE_WHITE, C.OUTLINE, 10)
+	local bVoid = UIKit.MakeButton(tuner, "PURGE 74", UDim2.fromScale(0.29, 0.22), UDim2.fromScale(0.355, 0.21), Color3.fromRGB(165, 65, 240), C.PURE_WHITE, C.OUTLINE, 10)
+	local bGold = UIKit.MakeButton(tuner, "OVER 102", UDim2.fromScale(0.29, 0.22), UDim2.fromScale(0.67, 0.21), Color3.fromRGB(235, 58, 68), C.PURE_WHITE, C.OUTLINE, 10)
 
 	bAqua.MouseButton1Click:Connect(function() ActionRequest:FireServer("ProtoTriggerWave", "Aqua") end)
 	bVoid.MouseButton1Click:Connect(function() ActionRequest:FireServer("ProtoTriggerWave", "Void") end)
@@ -308,7 +308,7 @@ launderBtn.MouseButton1Click:Connect(function()
 	ActionRequest:FireServer("LaunderBounty")
 end)
 
-local bountyHintLbl = UIKit.MakeLabel(bountyCard, "SURVIVE WAVES +25% · SAFE TO LAUNDER", UDim2.fromScale(0.92, 0.25), UDim2.fromScale(0.04, 0.68), Color3.fromRGB(68, 82, 114), {Bold = false, MaxTextSize = 13})
+local bountyHintLbl = UIKit.MakeLabel(bountyCard, "SURVIVE SCANS +25% · SAFE TO LAUNDER", UDim2.fromScale(0.92, 0.25), UDim2.fromScale(0.04, 0.68), Color3.fromRGB(68, 82, 114), {Bold = false, MaxTextSize = 13})
 
 -- ============================================================
 -- 2. LEFT NAV RAIL & MODAL SHELL
@@ -618,7 +618,7 @@ revealConstraint.Parent = revealCard
 UIKit.StyleCard(revealCard, C.GOLD, 18)
 
 UIKit.MakeLabel(revealCard, "DE-RUST COMPLETE!", UDim2.fromScale(0.92, 0.22), UDim2.fromScale(0.04, 0.06), C.CYAN, {ZIndex = 31, MaxTextSize = 22})
-local revName = UIKit.MakeLabel(revealCard, "Cyber Pulse Egg", UDim2.fromScale(0.92, 0.30), UDim2.fromScale(0.04, 0.28), C.GOLD, {ZIndex = 31, MaxTextSize = 26})
+local revName = UIKit.MakeLabel(revealCard, "Cyber Pulse Relic", UDim2.fromScale(0.92, 0.30), UDim2.fromScale(0.04, 0.28), C.GOLD, {ZIndex = 31, MaxTextSize = 26})
 local revMut = UIKit.MakeLabel(revealCard, "[Neon]  |  +$15/s", UDim2.fromScale(0.92, 0.22), UDim2.fromScale(0.04, 0.58), C.EMERALD, {ZIndex = 31, MaxTextSize = 20})
 local revFooter = UIKit.MakeLabel(revealCard, "Auto-placed on Pedestal #1! Step on the green pad!", UDim2.fromScale(0.92, 0.16), UDim2.fromScale(0.04, 0.80), C.WHITE, {Bold = false, Wrapped = true, ZIndex = 31, MaxTextSize = 15})
 
@@ -663,12 +663,12 @@ end)
 -- 5. STATE SYNC & REAL-TIME HUD UPDATES
 -- ============================================================
 local STEP_HINTS = {
-	[1] = "FOLLOW BEAM: Grab Starter Egg 25 studs ahead (dodge slow Rookie Guard)!",
-	[2] = "CARRYING EGG: Run back to your Base 3s Scanner!",
+	[1] = "FOLLOW BEAM: Grab Starter Relic 25 studs ahead (dodge Patrol Guard)!",
+	[2] = "CARRYING CONTRABAND: Run back to your Base 3s Scanner!",
 	[3] = "SCANNED! Place on Pedestal #1 & collect Cash!",
 	[4] = "STEP ON THE GREEN PAD in front of Pedestal #1!",
 	[5] = "JOG ON YOUR SPEED TREADMILL (FREE!) or Buy Speed Lv.1!",
-	[6] = "VENTURE NORTH into Candy Canyon or Raid Rivals!",
+	[6] = "VENTURE NORTH into Sector 2 or Raid Rivals!",
 }
 
 local function refreshHUD()
@@ -845,20 +845,20 @@ RunService.RenderStepped:Connect(function()
 
 			if st.Phase == "Telegraph" then
 				local rem = math.max(0, (st.StartTime or sNow) - sNow)
-				tsunamiTitleLbl.Text = string.format("INCOMING %s! %.1fs", tier.Name, rem)
-				tsunamiSubLbl.Text = string.format("%d stud/s  |  DIVE INTO GLOWING SHELTERS!", tier.Speed)
+				tsunamiTitleLbl.Text = string.format("%s INCOMING! %.1fs", tier.Name, rem)
+				tsunamiSubLbl.Text = string.format("%d stud/s  |  ENTER SIGNAL SHIELD!", tier.Speed)
 			elseif st.Phase == "Active" then
 				local waveZ = TsunamiConfig.ComputeWaveZ(st.StartZ or TsunamiConfig.Track.StartZ, st.StartTime or sNow, st.Speed or tier.Speed, sNow)
 				local dist = root.Position.Z - waveZ
 				if waveZ > (st.EndZ or TsunamiConfig.Track.EndZ) then
-					tsunamiTitleLbl.Text = string.format("%s DISSIPATING", tier.Name)
-					tsunamiSubLbl.Text = "Fresh eggs dealt across all 6 zones!"
+					tsunamiTitleLbl.Text = string.format("%s CLEARING", tier.Name)
+					tsunamiSubLbl.Text = "Contraband dropped across Sectors 1-6!"
 				elseif dist >= 0 then
 					tsunamiTitleLbl.Text = string.format("%s ACTIVE! %.0fm AWAY", tier.Name, dist)
-					tsunamiSubLbl.Text = string.format("%d stud/s  |  Sweeping & Dealing Eggs!", tier.Speed)
+					tsunamiSubLbl.Text = string.format("%d stud/s  |  Clearing & Dropping Contraband!", tier.Speed)
 				else
 					tsunamiTitleLbl.Text = string.format("%s PASSED!", tier.Name)
-					tsunamiSubLbl.Text = "Fresh eggs spawned behind the wave!"
+					tsunamiSubLbl.Text = "Fresh relics dropped behind the scan!"
 				end
 			else
 				local rem = math.max(0, (st.NextWaveAt or sNow) - sNow)
@@ -871,24 +871,24 @@ RunService.RenderStepped:Connect(function()
 					if (eventState.ServerLuck or 1) > 1 then
 						boostTag = " | 2x LUCK"
 					elseif (eventState.GoldBoostEndsAt or 0) > sNow then
-						boostTag = " | GOLD BOOST!"
+						boostTag = " | OVERDRIVE BOOST!"
 					end
-					tsunamiSubLbl.Text = string.format("%d stud/s  |  Zones 1-6 Staircase%s", tier.Speed, boostTag)
+					tsunamiSubLbl.Text = string.format("%d stud/s  |  Sectors 1-6 Corridor%s", tier.Speed, boostTag)
 				end
 			end
 		end
 
 		local shelter = TsunamiConfig.FindContainingShelter(root.Position)
 		if shelter then
-			shelterStatusLbl.Text = "✓ " .. shelter.Label .. " (+3.5m)"
+			shelterStatusLbl.Text = "✓ " .. shelter.Label .. " (SHIELDED)"
 			shelterStatusLbl.TextColor3 = C.EMERALD
 			shelterStroke.Color = C.EMERALD
 		elseif root.Position.Z >= TsunamiConfig.Track.EndZ then
-			shelterStatusLbl.Text = "NEWBIE SAFE ZONE (Z >= -180)"
+			shelterStatusLbl.Text = "SAFE SECTOR (Z >= -180)"
 			shelterStatusLbl.TextColor3 = C.CYAN
 			shelterStroke.Color = C.CYAN
 		else
-			shelterStatusLbl.Text = "! EXPOSED — TAKE COVER !"
+			shelterStatusLbl.Text = "! EXPOSED TO SCAN — SEEK SHIELD !"
 			shelterStatusLbl.TextColor3 = C.CRIMSON
 			shelterStroke.Color = C.CRIMSON
 		end

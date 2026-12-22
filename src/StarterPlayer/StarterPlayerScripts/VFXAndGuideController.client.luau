@@ -743,15 +743,15 @@ local function applyClientWashBack(tier: any, info: any)
 
 	if mode == "DrownKO" then
 		drownOverlayActive = true
-		surgeTint.BackgroundColor3 = Color3.fromRGB(28, 16, 4)
-		surgeTint.BackgroundTransparency = 0.26
+		surgeTint.BackgroundColor3 = Color3.fromRGB(28, 6, 10)
+		surgeTint.BackgroundTransparency = 0.28
 		edgeGlowStroke.Color = tier.Color
-		edgeGlowStroke.Transparency = 0.08
+		edgeGlowStroke.Transparency = 0.06
 		tsunamiBlur.Size = 18
 		addCameraTrauma(0.95)
-		showImpactBanner("ENGULFED BY GOLD METEOR WAVE!", Color3.fromRGB(255, 212, 65), 2.5)
+		showImpactBanner("PURGED BY OVERDRIVE SCAN!", tier.CrestColor, 2.5)
 		playFovTween(60, 0.22)
-		-- Failsafe: guarantee drown overlay/FOV can never stay stuck if respawn is delayed
+		-- Failsafe: guarantee blackout overlay/FOV can never stay stuck if respawn is delayed
 		task.delay(4.0, function()
 			if washToken == myToken and drownOverlayActive then
 				resetWaveFeedbackVisuals()
@@ -760,15 +760,15 @@ local function applyClientWashBack(tier: any, info: any)
 		return
 	end
 
-	-- WashBack (Aqua) or HeavySlam (Void)
-	surgeTint.BackgroundColor3 = tier.Color
-	surgeTint.BackgroundTransparency = (mode == "HeavySlam") and 0.40 or 0.48
+	-- WashBack (EMP SWEEP) or HeavySlam (BLACKOUT PURGE)
+	surgeTint.BackgroundColor3 = tier.ShellColor:Lerp(tier.Color, 0.34)
+	surgeTint.BackgroundTransparency = (mode == "HeavySlam") and 0.44 or 0.52
 	edgeGlowStroke.Color = tier.CrestColor
-	edgeGlowStroke.Transparency = 0.1
+	edgeGlowStroke.Transparency = 0.08
 	tsunamiBlur.Size = (mode == "HeavySlam") and 12 or 8
 	addCameraTrauma((mode == "HeavySlam") and 0.85 or 0.65)
 	showImpactBanner(
-		(mode == "HeavySlam") and "SLAMMED BY VOID WAVE!" or "SWEPT BACK BY AQUA WAVE!",
+		(mode == "HeavySlam") and "HIT BY BLACKOUT PURGE!" or "SWEPT BY EMP SWEEP!",
 		tier.CrestColor,
 		tumble + 0.35
 	)
@@ -785,15 +785,15 @@ local function applyClientWashBack(tier: any, info: any)
 	clearWashConstraints()
 	hum.PlatformStand = true
 
-	-- Lean burst-first splash particles (mobile budget friendly)
+	-- Crisp EMP static spark burst (mobile budget friendly)
 	local splash = Instance.new("ParticleEmitter")
-	splash.Name = "TsunamiHitSplash"
+	splash.Name = "EMPHitSparks"
 	splash.Color = TIER_FOAM_COLORS[tier.Id] or ColorSequence.new(tier.CrestColor, tier.Color)
-	splash.LightEmission = 0.3
-	splash.Size = NumberSequence.new({NumberSequenceKeypoint.new(0, 2.6), NumberSequenceKeypoint.new(1, 0)})
-	splash.Rate = 18
-	splash.Speed = NumberRange.new(8, 22)
-	splash.Lifetime = NumberRange.new(0.3, 0.62)
+	splash.LightEmission = 0.55
+	splash.Size = NumberSequence.new({NumberSequenceKeypoint.new(0, 1.4), NumberSequenceKeypoint.new(1, 0)})
+	splash.Rate = 20
+	splash.Speed = NumberRange.new(12, 26)
+	splash.Lifetime = NumberRange.new(0.20, 0.42)
 	splash.SpreadAngle = Vector2.new(180, 180)
 	splash.Parent = root
 	splash:Emit(20)
@@ -849,6 +849,7 @@ local waveCore: Part? = nil
 local waveShell: Part? = nil
 local waveCrest: Part? = nil
 local waveBaseFoam: Part? = nil
+local waveScanLines: {Part} = {}
 local waveFoamEmitter: ParticleEmitter? = nil
 local safeLinePulse: Part? = nil
 
@@ -874,42 +875,50 @@ local function ensureClientWaveRig()
 	if waveModel then waveModel:Destroy() end
 
 	local m = Instance.new("Model")
-	m.Name = "ClientTsunamiWave"
+	m.Name = "ClientEMPSweepWall"
 	m.Parent = cam
 	waveModel = m
 
 	local track = TsunamiConfig.Track
 	local w = track.HalfWidth * 2 + 12
 
-	waveCore = makeWavePart("CoreWall", m, Enum.Material.Neon)
-	waveCore.Size = Vector3.new(w, track.WaveHeight, 10)
+	-- 90/8/2 EMP Scanner Wall: dark obsidian matte containment core + ForceField laser grid + sharp neon scan rails
+	waveCore = makeWavePart("ContainmentCore", m, Enum.Material.SmoothPlastic)
+	waveCore.Size = Vector3.new(w, track.WaveHeight, 8)
 
-	waveShell = makeWavePart("OuterShell", m, Enum.Material.ForceField)
-	waveShell.Size = Vector3.new(w + 6, track.WaveHeight + 4, 24)
+	waveShell = makeWavePart("EnergyGridShell", m, Enum.Material.ForceField)
+	waveShell.Size = Vector3.new(w + 6, track.WaveHeight + 4, 18)
 
-	waveCrest = makeWavePart("CrestRoll", m, Enum.Material.Neon, Enum.PartType.Cylinder)
-	waveCrest.Size = Vector3.new(w + 4, 20, 20)
+	waveCrest = makeWavePart("TopScanRail", m, Enum.Material.Neon, Enum.PartType.Block)
+	waveCrest.Size = Vector3.new(w + 4, 2.2, 2.8)
 
-	waveBaseFoam = makeWavePart("BaseFoam", m, Enum.Material.Neon)
-	waveBaseFoam.Size = Vector3.new(w + 6, 6, 20)
+	waveBaseFoam = makeWavePart("GroundScanEdge", m, Enum.Material.Neon)
+	waveBaseFoam.Size = Vector3.new(w + 6, 1.4, 3.2)
+
+	table.clear(waveScanLines)
+	for i = 1, 3 do
+		local bar = makeWavePart("ScanLine_" .. i, m, Enum.Material.Neon)
+		bar.Size = Vector3.new(w + 5, 1.15, 1.4)
+		table.insert(waveScanLines, bar)
+	end
 
 	local pe = Instance.new("ParticleEmitter")
-	pe.Name = "TsunamiFoam"
+	pe.Name = "EMPStatic"
 	pe.Enabled = false
-	pe.Rate = 36
-	pe.LightEmission = 0.25
-	pe.Speed = NumberRange.new(10, 22)
-	pe.Lifetime = NumberRange.new(0.35, 0.7)
-	pe.Size = NumberSequence.new({NumberSequenceKeypoint.new(0, 4.5), NumberSequenceKeypoint.new(1, 0)})
-	pe.Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 0.22), NumberSequenceKeypoint.new(1, 1)})
-	pe.SpreadAngle = Vector2.new(35, 35)
+	pe.Rate = 28
+	pe.LightEmission = 0.55
+	pe.Speed = NumberRange.new(14, 28)
+	pe.Lifetime = NumberRange.new(0.20, 0.42)
+	pe.Size = NumberSequence.new({NumberSequenceKeypoint.new(0, 1.6), NumberSequenceKeypoint.new(1, 0)})
+	pe.Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 0.12), NumberSequenceKeypoint.new(1, 1)})
+	pe.SpreadAngle = Vector2.new(40, 40)
 	pe.EmissionDirection = Enum.NormalId.Front
 	pe.Parent = waveBaseFoam
 	waveFoamEmitter = pe
 	lastFoamTier = ""
 
 	safeLinePulse = makeWavePart("SafeLinePulse", m, Enum.Material.Neon)
-	safeLinePulse.Size = Vector3.new(track.HalfWidth * 2, 1.2, 4.0)
+	safeLinePulse.Size = Vector3.new(track.HalfWidth * 2, 1.0, 2.6)
 	safeLinePulse.CFrame = CFrame.new(track.CenterX, 0.7, track.EndZ)
 end
 
@@ -918,6 +927,9 @@ local function hideClientWave()
 	if waveShell then waveShell.Transparency = 1 end
 	if waveCrest then waveCrest.Transparency = 1 end
 	if waveBaseFoam then waveBaseFoam.Transparency = 1 end
+	for _, bar in waveScanLines do
+		bar.Transparency = 1
+	end
 	if safeLinePulse then safeLinePulse.Transparency = 1 end
 	if waveFoamEmitter and waveFoamEmitter.Enabled then waveFoamEmitter.Enabled = false end
 	desiredWaveRumble = 0
@@ -975,24 +987,32 @@ local function updateClientWave(root: BasePart?, hum: Humanoid?, dt: number)
 		local z = st.StartZ or track.StartZ
 		local fy = TsunamiConfig.GetFloorYAtZ(z)
 
-		wc.Color = tier.Color
-		wc.Size = Vector3.new(w, h, 10)
+		wc.Color = tier.ShellColor
+		wc.Size = Vector3.new(w, h, 8)
 		wc.CFrame = CFrame.new(track.CenterX, fy + h * 0.5, z)
-		wc.Transparency = 0.32 + (1 - easedRise) * 0.35
+		wc.Transparency = 0.36 + (1 - easedRise) * 0.28
 
-		ws.Color = tier.ShellColor
-		ws.Size = Vector3.new(w + 6, h + 4, 22)
+		ws.Color = tier.Color
+		ws.Size = Vector3.new(w + 6, h + 4, 18)
 		ws.CFrame = CFrame.new(track.CenterX, fy + h * 0.5, z)
-		ws.Transparency = 0.45
+		ws.Transparency = 0.50
 
 		wcr.Color = tier.CrestColor
-		wcr.Size = Vector3.new(w + 4, 10 + 10 * easedRise, 10 + 10 * easedRise)
-		wcr.CFrame = CFrame.new(track.CenterX, fy + h, z + 3) * CFrame.Angles(now * 2.2, 0, 0)
-		wcr.Transparency = 0.28
+		wcr.Size = Vector3.new(w + 4, 2.2, 2.8)
+		wcr.CFrame = CFrame.new(track.CenterX, fy + h, z + 5.6)
+		wcr.Transparency = 0.14 + pulse * 0.18
 
-		wbf.Color = tier.CrestColor
-		wbf.CFrame = CFrame.new(track.CenterX, fy + 2.5 + math.sin(now * 8) * 0.4, z + 8)
-		wbf.Transparency = 0.35
+		wbf.Color = tier.Color
+		wbf.CFrame = CFrame.new(track.CenterX, fy + 0.9, z + 9.2)
+		wbf.Transparency = 0.16 + pulse * 0.20
+
+		local barSpan = math.max(6, h - 6)
+		for i, bar in waveScanLines do
+			local frac = (now * 0.55 + (i - 1) / #waveScanLines) % 1
+			bar.Color = (i == 1) and tier.CrestColor or tier.Color
+			bar.CFrame = CFrame.new(track.CenterX, fy + 3 + frac * barSpan, z + 5.6)
+			bar.Transparency = 0.22 + (1 - easedRise) * 0.35
+		end
 
 		slp.Color = tier.Color
 		slp.CFrame = CFrame.new(track.CenterX, 0.7, track.EndZ)
@@ -1042,26 +1062,35 @@ local function updateClientWave(root: BasePart?, hum: Humanoid?, dt: number)
 		end
 		local h = track.WaveHeight * (1 - fade * 0.75) * (1 + launchSwell)
 		local fy = TsunamiConfig.GetFloorYAtZ(waveZ)
-		local rollAng = now * (st.Speed or tier.Speed) * 0.14
+		local scanRate = (tier.Id == "Gold") and 1.85 or ((tier.Id == "Void") and 1.25 or 0.85)
+		local scanPulse = 0.5 + 0.5 * math.sin(now * ((tier.Id == "Gold") and 18 or 11))
 
-		wc.Color = tier.Color
-		wc.Size = Vector3.new(w, h, 10)
+		wc.Color = tier.ShellColor
+		wc.Size = Vector3.new(w, h, 8)
 		wc.CFrame = CFrame.new(track.CenterX, fy + h * 0.5, waveZ)
-		wc.Transparency = math.clamp(0.32 + fade * 0.68, 0, 1)
+		wc.Transparency = math.clamp(0.36 + fade * 0.64, 0, 1)
 
-		ws.Color = tier.ShellColor
-		ws.Size = Vector3.new(w + 6, h + 4, 24)
+		ws.Color = tier.Color
+		ws.Size = Vector3.new(w + 6, h + 4, 18)
 		ws.CFrame = CFrame.new(track.CenterX, fy + h * 0.5, waveZ)
-		ws.Transparency = math.clamp(0.48 + fade * 0.52, 0, 1)
+		ws.Transparency = math.clamp(0.52 + fade * 0.48, 0, 1)
 
 		wcr.Color = tier.CrestColor
-		wcr.Size = Vector3.new(w + 4, 20 * (1 - fade * 0.5), 20 * (1 - fade * 0.5))
-		wcr.CFrame = CFrame.new(track.CenterX, fy + h * 0.96, waveZ + 6) * CFrame.Angles(rollAng, 0, 0)
-		wcr.Transparency = math.clamp(0.18 + fade * 0.82, 0, 1)
+		wcr.Size = Vector3.new(w + 4, 2.2, 2.8)
+		wcr.CFrame = CFrame.new(track.CenterX, fy + h * 0.99, waveZ + 5.6)
+		wcr.Transparency = math.clamp(0.10 + scanPulse * 0.14 + fade * 0.76, 0, 1)
 
-		wbf.Color = tier.CrestColor
-		wbf.CFrame = CFrame.new(track.CenterX, fy + 2.8 + math.sin(now * 9) * 0.45, waveZ + 11)
-		wbf.Transparency = math.clamp(0.22 + fade * 0.78, 0, 1)
+		wbf.Color = tier.Color
+		wbf.CFrame = CFrame.new(track.CenterX, fy + 0.9, waveZ + 9.2)
+		wbf.Transparency = math.clamp(0.14 + scanPulse * 0.16 + fade * 0.70, 0, 1)
+
+		local barSpan = math.max(6, h - 6)
+		for i, bar in waveScanLines do
+			local frac = (now * scanRate + (i - 1) / #waveScanLines) % 1
+			bar.Color = (i == 1) and tier.CrestColor or tier.Color
+			bar.CFrame = CFrame.new(track.CenterX, fy + 3 + frac * barSpan, waveZ + 5.6)
+			bar.Transparency = math.clamp(0.18 + fade * 0.82, 0, 1)
+		end
 
 		slp.Color = tier.Color
 		slp.CFrame = CFrame.new(track.CenterX, 0.7, track.EndZ)
@@ -1093,7 +1122,7 @@ local function updateClientWave(root: BasePart?, hum: Humanoid?, dt: number)
 				if curV.Z < waveSpd * 1.1 then
 					root.AssemblyLinearVelocity = Vector3.new(curV.X, math.max(curV.Y, 6), waveSpd * 1.15)
 				end
-				surgeTint.BackgroundColor3 = tier.Color
+				surgeTint.BackgroundColor3 = tier.ShellColor:Lerp(tier.Color, 0.34)
 				surgeTint.BackgroundTransparency = math.min(surgeTint.BackgroundTransparency, 0.56)
 				tsunamiBlur.Size = math.max(tsunamiBlur.Size, 8)
 				wantEdgeGlowTrans = 0.14
@@ -1573,7 +1602,7 @@ VFXEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any, arg3
 		local tier = typeof(arg2) == "string" and TsunamiConfig.Tiers[arg2] or TsunamiConfig.Tiers.Aqua
 		spawnBurstRing(arg1 + Vector3.new(0, 1.5, 0), 26, tier.Color, 0.75)
 		spawnBurstRing(arg1 + Vector3.new(0, 2.5, 0), 16, tier.CrestColor, 0.55)
-		spawnFloatingText(arg1 + Vector3.new(0, 5.5, 0), tier.HitMode == "DrownKO" and "DROWNED!" or "SWEPT BACK!", tier.Color)
+		spawnFloatingText(arg1 + Vector3.new(0, 5.5, 0), tier.HitMode == "DrownKO" and "PURGED!" or "EMP KNOCKBACK!", tier.CrestColor)
 		applyClientWashBack(tier, arg3)
 	elseif kind == "BountyClaimed" and typeof(arg1) == "Vector3" then
 		spawnBurstRing(arg1 + Vector3.new(0, 2.0, 0), 22, Color3.fromRGB(255, 218, 55), 0.75)

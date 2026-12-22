@@ -285,7 +285,7 @@ local function attachPickupBillboardAndPrompt(model: Model, def: RelicConfig.Rel
 	t1.BackgroundTransparency = 1
 	t1.Font = Enum.Font.GothamBlack
 	if isMeteorDrop then
-		t1.Text = "★ METEOR EGG: " .. def.Name:upper() .. " [" .. def.Rarity:upper() .. "]"
+		t1.Text = "★ OVERDRIVE DROP: " .. def.Name:upper() .. " [" .. def.Rarity:upper() .. "]"
 	elseif isStarter then
 		t1.Text = "STARTER: " .. def.Name:upper()
 	else
@@ -316,7 +316,7 @@ local function attachPickupBillboardAndPrompt(model: Model, def: RelicConfig.Rel
 
 	local prompt = Instance.new("ProximityPrompt")
 	prompt.Name = "GrabRelicPrompt"
-	prompt.ActionText = isMeteorDrop and "Grab Meteor Egg" or "Steal / Grab"
+	prompt.ActionText = isMeteorDrop and "Grab Contraband" or "Steal / Grab"
 	prompt.ObjectText = def.Name .. " (" .. def.Rarity .. ")"
 	prompt.HoldDuration = 0
 	prompt.MaxActivationDistance = isMeteorDrop and 14 or 12

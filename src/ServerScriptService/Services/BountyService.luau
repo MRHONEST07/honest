@@ -368,7 +368,7 @@ function BountyService.AwardTsunamiSurvivalBonus(player: Player, waveId: number)
 	end
 	rec.LastSurvivedWaveId = waveId
 	local surge = math.min(BountyConfig.TsunamiSurvivalCap, math.max(150, math.floor(rec.Bounty * BountyConfig.TsunamiSurvivalRate)))
-	BountyService.AddBounty(player, surge, "Survived Tsunami")
+	BountyService.AddBounty(player, surge, "Survived EMP Sweep")
 end
 
 function BountyService.HandleLaunderRequest(player: Player): boolean

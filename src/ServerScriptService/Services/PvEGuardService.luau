@@ -729,11 +729,11 @@ local function stepTsunamiWave(now: number, snaps: {PlayerSnapshot})
 				Carry = 0,
 				WaveSpeed = w.Speed,
 			})
-			DataProfileService.Notify(snap.Player, "ENGULFED BY GOLD METEOR WAVE! Drowned — 1 relic dropped & 25% Insurance paid!", "Warning", 4.0)
+			DataProfileService.Notify(snap.Player, "PURGED BY OVERDRIVE SCAN! System reset — 1 relic dropped & 25% Insurance paid!", "Warning", 4.0)
 			if char then
 				char:SetAttribute("TsunamiDrownKO", true)
 			end
-			BountyService.ClearOnKO(snap.Player, "Engulfed by Gold Wave")
+			BountyService.ClearOnKO(snap.Player, "Purged by Overdrive Scan")
 			if hum and hum.Health > 0 then
 				hum.Health = 0
 			end
@@ -746,9 +746,9 @@ local function stepTsunamiWave(now: number, snaps: {PlayerSnapshot})
 			end
 			if #CarryAndHatchService.GetCarried(snap.Player) == 0 then
 				if tier.HitMode == "HeavySlam" then
-					DataProfileService.Notify(snap.Player, "SLAMMED BACK BY VOID WAVE! Take cover inside glowing shelters!", "Warning", 3.2)
+					DataProfileService.Notify(snap.Player, "HIT BY BLACKOUT PURGE! Take cover inside a Signal Shield!", "Warning", 3.2)
 				else
-					DataProfileService.Notify(snap.Player, "WASHED BACK BY AQUA WAVE! Dive into glowing shelters!", "Warning", 2.8)
+					DataProfileService.Notify(snap.Player, "SWEPT BY EMP SWEEP! Enter a Signal Shield!", "Warning", 2.8)
 				end
 			end
 			DataProfileService.FireVFX(snap.Player, "TsunamiHit", pos, w.WaveType, {
