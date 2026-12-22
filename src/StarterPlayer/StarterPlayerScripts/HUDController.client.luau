@@ -61,6 +61,8 @@ if oldGui then oldGui:Destroy() end
 
 local gui = Instance.new("ScreenGui")
 gui.Name = "AbyssStealHUD"
+gui.ScreenInsets = Enum.ScreenInsets.CoreUISafeInsets
+gui.ClipToDeviceSafeArea = true
 gui.ResetOnSpawn = false
 gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 gui.Parent = playerGui
@@ -77,15 +79,35 @@ hudScale.Name = "ResponsiveScale"
 hudScale.Scale = 1
 hudScale.Parent = hudRoot
 
-local function updateHudScale()
+local BASE_W, BASE_H = 1280, 720
+local MIN_SCALE, MAX_SCALE = 0.56, 1.20
+local COMPACT_SAFE_HEIGHT = 460
+local isCompactLayout = false
+local applyResponsiveLayout: ((number, number) -> ())? = nil
+
+local function getSafeViewportSize(): Vector2
+	local abs = gui.AbsoluteSize
+	if abs.X > 1 and abs.Y > 1 then
+		return abs
+	end
 	local cam = workspace.CurrentCamera
-	if not cam then return end
-	local vp = cam.ViewportSize
-	if vp.X <= 1 or vp.Y <= 1 then return end
-	local s = math.clamp(math.min(vp.X / 1280, vp.Y / 720), 0.46, 1.0)
+	if cam and cam.ViewportSize.X > 1 and cam.ViewportSize.Y > 1 then
+		return cam.ViewportSize
+	end
+	return Vector2.new(BASE_W, BASE_H)
+end
+
+local function updateHudScale()
+	local safe = getSafeViewportSize()
+	local s = math.clamp(math.min(safe.X / BASE_W, safe.Y / BASE_H), MIN_SCALE, MAX_SCALE)
 	hudScale.Scale = s
 	hudRoot.Size = UDim2.fromScale(1 / s, 1 / s)
+	isCompactLayout = safe.Y < COMPACT_SAFE_HEIGHT
+	if applyResponsiveLayout then
+		applyResponsiveLayout(safe.X, safe.Y)
+	end
 end
+gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(updateHudScale)
 local vpConn: RBXScriptConnection? = nil
 local function bindViewportScale()
 	if vpConn then vpConn:Disconnect(); vpConn = nil end
@@ -99,100 +121,124 @@ workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(bindViewportScale)
 bindViewportScale()
 
 -- ============================================================
--- 1. TOP HUD BAR & SHIELD PILL
+-- 1. TOP HUD BAR & SHIELD PILL (Corner AnchorPoint + Scale)
 -- ============================================================
-local topBar = Instance.new("Frame")
-topBar.Name = "TopBar"
-topBar.Size = UDim2.new(0.96, 0, 0, 56)
-topBar.Position = UDim2.new(0.02, 0, 0, 10)
-topBar.BackgroundTransparency = 1
-topBar.Parent = hudRoot
+local topLeftGroup = Instance.new("Frame")
+topLeftGroup.Name = "TopLeftGroup"
+topLeftGroup.AnchorPoint = Vector2.new(0, 0)
+topLeftGroup.Position = UDim2.fromScale(0.015, 0.015)
+topLeftGroup.Size = UDim2.fromScale(0.24, 0.16)
+topLeftGroup.BackgroundTransparency = 1
+topLeftGroup.Parent = hudRoot
+local topLeftConstraint = Instance.new("UISizeConstraint")
+topLeftConstraint.MinSize = Vector2.new(225, 82)
+topLeftConstraint.MaxSize = Vector2.new(340, 108)
+topLeftConstraint.Parent = topLeftGroup
 
 local currencyPill = Instance.new("Frame")
-currencyPill.Size = UDim2.new(0, 290, 1, 0)
+currencyPill.Name = "CurrencyPill"
+currencyPill.Size = UDim2.fromScale(0.96, 0.54)
+currencyPill.Position = UDim2.fromScale(0, 0)
 currencyPill.BackgroundColor3 = C.DARK_BG
 currencyPill.BackgroundTransparency = 0.04
-currencyPill.Parent = topBar
+currencyPill.Parent = topLeftGroup
 UIKit.StyleCard(currencyPill, C.OUTLINE, 16)
 
-local cashLbl = UIKit.MakeLabel(currencyPill, "$0", UDim2.new(0.58, 0, 0.56, 0), UDim2.new(0.04, 0, 0.06, 0), C.EMERALD, {AlignLeft = true})
-local incomeLbl = UIKit.MakeLabel(currencyPill, "+$0/s", UDim2.new(0.58, 0, 0.36, 0), UDim2.new(0.04, 0, 0.60, 0), C.CYAN, {AlignLeft = true, Bold = false})
-local friendLbl = UIKit.MakeLabel(currencyPill, "SPD 0 | R0", UDim2.new(0.36, 0, 0.54, 0), UDim2.new(0.62, 0, 0.22, 0), C.GOLD)
+local cashLbl = UIKit.MakeLabel(currencyPill, "$0", UDim2.fromScale(0.58, 0.56), UDim2.fromScale(0.04, 0.06), C.EMERALD, {AlignLeft = true, MaxTextSize = 26})
+local incomeLbl = UIKit.MakeLabel(currencyPill, "+$0/s", UDim2.fromScale(0.58, 0.36), UDim2.fromScale(0.04, 0.60), C.CYAN, {AlignLeft = true, Bold = false, MaxTextSize = 18})
+local friendLbl = UIKit.MakeLabel(currencyPill, "SPD 0 | R0", UDim2.fromScale(0.36, 0.54), UDim2.fromScale(0.62, 0.22), C.GOLD, {MaxTextSize = 18})
 
 local rightPill = Instance.new("Frame")
 rightPill.Name = "ShieldStatusPill"
-rightPill.Size = UDim2.new(0, 295, 0, 38)
-rightPill.Position = UDim2.new(0.02, 0, 0, 72)
+rightPill.Size = UDim2.fromScale(0.76, 0.38)
+rightPill.Position = UDim2.fromScale(0, 0.62)
 rightPill.BackgroundColor3 = C.DARK_BG
 rightPill.BackgroundTransparency = 0.04
-rightPill.Parent = hudRoot
+rightPill.Parent = topLeftGroup
 UIKit.StyleCard(rightPill, C.OUTLINE, 14)
 
-local shieldStatusLbl = UIKit.MakeLabel(rightPill, "NEWBIE SHIELD: 5:00", UDim2.new(0.66, 0, 0.78, 0), UDim2.new(0.04, 0, 0.11, 0), C.CYAN, {AlignLeft = true})
-local homeBtn = UIKit.MakeButton(rightPill, "BASE", UDim2.new(0.25, 0, 0.76, 0), UDim2.new(0.72, 0, 0.12, 0), C.CYAN, C.PURE_WHITE, C.OUTLINE)
+local shieldStatusLbl = UIKit.MakeLabel(rightPill, "NEWBIE SHIELD: 5:00", UDim2.fromScale(0.66, 0.78), UDim2.fromScale(0.04, 0.11), C.CYAN, {AlignLeft = true, MaxTextSize = 16})
+local homeBtn = UIKit.MakeButton(rightPill, "BASE", UDim2.fromScale(0.25, 0.78), UDim2.fromScale(0.72, 0.11), C.CYAN, C.PURE_WHITE, C.OUTLINE)
 homeBtn.MouseButton1Click:Connect(function()
 	clientBus:Fire("PlaySFX", "UIClick")
 	ActionRequest:FireServer("TeleportHome")
 end)
 
-local audioMuteBtn = UIKit.MakeButton(hudRoot, "SFX", UDim2.new(0, 58, 0, 38), UDim2.new(0.02, 303, 0, 72), C.DARK_BG, C.EMERALD, C.OUTLINE)
+local audioMuteBtn = UIKit.MakeButton(topLeftGroup, "SFX", UDim2.fromScale(0.18, 0.38), UDim2.fromScale(0.96, 0.62), C.DARK_BG, C.EMERALD, C.OUTLINE)
 audioMuteBtn.Name = "AudioMuteBtn"
+audioMuteBtn.AnchorPoint = Vector2.new(1, 0)
 audioMuteBtn.MouseButton1Click:Connect(function()
 	clientBus:Fire("ToggleMute")
 end)
 
 -- Formal 1600-stud Tsunami-Dealer HUD (always active at top-center!)
+local topCenterGroup = Instance.new("Frame")
+topCenterGroup.Name = "TopCenterGroup"
+topCenterGroup.AnchorPoint = Vector2.new(0.5, 0)
+topCenterGroup.Position = UDim2.fromScale(0.5, 0.015)
+topCenterGroup.Size = UDim2.fromScale(0.32, 0.145)
+topCenterGroup.BackgroundTransparency = 1
+topCenterGroup.Parent = hudRoot
+local topCenterConstraint = Instance.new("UISizeConstraint")
+topCenterConstraint.MinSize = Vector2.new(290, 76)
+topCenterConstraint.MaxSize = Vector2.new(410, 102)
+topCenterConstraint.Parent = topCenterGroup
+
 local tsunamiPill = Instance.new("Frame")
 tsunamiPill.Name = "TsunamiWavePill"
 tsunamiPill.AnchorPoint = Vector2.new(0.5, 0)
-tsunamiPill.Size = UDim2.new(0, 380, 0, 56)
-tsunamiPill.Position = UDim2.new(0.5, 0, 0, 10)
+tsunamiPill.Size = UDim2.fromScale(1, 0.60)
+tsunamiPill.Position = UDim2.fromScale(0.5, 0)
 tsunamiPill.BackgroundColor3 = C.DARK_BG
 tsunamiPill.BackgroundTransparency = 0.04
 tsunamiPill.Visible = true
-tsunamiPill.Parent = hudRoot
+tsunamiPill.Parent = topCenterGroup
 local tsunamiStroke = Instance.new("UIStroke")
 tsunamiStroke.Color = C.CYAN
 tsunamiStroke.Thickness = 2.6
 tsunamiStroke.Parent = tsunamiPill
 Instance.new("UICorner", tsunamiPill).CornerRadius = UDim.new(0, 16)
-local tsunamiTitleLbl = UIKit.MakeLabel(tsunamiPill, "NEXT: AQUA WAVE IN 18.0s", UDim2.new(0.94, 0, 0.54, 0), UDim2.new(0.03, 0, 0.05, 0), C.CYAN)
-local tsunamiSubLbl = UIKit.MakeLabel(tsunamiPill, "48 stud/s  |  Zones 1-6 Staircase", UDim2.new(0.94, 0, 0.36, 0), UDim2.new(0.03, 0, 0.58, 0), C.WHITE, {Bold = false})
+local tsunamiTitleLbl = UIKit.MakeLabel(tsunamiPill, "NEXT: AQUA WAVE IN 18.0s", UDim2.fromScale(0.94, 0.54), UDim2.fromScale(0.03, 0.06), C.CYAN, {MaxTextSize = 22})
+local tsunamiSubLbl = UIKit.MakeLabel(tsunamiPill, "48 stud/s  |  Zones 1-6 Staircase", UDim2.fromScale(0.94, 0.36), UDim2.fromScale(0.03, 0.58), C.WHITE, {Bold = false, MaxTextSize = 15})
 
 local shelterStatusPill = Instance.new("Frame")
 shelterStatusPill.Name = "ShelterStatusPill"
-shelterStatusPill.AnchorPoint = Vector2.new(0.5, 0)
-shelterStatusPill.Size = UDim2.new(0, 320, 0, 28)
-shelterStatusPill.Position = UDim2.new(0.5, 0, 0, 70)
+shelterStatusPill.AnchorPoint = Vector2.new(0.5, 1)
+shelterStatusPill.Size = UDim2.fromScale(0.86, 0.34)
+shelterStatusPill.Position = UDim2.fromScale(0.5, 1)
 shelterStatusPill.BackgroundColor3 = C.DARK_BG
 shelterStatusPill.BackgroundTransparency = 0.08
 shelterStatusPill.Visible = true
-shelterStatusPill.Parent = hudRoot
+shelterStatusPill.Parent = topCenterGroup
 local shelterStroke = Instance.new("UIStroke")
 shelterStroke.Color = C.EMERALD
 shelterStroke.Thickness = 2
 shelterStroke.Parent = shelterStatusPill
 Instance.new("UICorner", shelterStatusPill).CornerRadius = UDim.new(0, 12)
-local shelterStatusLbl = UIKit.MakeLabel(shelterStatusPill, "NEWBIE SAFE ZONE (Z >= -180)", UDim2.new(0.94, 0, 0.84, 0), UDim2.new(0.03, 0, 0.08, 0), C.CYAN)
+local shelterStatusLbl = UIKit.MakeLabel(shelterStatusPill, "NEWBIE SAFE ZONE (Z >= -180)", UDim2.fromScale(0.94, 0.84), UDim2.fromScale(0.03, 0.08), C.CYAN, {MaxTextSize = 16})
 
 local protoTunerBar: Frame? = nil
 if RunService:IsStudio() then
 	local tuner = Instance.new("Frame")
 	tuner.Name = "ProtoTunerBar"
 	tuner.AnchorPoint = Vector2.new(1, 0.5)
-	tuner.Size = UDim2.new(0, 260, 0, 142)
-	tuner.Position = UDim2.new(1, -14, 0.5, 0)
+	tuner.Size = UDim2.fromScale(0.20, 0.23)
+	tuner.Position = UDim2.fromScale(0.985, 0.44)
 	tuner.BackgroundColor3 = C.DARK_BG
 	tuner.BackgroundTransparency = 0.06
 	tuner.Visible = true
 	tuner.Parent = hudRoot
 	UIKit.StyleCard(tuner, C.GOLD, 14)
+	local tunerConstraint = Instance.new("UISizeConstraint")
+	tunerConstraint.MinSize = Vector2.new(210, 124)
+	tunerConstraint.MaxSize = Vector2.new(276, 158)
+	tunerConstraint.Parent = tuner
 
-	UIKit.MakeLabel(tuner, "STUDIO WAVE TUNER", UDim2.new(0.92, 0, 0, 20), UDim2.new(0.04, 0, 0, 6), C.GOLD)
+	UIKit.MakeLabel(tuner, "STUDIO WAVE TUNER", UDim2.fromScale(0.92, 0.14), UDim2.fromScale(0.04, 0.04), C.GOLD, {MaxTextSize = 15})
 
-	local bAqua = UIKit.MakeButton(tuner, "AQUA 48", UDim2.new(0.30, 0, 0, 32), UDim2.new(0.04, 0, 0, 30), Color3.fromRGB(0, 185, 225), C.PURE_WHITE, C.OUTLINE, 10)
-	local bVoid = UIKit.MakeButton(tuner, "VOID 74", UDim2.new(0.30, 0, 0, 32), UDim2.new(0.35, 0, 0, 30), Color3.fromRGB(165, 65, 240), C.PURE_WHITE, C.OUTLINE, 10)
-	local bGold = UIKit.MakeButton(tuner, "GOLD 102", UDim2.new(0.30, 0, 0, 32), UDim2.new(0.66, 0, 0, 30), Color3.fromRGB(235, 175, 25), C.PURE_WHITE, C.OUTLINE, 10)
+	local bAqua = UIKit.MakeButton(tuner, "AQUA 48", UDim2.fromScale(0.29, 0.22), UDim2.fromScale(0.04, 0.21), Color3.fromRGB(0, 185, 225), C.PURE_WHITE, C.OUTLINE, 10)
+	local bVoid = UIKit.MakeButton(tuner, "VOID 74", UDim2.fromScale(0.29, 0.22), UDim2.fromScale(0.355, 0.21), Color3.fromRGB(165, 65, 240), C.PURE_WHITE, C.OUTLINE, 10)
+	local bGold = UIKit.MakeButton(tuner, "GOLD 102", UDim2.fromScale(0.29, 0.22), UDim2.fromScale(0.67, 0.21), Color3.fromRGB(235, 175, 25), C.PURE_WHITE, C.OUTLINE, 10)
 
 	bAqua.MouseButton1Click:Connect(function() ActionRequest:FireServer("ProtoTriggerWave", "Aqua") end)
 	bVoid.MouseButton1Click:Connect(function() ActionRequest:FireServer("ProtoTriggerWave", "Void") end)
@@ -201,17 +247,17 @@ if RunService:IsStudio() then
 	local speedCycle: {number?} = {nil, 0, 5, 10, 25}
 	local speedLabels = {"SPD: REAL", "SPD: Lv0", "SPD: Lv5", "SPD: Lv10", "SPD: Lv25"}
 	local speedIdx = 1
-	local bSpd = UIKit.MakeButton(tuner, speedLabels[1], UDim2.new(0.58, 0, 0, 32), UDim2.new(0.04, 0, 0, 68), C.CARD_BG, C.CYAN, C.OUTLINE, 10)
+	local bSpd = UIKit.MakeButton(tuner, speedLabels[1], UDim2.fromScale(0.58, 0.22), UDim2.fromScale(0.04, 0.47), C.CARD_BG, C.CYAN, C.OUTLINE, 10)
 	bSpd.MouseButton1Click:Connect(function()
 		speedIdx = (speedIdx % #speedCycle) + 1
 		bSpd.Text = speedLabels[speedIdx]
 		ActionRequest:FireServer("ProtoSetSpeed", speedCycle[speedIdx])
 	end)
 
-	local bZ6 = UIKit.MakeButton(tuner, "Z6 SUMMIT", UDim2.new(0.32, 0, 0, 32), UDim2.new(0.64, 0, 0, 68), C.EMERALD, C.PURE_WHITE, C.OUTLINE, 10)
+	local bZ6 = UIKit.MakeButton(tuner, "Z6 SUMMIT", UDim2.fromScale(0.32, 0.22), UDim2.fromScale(0.64, 0.47), C.EMERALD, C.PURE_WHITE, C.OUTLINE, 10)
 	bZ6.MouseButton1Click:Connect(function() ActionRequest:FireServer("ProtoTpZone6") end)
 
-	local bHeat = UIKit.MakeButton(tuner, "BOUNTY +$ / DRONES", UDim2.new(0.92, 0, 0, 28), UDim2.new(0.04, 0, 0, 106), Color3.fromRGB(235, 58, 92), C.PURE_WHITE, C.OUTLINE, 10)
+	local bHeat = UIKit.MakeButton(tuner, "BOUNTY +$ / DRONES", UDim2.fromScale(0.92, 0.20), UDim2.fromScale(0.04, 0.74), Color3.fromRGB(235, 58, 92), C.PURE_WHITE, C.OUTLINE, 10)
 	bHeat.MouseButton1Click:Connect(function() ActionRequest:FireServer("ProtoBumpBounty") end)
 	protoTunerBar = tuner
 end
@@ -220,32 +266,38 @@ end
 local bountyCard = Instance.new("Frame")
 bountyCard.Name = "BountyTagCard"
 bountyCard.AnchorPoint = Vector2.new(1, 0)
-bountyCard.Size = UDim2.new(0, 294, 0, 88)
-bountyCard.Position = UDim2.new(1, -14, 0, 10)
+bountyCard.Size = UDim2.fromScale(0.23, 0.145)
+bountyCard.Position = UDim2.fromScale(0.985, 0.015)
 bountyCard.BackgroundColor3 = C.DARK_BG
 bountyCard.BackgroundTransparency = 0.04
 bountyCard.Visible = false
 bountyCard.Parent = hudRoot
+local bountyConstraint = Instance.new("UISizeConstraint")
+bountyConstraint.MinSize = Vector2.new(210, 78)
+bountyConstraint.MaxSize = Vector2.new(310, 102)
+bountyConstraint.Parent = bountyCard
 local bountyStroke = Instance.new("UIStroke")
 bountyStroke.Color = C.CYAN
 bountyStroke.Thickness = 2.6
 bountyStroke.Parent = bountyCard
 Instance.new("UICorner", bountyCard).CornerRadius = UDim.new(0, 14)
 
-local bountyTagLbl = UIKit.MakeLabel(bountyCard, "HOT BOUNTY", UDim2.new(0, 162, 0, 20), UDim2.new(0, 12, 0, 6), C.CYAN, {AlignLeft = true})
-local bountyRightStatusLbl = UIKit.MakeLabel(bountyCard, "TRACKED", UDim2.new(0, 112, 0, 20), UDim2.new(1, -122, 0, 6), C.GOLD)
-local bountyAmtLbl = UIKit.MakeLabel(bountyCard, "$2,000", UDim2.new(0, 166, 0, 32), UDim2.new(0, 12, 0, 24), Color3.fromRGB(224, 138, 0), {AlignLeft = true})
+local bountyTagLbl = UIKit.MakeLabel(bountyCard, "HOT BOUNTY", UDim2.fromScale(0.56, 0.24), UDim2.fromScale(0.04, 0.06), C.CYAN, {AlignLeft = true, MaxTextSize = 18})
+local bountyRightStatusLbl = UIKit.MakeLabel(bountyCard, "TRACKED", UDim2.fromScale(0.36, 0.24), UDim2.fromScale(0.96, 0.06), C.GOLD, {MaxTextSize = 15})
+bountyRightStatusLbl.AnchorPoint = Vector2.new(1, 0)
+local bountyAmtLbl = UIKit.MakeLabel(bountyCard, "$2,000", UDim2.fromScale(0.56, 0.33), UDim2.fromScale(0.04, 0.31), Color3.fromRGB(224, 138, 0), {AlignLeft = true, MaxTextSize = 26})
 
 local bountyCutPill = Instance.new("Frame")
 bountyCutPill.Name = "StreetCutPill"
-bountyCutPill.Size = UDim2.new(0, 104, 0, 24)
-bountyCutPill.Position = UDim2.new(1, -114, 0, 28)
+bountyCutPill.AnchorPoint = Vector2.new(1, 0)
+bountyCutPill.Size = UDim2.fromScale(0.36, 0.28)
+bountyCutPill.Position = UDim2.fromScale(0.96, 0.33)
 bountyCutPill.BackgroundColor3 = Color3.fromRGB(20, 48, 38)
 bountyCutPill.Parent = bountyCard
 UIKit.StyleCard(bountyCutPill, C.EMERALD, 8)
-local bountyCutLbl = UIKit.MakeLabel(bountyCutPill, "+12% BM CUT", UDim2.fromScale(0.94, 0.86), UDim2.fromScale(0.03, 0.07), C.EMERALD)
+local bountyCutLbl = UIKit.MakeLabel(bountyCutPill, "+12% BM CUT", UDim2.fromScale(0.94, 0.86), UDim2.fromScale(0.03, 0.07), C.EMERALD, {MaxTextSize = 14})
 
-local launderBtn = UIKit.MakeButton(bountyCard, "LAUNDER 40% (+$800)", UDim2.new(1, -20, 0, 24), UDim2.new(0, 10, 0, 58), C.EMERALD, C.PURE_WHITE, C.OUTLINE, 8)
+local launderBtn = UIKit.MakeButton(bountyCard, "LAUNDER 40% (+$800)", UDim2.fromScale(0.92, 0.27), UDim2.fromScale(0.04, 0.67), C.EMERALD, C.PURE_WHITE, C.OUTLINE, 8)
 launderBtn.Name = "LaunderBountyBtn"
 launderBtn.Visible = false
 launderBtn.MouseButton1Click:Connect(function()
@@ -253,19 +305,28 @@ launderBtn.MouseButton1Click:Connect(function()
 	ActionRequest:FireServer("LaunderBounty")
 end)
 
-local bountyHintLbl = UIKit.MakeLabel(bountyCard, "SURVIVE WAVES +25% · SAFE TO LAUNDER", UDim2.new(1, -20, 0, 22), UDim2.new(0, 10, 0, 59), Color3.fromRGB(68, 82, 114), {Bold = false})
+local bountyHintLbl = UIKit.MakeLabel(bountyCard, "SURVIVE WAVES +25% · SAFE TO LAUNDER", UDim2.fromScale(0.92, 0.25), UDim2.fromScale(0.04, 0.68), Color3.fromRGB(68, 82, 114), {Bold = false, MaxTextSize = 13})
 
 -- ============================================================
 -- 2. LEFT NAV RAIL & MODAL SHELL
 -- ============================================================
 local leftRail = Instance.new("Frame")
 leftRail.Name = "LeftNavRail"
-leftRail.Size = UDim2.new(0, 138, 0, 360)
-leftRail.Position = UDim2.new(0, 14, 0, 122)
+leftRail.AnchorPoint = Vector2.new(0, 0)
+leftRail.Position = UDim2.fromScale(0.015, 0.19)
+leftRail.Size = UDim2.fromScale(0.115, 0.48)
 leftRail.BackgroundTransparency = 1
 leftRail.Parent = hudRoot
-local railLayout = Instance.new("UIListLayout")
-railLayout.Padding = UDim.new(0, 6)
+local leftRailConstraint = Instance.new("UISizeConstraint")
+leftRailConstraint.MinSize = Vector2.new(116, 250)
+leftRailConstraint.MaxSize = Vector2.new(152, 360)
+leftRailConstraint.Parent = leftRail
+local railLayout = Instance.new("UIGridLayout")
+railLayout.SortOrder = Enum.SortOrder.LayoutOrder
+railLayout.FillDirection = Enum.FillDirection.Horizontal
+railLayout.FillDirectionMaxCells = 1
+railLayout.CellSize = UDim2.fromScale(1, 0.125)
+railLayout.CellPadding = UDim2.fromScale(0, 0.018)
 railLayout.Parent = leftRail
 
 local NAV_ITEMS = {
@@ -281,8 +342,8 @@ local NAV_ITEMS = {
 local modalBackdrop = Instance.new("Frame")
 modalBackdrop.Name = "ModalFrame"
 modalBackdrop.AnchorPoint = Vector2.new(0.5, 0.5)
-modalBackdrop.Size = UDim2.new(0.66, 0, 0.64, 0)
-modalBackdrop.Position = UDim2.new(0.52, 0, 0.52, 0)
+modalBackdrop.Size = UDim2.fromScale(0.66, 0.64)
+modalBackdrop.Position = UDim2.fromScale(0.52, 0.51)
 modalBackdrop.BackgroundColor3 = C.DARK_BG
 modalBackdrop.BackgroundTransparency = 0.06
 modalBackdrop.Visible = false
@@ -291,19 +352,27 @@ modalBackdrop.Parent = hudRoot
 UIKit.StyleCard(modalBackdrop, C.CYAN, 18)
 
 local modalSizeConstraint = Instance.new("UISizeConstraint")
-modalSizeConstraint.MinSize = Vector2.new(440, 320)
-modalSizeConstraint.MaxSize = Vector2.new(820, 520)
+modalSizeConstraint.MinSize = Vector2.new(360, 260)
+modalSizeConstraint.MaxSize = Vector2.new(840, 540)
 modalSizeConstraint.Parent = modalBackdrop
 
 local modalHeader = Instance.new("Frame")
-modalHeader.Size = UDim2.new(1, 0, 0, 52)
+modalHeader.Size = UDim2.fromScale(1, 0.12)
 modalHeader.BackgroundColor3 = C.CARD_BG
 modalHeader.ZIndex = 11
 modalHeader.Parent = modalBackdrop
 UIKit.StyleCard(modalHeader, nil, 16)
+local modalHeaderConstraint = Instance.new("UISizeConstraint")
+modalHeaderConstraint.MinSize = Vector2.new(0, 38)
+modalHeaderConstraint.MaxSize = Vector2.new(9999, 56)
+modalHeaderConstraint.Parent = modalHeader
 
-local modalTitleLbl = UIKit.MakeLabel(modalHeader, "PANEL", UDim2.new(0.75, 0, 0.72, 0), UDim2.new(0.03, 0, 0.14, 0), C.CYAN, {AlignLeft = true, ZIndex = 12})
-local closeBtn = UIKit.MakeButton(modalHeader, "X", UDim2.new(0, 42, 0, 36), UDim2.new(1, -52, 0.5, -18), C.CRIMSON, C.PURE_WHITE, nil, 12)
+local modalTitleLbl = UIKit.MakeLabel(modalHeader, "PANEL", UDim2.fromScale(0.82, 0.72), UDim2.fromScale(0.03, 0.14), C.CYAN, {AlignLeft = true, ZIndex = 12, MaxTextSize = 24})
+local closeBtn = UIKit.MakeButton(modalHeader, "X", UDim2.fromScale(0.08, 0.74), UDim2.fromScale(0.975, 0.5), C.CRIMSON, C.PURE_WHITE, nil, 12)
+closeBtn.AnchorPoint = Vector2.new(1, 0.5)
+local closeAspect = Instance.new("UIAspectRatioConstraint")
+closeAspect.AspectRatio = 1.15
+closeAspect.Parent = closeBtn
 closeBtn.MouseButton1Click:Connect(function()
 	clientBus:Fire("PlaySFX", "UIClick")
 	activePanelName = nil
@@ -312,8 +381,8 @@ end)
 
 local modalBody = Instance.new("ScrollingFrame")
 modalBody.Name = "ModalBody"
-modalBody.Size = UDim2.new(0.95, 0, 1, -66)
-modalBody.Position = UDim2.new(0.025, 0, 0, 58)
+modalBody.Size = UDim2.fromScale(0.95, 0.83)
+modalBody.Position = UDim2.fromScale(0.025, 0.14)
 modalBody.BackgroundTransparency = 1
 modalBody.BorderSizePixel = 0
 modalBody.ScrollBarThickness = 6
@@ -321,6 +390,38 @@ modalBody.CanvasSize = UDim2.new(0, 0, 0, 0)
 modalBody.AutomaticCanvasSize = Enum.AutomaticSize.Y
 modalBody.ZIndex = 11
 modalBody.Parent = modalBackdrop
+
+-- Re-tune rail & modal dynamically across mobile landscape (2-col upper-left clearing thumbstick) vs tablet/PC
+applyResponsiveLayout = function(_safeW: number, _safeH: number)
+	if isCompactLayout then
+		leftRail.Position = UDim2.fromScale(0.015, 0.20)
+		leftRail.Size = UDim2.fromScale(0.195, 0.32)
+		leftRailConstraint.MinSize = Vector2.new(190, 140)
+		leftRailConstraint.MaxSize = Vector2.new(244, 188)
+		railLayout.FillDirectionMaxCells = 2
+		railLayout.CellSize = UDim2.fromScale(0.48, 0.225)
+		railLayout.CellPadding = UDim2.fromScale(0.04, 0.033)
+
+		modalBackdrop.Position = UDim2.fromScale(0.555, 0.50)
+		modalBackdrop.Size = UDim2.fromScale(0.62, 0.62)
+		modalSizeConstraint.MinSize = Vector2.new(360, 260)
+		modalSizeConstraint.MaxSize = Vector2.new(820, 520)
+	else
+		leftRail.Position = UDim2.fromScale(0.015, 0.19)
+		leftRail.Size = UDim2.fromScale(0.115, 0.48)
+		leftRailConstraint.MinSize = Vector2.new(116, 250)
+		leftRailConstraint.MaxSize = Vector2.new(152, 360)
+		railLayout.FillDirectionMaxCells = 1
+		railLayout.CellSize = UDim2.fromScale(1, 0.125)
+		railLayout.CellPadding = UDim2.fromScale(0, 0.018)
+
+		modalBackdrop.Position = UDim2.fromScale(0.52, 0.51)
+		modalBackdrop.Size = UDim2.fromScale(0.66, 0.64)
+		modalSizeConstraint.MinSize = Vector2.new(420, 300)
+		modalSizeConstraint.MaxSize = Vector2.new(840, 540)
+	end
+end
+updateHudScale()
 
 local PANEL_RENDERERS: {[string]: (any) -> ()} = {
 	Upgrades = Panels.RenderUpgrades,
@@ -361,8 +462,9 @@ local function openPanel(panelId: string)
 	renderActiveModal()
 end
 
-for _, item in NAV_ITEMS do
-	local btn = UIKit.MakeButton(leftRail, item.Label, UDim2.new(1, 0, 0, 42), UDim2.new(), item.Color, C.PURE_WHITE, C.OUTLINE)
+for idx, item in NAV_ITEMS do
+	local btn = UIKit.MakeButton(leftRail, item.Label, UDim2.fromScale(1, 1), UDim2.new(), item.Color, C.PURE_WHITE, C.OUTLINE)
+	btn.LayoutOrder = idx
 	btn.BackgroundTransparency = 0.02
 	btn.MouseButton1Click:Connect(function()
 		openPanel(item.Id)
@@ -375,16 +477,20 @@ end
 local bottomBar = Instance.new("Frame")
 bottomBar.Name = "BottomHotbar"
 bottomBar.AnchorPoint = Vector2.new(0.5, 1)
-bottomBar.Size = UDim2.new(0, 430, 0, 74)
-bottomBar.Position = UDim2.new(0.5, 0, 1, -12)
+bottomBar.Size = UDim2.fromScale(0.36, 0.12)
+bottomBar.Position = UDim2.fromScale(0.5, 0.982)
 bottomBar.BackgroundTransparency = 1
 bottomBar.Parent = hudRoot
+local bottomConstraint = Instance.new("UISizeConstraint")
+bottomConstraint.MinSize = Vector2.new(340, 54)
+bottomConstraint.MaxSize = Vector2.new(456, 76)
+bottomConstraint.Parent = bottomBar
 
 local hotLayout = Instance.new("UIListLayout")
 hotLayout.FillDirection = Enum.FillDirection.Horizontal
 hotLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
 hotLayout.VerticalAlignment = Enum.VerticalAlignment.Bottom
-hotLayout.Padding = UDim.new(0, 7)
+hotLayout.Padding = UDim.new(0.016, 0)
 hotLayout.Parent = bottomBar
 
 local HOTBAR_GADGETS = {
@@ -395,11 +501,11 @@ local HOTBAR_GADGETS = {
 
 local gadgetCards: {[string]: {Btn: TextButton, Sub: TextLabel, KeyBadge: TextLabel}} = {}
 for _, g in HOTBAR_GADGETS do
-	local b = UIKit.MakeButton(bottomBar, "", UDim2.new(0, 82, 0, 64), UDim2.new(), C.DARK_BG, C.WHITE, C.OUTLINE)
+	local b = UIKit.MakeButton(bottomBar, "", UDim2.fromScale(0.19, 0.92), UDim2.new(), C.DARK_BG, C.WHITE, C.OUTLINE)
 	b.BackgroundTransparency = 0.02
-	local keyBadge = UIKit.MakeLabel(b, "[" .. g.Key .. "]", UDim2.new(0.45, 0, 0.34, 0), UDim2.new(0.04, 0, 0.04, 0), g.Color, {AlignLeft = true})
-	UIKit.MakeLabel(b, g.Label, UDim2.new(0.94, 0, 0.36, 0), UDim2.new(0.03, 0, 0.34, 0), C.WHITE)
-	local sub = UIKit.MakeLabel(b, "LOCKED", UDim2.new(0.94, 0, 0.26, 0), UDim2.new(0.03, 0, 0.72, 0), Color3.fromRGB(115, 128, 152), {Bold = false})
+	local keyBadge = UIKit.MakeLabel(b, "[" .. g.Key .. "]", UDim2.fromScale(0.45, 0.34), UDim2.fromScale(0.04, 0.04), g.Color, {AlignLeft = true, MinTextSize = 6, MaxTextSize = 14})
+	UIKit.MakeLabel(b, g.Label, UDim2.fromScale(0.94, 0.36), UDim2.fromScale(0.03, 0.34), C.WHITE, {MinTextSize = 6, MaxTextSize = 15})
+	local sub = UIKit.MakeLabel(b, "LOCKED", UDim2.fromScale(0.94, 0.26), UDim2.fromScale(0.03, 0.72), Color3.fromRGB(115, 128, 152), {Bold = false, MinTextSize = 6, MaxTextSize = 12})
 
 	b.MouseButton1Click:Connect(function()
 		local cam = workspace.CurrentCamera
@@ -412,12 +518,12 @@ for _, g in HOTBAR_GADGETS do
 	gadgetCards[g.Id] = {Btn = b, Sub = sub, KeyBadge = keyBadge}
 end
 
-local lockQuickBtn = UIKit.MakeButton(bottomBar, "[L]\nLOCK", UDim2.new(0, 74, 0, 64), UDim2.new(), C.EMERALD, C.PURE_WHITE, C.OUTLINE)
+local lockQuickBtn = UIKit.MakeButton(bottomBar, "[L]\nLOCK", UDim2.fromScale(0.175, 0.92), UDim2.new(), C.EMERALD, C.PURE_WHITE, C.OUTLINE)
 lockQuickBtn.MouseButton1Click:Connect(function()
 	ActionRequest:FireServer("LockShield")
 end)
 
-local dropQuickBtn = UIKit.MakeButton(bottomBar, "[G]\nDROP", UDim2.new(0, 68, 0, 64), UDim2.new(), C.CRIMSON, C.PURE_WHITE, C.OUTLINE)
+local dropQuickBtn = UIKit.MakeButton(bottomBar, "[G]\nDROP", UDim2.fromScale(0.165, 0.92), UDim2.new(), C.CRIMSON, C.PURE_WHITE, C.OUTLINE)
 dropQuickBtn.Visible = false
 dropQuickBtn.MouseButton1Click:Connect(function()
 	ActionRequest:FireServer("DropRelic")
@@ -425,11 +531,15 @@ end)
 
 local fuelFrame = Instance.new("Frame")
 fuelFrame.AnchorPoint = Vector2.new(0.5, 1)
-fuelFrame.Size = UDim2.new(0, 220, 0, 14)
-fuelFrame.Position = UDim2.new(0.5, 0, 1, -84)
+fuelFrame.Size = UDim2.fromScale(0.18, 0.024)
+fuelFrame.Position = UDim2.fromScale(0.5, 0.85)
 fuelFrame.BackgroundColor3 = C.DARK_BG
 fuelFrame.Visible = false
 fuelFrame.Parent = hudRoot
+local fuelConstraint = Instance.new("UISizeConstraint")
+fuelConstraint.MinSize = Vector2.new(160, 10)
+fuelConstraint.MaxSize = Vector2.new(240, 16)
+fuelConstraint.Parent = fuelFrame
 UIKit.StyleCard(fuelFrame, C.CYAN, 7)
 local fuelFill = Instance.new("Frame")
 fuelFill.Size = UDim2.fromScale(1, 1)
@@ -441,28 +551,37 @@ UIKit.StyleCard(fuelFill, nil, 7)
 -- 4. TOASTS, DE-RUST REVEAL & SAVE-MY-LOOT RESCUE MODAL
 -- ============================================================
 local toastStack = Instance.new("Frame")
+toastStack.Name = "ToastStack"
 toastStack.AnchorPoint = Vector2.new(0.5, 0)
-toastStack.Size = UDim2.new(0, 520, 0, 190)
-toastStack.Position = UDim2.new(0.5, 0, 0, 106)
+toastStack.Size = UDim2.fromScale(0.42, 0.25)
+toastStack.Position = UDim2.fromScale(0.5, 0.172)
 toastStack.BackgroundTransparency = 1
 toastStack.ZIndex = 20
 toastStack.Parent = hudRoot
+local toastConstraint = Instance.new("UISizeConstraint")
+toastConstraint.MinSize = Vector2.new(300, 120)
+toastConstraint.MaxSize = Vector2.new(540, 195)
+toastConstraint.Parent = toastStack
 local toastLayout = Instance.new("UIListLayout")
 toastLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
-toastLayout.Padding = UDim.new(0, 6)
+toastLayout.Padding = UDim.new(0.03, 0)
 toastLayout.Parent = toastStack
 
 local TOAST_COLORS = {Success = C.EMERALD, Warning = C.CRIMSON, Banner = C.GOLD, Secret = C.MAGENTA}
 local function pushToast(msg: string, kind: string?, duration: number?)
 	local col = (kind and TOAST_COLORS[kind]) or C.CYAN
 	local pill = Instance.new("Frame")
-	pill.Size = UDim2.new(1, 0, 0, kind == "Secret" and 48 or 36)
+	pill.Size = UDim2.fromScale(1, kind == "Secret" and 0.26 or 0.19)
 	pill.BackgroundColor3 = C.DARK_BG
 	pill.BackgroundTransparency = 0.08
 	pill.ZIndex = 21
 	pill.Parent = toastStack
+	local pillConstraint = Instance.new("UISizeConstraint")
+	pillConstraint.MinSize = Vector2.new(0, kind == "Secret" and 36 or 28)
+	pillConstraint.MaxSize = Vector2.new(9999, kind == "Secret" and 52 or 40)
+	pillConstraint.Parent = pill
 	UIKit.StyleCard(pill, col, 12)
-	local lbl = UIKit.MakeLabel(pill, msg, UDim2.new(0.94, 0, 0.84, 0), UDim2.new(0.03, 0, 0.08, 0), col, {ZIndex = 22})
+	local lbl = UIKit.MakeLabel(pill, msg, UDim2.fromScale(0.94, 0.84), UDim2.fromScale(0.03, 0.08), col, {Wrapped = true, ZIndex = 22, MaxTextSize = 18})
 
 	task.delay(duration or 3.5, function()
 		if pill and pill.Parent then
@@ -481,34 +600,44 @@ Notify.OnClientEvent:Connect(function(payload: any)
 end)
 
 local revealCard = Instance.new("Frame")
+revealCard.Name = "RevealCard"
 revealCard.AnchorPoint = Vector2.new(0.5, 0.5)
-revealCard.Size = UDim2.new(0, 380, 0, 180)
-revealCard.Position = UDim2.new(0.5, 0, 0.34, 0)
+revealCard.Size = UDim2.fromScale(0.32, 0.26)
+revealCard.Position = UDim2.fromScale(0.5, 0.36)
 revealCard.BackgroundColor3 = C.DARK_BG
 revealCard.Visible = false
 revealCard.ZIndex = 30
 revealCard.Parent = hudRoot
+local revealConstraint = Instance.new("UISizeConstraint")
+revealConstraint.MinSize = Vector2.new(280, 136)
+revealConstraint.MaxSize = Vector2.new(410, 190)
+revealConstraint.Parent = revealCard
 UIKit.StyleCard(revealCard, C.GOLD, 18)
 
-UIKit.MakeLabel(revealCard, "DE-RUST COMPLETE!", UDim2.new(0.92, 0, 0.22, 0), UDim2.new(0.04, 0, 0.06, 0), C.CYAN, {ZIndex = 31})
-local revName = UIKit.MakeLabel(revealCard, "Cyber Pulse Egg", UDim2.new(0.92, 0, 0.30, 0), UDim2.new(0.04, 0, 0.28, 0), C.GOLD, {ZIndex = 31})
-local revMut = UIKit.MakeLabel(revealCard, "[Neon]  |  +$15/s", UDim2.new(0.92, 0, 0.22, 0), UDim2.new(0.04, 0, 0.58, 0), C.EMERALD, {ZIndex = 31})
-local revFooter = UIKit.MakeLabel(revealCard, "Auto-placed on Pedestal #1! Step on the green pad!", UDim2.new(0.92, 0, 0.16, 0), UDim2.new(0.04, 0, 0.80, 0), C.WHITE, {Bold = false, ZIndex = 31})
+UIKit.MakeLabel(revealCard, "DE-RUST COMPLETE!", UDim2.fromScale(0.92, 0.22), UDim2.fromScale(0.04, 0.06), C.CYAN, {ZIndex = 31, MaxTextSize = 22})
+local revName = UIKit.MakeLabel(revealCard, "Cyber Pulse Egg", UDim2.fromScale(0.92, 0.30), UDim2.fromScale(0.04, 0.28), C.GOLD, {ZIndex = 31, MaxTextSize = 26})
+local revMut = UIKit.MakeLabel(revealCard, "[Neon]  |  +$15/s", UDim2.fromScale(0.92, 0.22), UDim2.fromScale(0.04, 0.58), C.EMERALD, {ZIndex = 31, MaxTextSize = 20})
+local revFooter = UIKit.MakeLabel(revealCard, "Auto-placed on Pedestal #1! Step on the green pad!", UDim2.fromScale(0.92, 0.16), UDim2.fromScale(0.04, 0.80), C.WHITE, {Bold = false, Wrapped = true, ZIndex = 31, MaxTextSize = 15})
 
 local rescueCard = Instance.new("Frame")
+rescueCard.Name = "RescueCard"
 rescueCard.AnchorPoint = Vector2.new(0.5, 0.5)
-rescueCard.Size = UDim2.new(0, 380, 0, 170)
-rescueCard.Position = UDim2.new(0.5, 0, 0.62, 0)
+rescueCard.Size = UDim2.fromScale(0.32, 0.25)
+rescueCard.Position = UDim2.fromScale(0.5, 0.62)
 rescueCard.BackgroundColor3 = Color3.fromRGB(255, 240, 242)
 rescueCard.Visible = false
 rescueCard.ZIndex = 35
 rescueCard.Parent = hudRoot
+local rescueConstraint = Instance.new("UISizeConstraint")
+rescueConstraint.MinSize = Vector2.new(280, 132)
+rescueConstraint.MaxSize = Vector2.new(410, 184)
+rescueConstraint.Parent = rescueCard
 UIKit.StyleCard(rescueCard, C.CRIMSON, 16)
 
-UIKit.MakeLabel(rescueCard, "LOOT DROPPED! SAVE IT NOW!", UDim2.new(0.92, 0, 0.26, 0), UDim2.new(0.04, 0, 0.06, 0), C.CRIMSON, {ZIndex = 36})
-local resInfo = UIKit.MakeLabel(rescueCard, "Rescue Relic & Teleport Home (29 R$)", UDim2.new(0.92, 0, 0.24, 0), UDim2.new(0.04, 0, 0.34, 0), C.WHITE, {Bold = false, ZIndex = 36})
-local resBtn = UIKit.MakeButton(rescueCard, "SAVE MY LOOT (29 R$)", UDim2.new(0.56, 0, 0.32, 0), UDim2.new(0.04, 0, 0.62, 0), C.EMERALD, C.PURE_WHITE, nil, 36)
-local resSkip = UIKit.MakeButton(rescueCard, "SKIP", UDim2.new(0.32, 0, 0.32, 0), UDim2.new(0.64, 0, 0.62, 0), C.CARD_BG, C.WHITE, nil, 36)
+UIKit.MakeLabel(rescueCard, "LOOT DROPPED! SAVE IT NOW!", UDim2.fromScale(0.92, 0.26), UDim2.fromScale(0.04, 0.06), C.CRIMSON, {ZIndex = 36, MaxTextSize = 22})
+local resInfo = UIKit.MakeLabel(rescueCard, "Rescue Relic & Teleport Home (29 R$)", UDim2.fromScale(0.92, 0.24), UDim2.fromScale(0.04, 0.34), C.WHITE, {Bold = false, Wrapped = true, ZIndex = 36, MaxTextSize = 17})
+local resBtn = UIKit.MakeButton(rescueCard, "SAVE MY LOOT (29 R$)", UDim2.fromScale(0.56, 0.32), UDim2.fromScale(0.04, 0.62), C.EMERALD, C.PURE_WHITE, nil, 36)
+local resSkip = UIKit.MakeButton(rescueCard, "SKIP", UDim2.fromScale(0.32, 0.32), UDim2.fromScale(0.64, 0.62), C.CARD_BG, C.WHITE, nil, 36)
 
 resBtn.MouseButton1Click:Connect(function()
 	rescueCard.Visible = false

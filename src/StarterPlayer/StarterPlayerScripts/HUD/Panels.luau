@@ -26,15 +26,15 @@ function Panels.RenderBlackMarket(ctx: any)
 	for _, h in (marketState.HotList or {}) do
 		table.insert(hotTexts, string.format("%s: %.1fx", h.Label, h.Multiplier))
 	end
-	UIKit.MakeLabel(hotCard, #hotTexts > 0 and table.concat(hotTexts, "   |   ") or "Loading market trends...", UDim2.new(0.96, 0, 0.48, 0), UDim2.new(0.02, 0, 0.46, 0), C.WHITE, {AlignLeft = true, ZIndex = 13})
+	UIKit.MakeLabel(hotCard, #hotTexts > 0 and table.concat(hotTexts, "   |   ") or "Loading market trends...", UDim2.new(0.96, 0, 0.48, 0), UDim2.new(0.02, 0, 0.46, 0), C.WHITE, {AlignLeft = true, Wrapped = true, ZIndex = 13})
 
-	local invHeader = UIKit.MakeLabel(ctx.ModalBody, "YOUR INVENTORY RELICS (Pick up from pedestals to instant-sell or Vault-Lock for Rebirth):", UDim2.new(0.98, 0, 0, 26), UDim2.new(), C.CYAN, {AlignLeft = true, ZIndex = 12})
+	local invHeader = UIKit.MakeLabel(ctx.ModalBody, "YOUR INVENTORY RELICS (Pick up from pedestals to instant-sell or Vault-Lock for Rebirth):", UDim2.new(0.98, 0, 0, 26), UDim2.new(), C.CYAN, {AlignLeft = true, Wrapped = true, ZIndex = 12})
 	invHeader.LayoutOrder = nextOrder()
 
 	local inv = state.Inventory or {}
 	if #inv == 0 then
 		local empty = UIKit.MakeRowCard(ctx.ModalBody, nextOrder, 56)
-		UIKit.MakeLabel(empty, "Inventory empty! De-rust relics or pick one up from a pedestal to instant-sell.", UDim2.new(0.94, 0, 0.7, 0), UDim2.new(0.03, 0, 0.15, 0), Color3.fromRGB(175, 185, 210), {Bold = false, ZIndex = 13})
+		UIKit.MakeLabel(empty, "Inventory empty! De-rust relics or pick one up from a pedestal to instant-sell.", UDim2.new(0.94, 0, 0.7, 0), UDim2.new(0.03, 0, 0.15, 0), Color3.fromRGB(175, 185, 210), {Bold = false, Wrapped = true, ZIndex = 13})
 		return
 	end
 
@@ -123,7 +123,7 @@ function Panels.RenderUpgrades(ctx: any)
 	tabBar.Parent = ctx.ModalBody
 	local tl = Instance.new("UIListLayout")
 	tl.FillDirection = Enum.FillDirection.Horizontal
-	tl.Padding = UDim.new(0, 8)
+	tl.Padding = UDim.new(0.02, 0)
 	tl.Parent = tabBar
 
 	for _, cat in UpgradeConfig.Categories do
@@ -139,7 +139,7 @@ function Panels.RenderUpgrades(ctx: any)
 		local tmRow = UIKit.MakeRowCard(ctx.ModalBody, nextOrder, 56, C.EMERALD)
 		local xp = state.SpeedTrainXP or 0
 		local req = state.SpeedTrainRequired or 10
-		UIKit.MakeLabel(tmRow, string.format("FREE SPEED TREADMILL:  %d / %d XP  -  Jog on your Base or Plaza Treadmill to level up Speed for FREE!", xp, req), UDim2.new(0.96, 0, 0.78, 0), UDim2.new(0.02, 0, 0.11, 0), C.EMERALD, {AlignLeft = true, ZIndex = 13})
+		UIKit.MakeLabel(tmRow, string.format("FREE SPEED TREADMILL:  %d / %d XP  -  Jog on your Base or Plaza Treadmill to level up Speed for FREE!", xp, req), UDim2.new(0.96, 0, 0.78, 0), UDim2.new(0.02, 0, 0.11, 0), C.EMERALD, {AlignLeft = true, Wrapped = true, ZIndex = 13})
 	end
 
 	for _, upgId in UpgradeConfig.OrderedIds do
@@ -156,7 +156,7 @@ function Panels.RenderUpgrades(ctx: any)
 			and string.format("%s  (Lv.%d | UNLIMITED)", def.Name, lv)
 			or string.format("%s  (Lv.%d / %d)", def.Name, lv, def.MaxLevel)
 		UIKit.MakeLabel(row, lvText, UDim2.new(0.68, 0, 0.42, 0), UDim2.new(0.02, 0, 0.08, 0), C.CYAN, {AlignLeft = true, ZIndex = 13})
-		UIKit.MakeLabel(row, def.Description, UDim2.new(0.68, 0, 0.42, 0), UDim2.new(0.02, 0, 0.52, 0), C.WHITE, {AlignLeft = true, Bold = false, ZIndex = 13})
+		UIKit.MakeLabel(row, def.Description, UDim2.new(0.68, 0, 0.42, 0), UDim2.new(0.02, 0, 0.52, 0), C.WHITE, {AlignLeft = true, Bold = false, Wrapped = true, ZIndex = 13})
 
 		local btnText = isMax and "MAXED" or ("BUY " .. FormatUtil.Cash(cost))
 		local buyBtn = UIKit.MakeButton(row, btnText, UDim2.new(0.26, 0, 0.68, 0), UDim2.new(0.72, 0, 0.16, 0), isMax and Color3.fromRGB(168, 178, 198) or (canAfford and C.EMERALD or C.MUTED), canAfford and C.PURE_WHITE or C.WHITE, nil, 13)
@@ -201,14 +201,14 @@ function Panels.RenderRebirth(ctx: any)
 	local nextTier = GameConfig.RebirthTiers[curR + 1]
 	if not nextTier then
 		local maxCard = UIKit.MakeRowCard(ctx.ModalBody, nextOrder, 96, C.GOLD)
-		UIKit.MakeLabel(maxCard, "MAX REBIRTH TIER REACHED! You are the Neon Singularity (10.0x Permanent Cash)!", UDim2.new(0.94, 0, 0.8, 0), UDim2.new(0.03, 0, 0.1, 0), C.GOLD, {ZIndex = 13})
+		UIKit.MakeLabel(maxCard, "MAX REBIRTH TIER REACHED! You are the Neon Singularity (10.0x Permanent Cash)!", UDim2.new(0.94, 0, 0.8, 0), UDim2.new(0.03, 0, 0.1, 0), C.GOLD, {Wrapped = true, ZIndex = 13})
 		return
 	end
 
 	local reqCard = UIKit.MakeRowCard(ctx.ModalBody, nextOrder, 120, C.GOLD)
 	UIKit.MakeLabel(reqCard, string.format("NEXT TIER: REBIRTH %d  -  [%s]", nextTier.Level, nextTier.Title), UDim2.new(0.96, 0, 0.30, 0), UDim2.new(0.02, 0, 0.06, 0), nextTier.TitleColor, {AlignLeft = true, ZIndex = 13})
-	UIKit.MakeLabel(reqCard, string.format("REWARDS: %.1fx Permanent Cash  |  +%ds Base Shield  |  Unlocks Base Floor %d  |  Glowing Title", nextTier.IncomeMult, nextTier.ShieldBonus, nextTier.FloorUnlock), UDim2.new(0.96, 0, 0.28, 0), UDim2.new(0.02, 0, 0.38, 0), C.EMERALD, {AlignLeft = true, Bold = false, ZIndex = 13})
-	UIKit.MakeLabel(reqCard, string.format("REQUIREMENTS: %s Cash  +  Own any %s+ Relic (Placed or Inventory)", FormatUtil.Cash(nextTier.CostCoins), nextTier.RequiredRarity), UDim2.new(0.96, 0, 0.26, 0), UDim2.new(0.02, 0, 0.68, 0), C.WHITE, {AlignLeft = true, Bold = false, ZIndex = 13})
+	UIKit.MakeLabel(reqCard, string.format("REWARDS: %.1fx Permanent Cash  |  +%ds Base Shield  |  Unlocks Base Floor %d  |  Glowing Title", nextTier.IncomeMult, nextTier.ShieldBonus, nextTier.FloorUnlock), UDim2.new(0.96, 0, 0.28, 0), UDim2.new(0.02, 0, 0.38, 0), C.EMERALD, {AlignLeft = true, Bold = false, Wrapped = true, ZIndex = 13})
+	UIKit.MakeLabel(reqCard, string.format("REQUIREMENTS: %s Cash  +  Own any %s+ Relic (Placed or Inventory)", FormatUtil.Cash(nextTier.CostCoins), nextTier.RequiredRarity), UDim2.new(0.96, 0, 0.26, 0), UDim2.new(0.02, 0, 0.68, 0), C.WHITE, {AlignLeft = true, Bold = false, Wrapped = true, ZIndex = 13})
 
 	local fairCard = UIKit.MakeRowCard(ctx.ModalBody, nextOrder, 76, C.CYAN)
 	UIKit.MakeLabel(fairCard, "FAIR REBIRTH RULES: Resets ordinary Cash, basic upgrades & unlocked relics. YOU KEEP: Full Relic Index, All Game Passes, All 3 Gadgets, and up to 4 VAULT-LOCKED Relics!", UDim2.new(0.96, 0, 0.84, 0), UDim2.new(0.02, 0, 0.08, 0), C.CYAN, {Bold = false, Wrapped = true, ZIndex = 13})
@@ -261,7 +261,7 @@ function Panels.RenderRewards(ctx: any)
 	end
 
 	local fCard = UIKit.MakeRowCard(ctx.ModalBody, nextOrder, 56, C.CYAN)
-	UIKit.MakeLabel(fCard, string.format("PLAY WITH FRIENDS AURA: +%d%% Active (%d Friend(s) in Server - +10%% per friend up to +50%%!)", math.min(5, state.FriendCount or 0) * 10, state.FriendCount or 0), UDim2.new(0.96, 0, 0.76, 0), UDim2.new(0.02, 0, 0.12, 0), C.CYAN, {ZIndex = 13})
+	UIKit.MakeLabel(fCard, string.format("PLAY WITH FRIENDS AURA: +%d%% Active (%d Friend(s) in Server - +10%% per friend up to +50%%!)", math.min(5, state.FriendCount or 0) * 10, state.FriendCount or 0), UDim2.new(0.96, 0, 0.76, 0), UDim2.new(0.02, 0, 0.12, 0), C.CYAN, {Wrapped = true, ZIndex = 13})
 end
 
 function Panels.RenderShop(ctx: any)
@@ -282,7 +282,7 @@ function Panels.RenderShop(ctx: any)
 		local owned = state.OwnedPasses and state.OwnedPasses[passKey] == true
 		local row = UIKit.MakeRowCard(ctx.ModalBody, nextOrder, 66, owned and C.EMERALD or C.GOLD)
 		UIKit.MakeLabel(row, def.Name .. "  (Permanent Pass)", UDim2.new(0.68, 0, 0.44, 0), UDim2.new(0.02, 0, 0.08, 0), C.GOLD, {AlignLeft = true, ZIndex = 13})
-		UIKit.MakeLabel(row, def.Description, UDim2.new(0.68, 0, 0.40, 0), UDim2.new(0.02, 0, 0.54, 0), C.WHITE, {AlignLeft = true, Bold = false, ZIndex = 13})
+		UIKit.MakeLabel(row, def.Description, UDim2.new(0.68, 0, 0.40, 0), UDim2.new(0.02, 0, 0.54, 0), C.WHITE, {AlignLeft = true, Bold = false, Wrapped = true, ZIndex = 13})
 
 		local b = UIKit.MakeButton(row, owned and "OWNED" or (def.PriceRobux .. " R$"), UDim2.new(0.24, 0, 0.66, 0), UDim2.new(0.74, 0, 0.17, 0), owned and C.EMERALD or C.GOLD, C.PURE_WHITE, nil, 13)
 		if not owned then
@@ -297,7 +297,7 @@ function Panels.RenderShop(ctx: any)
 		if not def or (def.IsRandomItem and state.PolicyRestrictedRandom) then continue end
 		local row = UIKit.MakeRowCard(ctx.ModalBody, nextOrder, 66, C.MAGENTA)
 		UIKit.MakeLabel(row, def.Name .. "  (Instant Boost)", UDim2.new(0.68, 0, 0.44, 0), UDim2.new(0.02, 0, 0.08, 0), C.MAGENTA, {AlignLeft = true, ZIndex = 13})
-		UIKit.MakeLabel(row, def.Description, UDim2.new(0.68, 0, 0.40, 0), UDim2.new(0.02, 0, 0.54, 0), C.WHITE, {AlignLeft = true, Bold = false, ZIndex = 13})
+		UIKit.MakeLabel(row, def.Description, UDim2.new(0.68, 0, 0.40, 0), UDim2.new(0.02, 0, 0.54, 0), C.WHITE, {AlignLeft = true, Bold = false, Wrapped = true, ZIndex = 13})
 
 		local b = UIKit.MakeButton(row, def.PriceRobux .. " R$", UDim2.new(0.24, 0, 0.66, 0), UDim2.new(0.74, 0, 0.17, 0), C.MAGENTA, C.PURE_WHITE, nil, 13)
 		b.MouseButton1Click:Connect(function()

@@ -35,6 +35,8 @@ export type LabelOpts = {
 	AlignLeft: boolean?,
 	ZIndex: number?,
 	Wrapped: boolean?,
+	MinTextSize: number?,
+	MaxTextSize: number?,
 }
 
 function UIKit.StyleCard(frame: GuiObject, strokeColor: Color3?, radius: number?)
@@ -61,6 +63,10 @@ function UIKit.MakeLabel(parent: Instance, text: string, size: UDim2, pos: UDim2
 	if o.AlignLeft then l.TextXAlignment = Enum.TextXAlignment.Left end
 	if o.Wrapped then l.TextWrapped = true end
 	if o.ZIndex then l.ZIndex = o.ZIndex end
+	local tc = Instance.new("UITextSizeConstraint")
+	tc.MinTextSize = o.MinTextSize or 8
+	tc.MaxTextSize = o.MaxTextSize or 28
+	tc.Parent = l
 	l.Parent = parent
 	return l
 end
@@ -79,14 +85,14 @@ function UIKit.MakeButton(parent: Instance, text: string, size: UDim2, pos: UDim
 	b.Parent = parent
 	UIKit.StyleCard(b, strokeColor or UIKit.Colors.OUTLINE, 12)
 	local tc = Instance.new("UITextSizeConstraint")
-	tc.MinTextSize = 6
-	tc.MaxTextSize = 17
+	tc.MinTextSize = 7
+	tc.MaxTextSize = 20
 	tc.Parent = b
 	local pad = Instance.new("UIPadding")
-	pad.PaddingLeft = UDim.new(0, 5)
-	pad.PaddingRight = UDim.new(0, 5)
-	pad.PaddingTop = UDim.new(0, 5)
-	pad.PaddingBottom = UDim.new(0, 5)
+	pad.PaddingLeft = UDim.new(0.05, 0)
+	pad.PaddingRight = UDim.new(0.05, 0)
+	pad.PaddingTop = UDim.new(0.06, 0)
+	pad.PaddingBottom = UDim.new(0.06, 0)
 	pad.Parent = b
 	return b
 end
