@@ -67,6 +67,7 @@ local isMuted = false
 local isNight = false
 local lastCashAt = 0
 local lastVfxSfxAt = 0
+local lastPlayedAt: {[string]: number} = {}
 
 local function getTargetVolume(cueName: string): number
 	if isMuted then
@@ -93,6 +94,15 @@ local function playCue(cueName: string)
 	local ap = playersByCue[cueName]
 	local spec = AudioConfig.Cues[cueName]
 	if not ap or not spec then return end
+
+	if not spec.Looping and spec.Cooldown and spec.Cooldown > 0 then
+		local now = os.clock()
+		local last = lastPlayedAt[cueName]
+		if last and (now - last) < spec.Cooldown then
+			return
+		end
+		lastPlayedAt[cueName] = now
+	end
 
 	if spec.PitchJitter and spec.PitchJitter > 0 then
 		ap.PlaybackSpeed = spec.PlaybackSpeed + (math.random() * 2 - 1) * spec.PitchJitter

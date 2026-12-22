@@ -1,29 +1,32 @@
 ## Current State
-- Pushed on GitHub: `origin/feat/pr-21-zone3-4-rebuild` (PR open against `main`; NOT merged yet, **Studio Cloud PlaceVersion `v68` / TeamCreate Saved**, PlaceId `117241834947833`)
-- **Active Architecture Spec**: [`docs/v2-tsunami-redesign.md`](v2-tsunami-redesign.md) — **v2.0「海啸发牌」重构定稿 (Steps 0, 1, 2 COMPLETED)**.
-- **Completed in Step 2 (this session, synced Disk ↔ Studio Edit DataModel & Cloud `v68`)**:
-  - **Pure Day/Night Lighting Ambiance**: removed `Workspace.World.SafeAvenue.NightLockdownWall` (+ `NightBanner`), legacy `GameConfig.GlobalEvents`, lockdown enforcement/kick-out loops, and `GrabRelicPrompt` lockdown check. Updated `DayDuration=180` / `NightDuration=90`. Rewrote `WorldCycleService.luau` to pure Tsunami Wave Director + smooth lighting ambiance (preserving `GlobalEventSync` payload for `ServerLuck2x` + `GoldBoostEndsAt` via new `RelicSpawnerService.GetMeteorBoostEndsAt()`). Added Studio-only `ProtoToggleNight` in `GameBootstrap.server.luau`.
-  - **Mobile HUD Text Polish & Legacy Banner Cleanup**: removed dead hidden `centerPill`/`meteorPill`/`refreshTopCenterBanner` from `HUDController.client.luau`; updated `UIKit.MakeButton` (`MinTextSize=6`, left/right pad `5px`); widened `audioMuteBtn` (`58px`) & `leftRail` (`138px`); shortened tuner button to `BOUNTY +$ / DRONES`; surfaced `2x LUCK` / `GOLD BOOST!` tags directly on `TsunamiWavePill` idle subtext.
-- **Completed in Step 1 (commits `84404bf` + `838d943`, Cloud `v67`)**:
-  - **1600-stud 6-Zone Ascending Neon Staircase**: symmetric `TerrainDeck`, 6 colorful zones (`ZonePartsTotal=403`), `ZoneThresholds` (`floorY+30`), `6` `100+` stud landmarks (`Persistent`), **Zone 6 `Zone6GiantHoloEgg` (`Y=205`, hollow hoops + gold beam, live rotation)**, `10` forgiving shelters (`+3.5` XZ / `+4.0` Y-up), `68–70` live eggs, `7` NPC hazards; retired whitebox, portal gate, and **Zone 6 `ReturnChute`**; applied **Option 2 Stun Baton balance** (`Z >= -180` safe line, shelter stun immunity, max 1 dropped relic on wild hit).
-  - **Low-End Mobile**: reverted `SLIM` → `Automatic`, added responsive `HudRoot` + `UIScale`.
-- **Previous Baseline (Step 0, commit `eee47d3`, Cloud `v53`)**: 600-stud whitebox prototype + original `NEON BOUNTY`.
+- Branch: `feat/pr-22-polish` (rebased onto `origin/main` `666dcec` after PR #21 merged into `main`; PR #22 targets `main`). **Studio Cloud PlaceVersion `v73` / TeamCreate Saved**, PlaceId `117241834947833`.
+- **Active Architecture Spec**: [`docs/v2-tsunami-redesign.md`](v2-tsunami-redesign.md) — **v2.0「海啸发牌」重构定稿 (Steps 0, 1, 2 + PR #22 Visual/0–30s Polish COMPLETED)**.
+- **Completed in PR #22 (commits `dd2ded0` + `9a49afd`, rebased from `9c1c5d0` + `4ef985d` onto `origin/main` `666dcec`; synced Disk ↔ Studio Edit DataModel & Cloud `v72`→`v73`)**:
+  - **6 Zone Landmarks & 10 Safe Shelters Polish (`Workspace.World` `PR22_Polish`, v72→v73)**:
+    - Added **160/160** decorative parts (`Anchored=true, CanCollide=false, CanQuery=false, CanTouch=false, CastShadow=false`), **4/4** `Shadows=false` `SurfaceLight`s (`Shelter_Z1_A, Z1_B, Z3_A, Z6_A`), `castShadow=-11` net (`SafeAvenue` flat strips + Zone 6 decor cleanup).
+    - Seated Z1 `SunVane_1..4`, Z4 `PrismShard_1..4` + 8-point lotus collar, and Z5 `AnchorFinN/S` buttresses with zero floating gaps; upgraded Z6 Singularity Crown Portal framing around `Zone6GiantHoloEgg`.
+    - Unified lime-emerald `SAFE_NEON` (`RGB(82,255,76)`) across all 10 shelters (high contrast vs cyan floors/pillars & Aqua/Void/Gold waves); trimmed fascia `<= canopyTop - 0.14`; lifted all 10 `ShelterSign.StudsOffset` `4.50→5.60`.
+    - Relocated `CentralAbyssPlaza.GlobalLeaderboardBoard` `(0,6.5,15) → (16.8,6.5,15)` yaw `-50°` (all 6 `LB_RAY` checks `CLEAR`, `DataProfileService.luau:617` lookup intact); removed dead `SoundService.GameAudio.StealBGM` (`0` refs in `src/`, `18` AudioPlayers remain).
+  - **0–30s Onboarding, Guide Beam, Wave VFX & Bounty Tag Clearance**:
+    - `VFXAndGuideController.client.luau`: refined `Onboarding3DBeam` + reused `OnboardingGuideRing` (smooth lerp, proximity fade, `Active`-wave shelter priority using `workspace:GetServerTimeNow()`), `TsunamiEdgeGlow` border pulse/shelter green, `ImpactBanner` `UIScale` punch, harmonic shake + `FOV` tweens, `DrownKO` 4.0s failsafe, precomputed tables & capped pools (zero per-frame allocs).
+    - `BountyService.luau`: `BountyPriceTag` `Size` `9.6×2.5→6.6×1.7`, `StudsOffset` `7.8→4.55`, `MaxDistance` `360→260` (clears `TsunamiWavePill` cleanly with zero overlap).
+  - **Audio Mix, Cooldowns & First-Grab SFX**:
+    - `AudioConfig.luau`: rebalanced all 18 cues (peak `0.68`, exact `18` `rbxassetid://` preserved, zero invented IDs), added optional `Cooldown` + `PitchJitter` tuning, mapped `OverdriveBoost → UpgradeBought`.
+    - `AudioController.client.luau`: enforced per-cue `spec.Cooldown` (non-looping cues; `DayBGM` & existing throttles preserved).
+    - `CarryAndHatchService.luau`: emits zero-arg `FireVFX(player, "GrappleZip")` on Common/Rare/Epic/Legendary relic grabs (reuses `SwishAction` `vol=0.46`, zero stray VFX parts).
+- **Previous Baseline — Step 2 (`7eb88ae`, Cloud `v68`) / Step 1 (`84404bf` + `838d943`, Cloud `v67`) / Step 0 (`eee47d3`, Cloud `v53`)**:
+  - Pure Day/Night lighting ambiance (`NightLockdownWall`/`ReturnChute` removed), 1600-stud 6-zone ascending neon staircase, 10 forgiving shelters, `Zone6GiantHoloEgg`, responsive mobile HUD, `Neon Bounty`.
 - **Verified by**:
-  - `rojo build default.project.json -o _verify.rbxl` (`ROJO_EXIT=0`), `worldNightHits=0`, `StudioLockOrConfigHits=0`, `DISK_CHUTE_HITS=0`, `StudioChuteHits=0`, `FORWARD_REFS=0`, `--!native` intact on `BaseIncomeService`, `PvEGuardService`, `BlackMarketService`, `GetSummary()` intact, `GP=6, DP=4` (`SummonMeteor` removed).
-  - Step 2 Playtest regression (`0` Lua errors, `0` warnings):
-    - Pure Day/Night: `wallExists=false`, `beforeZ=-1465.0 -> nightZ=-1465.0` (no kick-out!), `dayClock=14.00 -> nightClock=19.18 -> dawnClock=15.07`.
-    - Void Wave (clear of boss at `(45,45,-1398)`): `gotHit=true(Void/HeavySlam)`, `washDelta=+226.4` stud, `hp=100`.
-    - Gold Meteor Wave (at `(45,45,-1398)`): `gotHit=true(Gold/DrownKO)`, `sawBoost=true` (`GOLD BOOST!` shown on `TsunamiWavePill`), safe respawn at Base `(-27.0, 3.0, 42.0)`, `relics=70`.
-    - `SingularityOverlordBoss` live `BossShockwave`/`HazardHit` verified in Zone 6.
-    - Economy/Shield/Bounty: `base=6 shield=false->true`; `bounty=0->6000(card=true, launder=true)->0(card=false)`; `LogEconomyEvent` fired.
-    - Low-end `Samsung Galaxy A06` (`800×360`, `Step2_LowEnd_GalaxyA06_HUD_Fixed`): `SFX`, all 7 left nav labels (`UPGRADES..ROBUX SHOP`), all 6 `STUDIO WAVE TUNER` labels (`AQUA 48, VOID 74, GOLD 102, SPD: REAL, Z6 SUMMIT, BOUNTY +$ / DRONES`), top wave pill, and bottom hotbar ALL crisp & untruncated; unobstructed Zone 1–6 sightline. (Step 1 benchmark: `avgMs=16.76, medianMs=16.56, p95Ms=22.54, fps=59.7`.)
-  - Cloud save: `save_place` → **TeamCreate `v68`**.
-- **Key files**: `GameConfig.luau`, `TsunamiConfig.luau`, `AudioConfig.luau`, `RelicSpawnerService.luau`, `PvEGuardService.luau`, `WorldCycleService.luau`, `BountyService.luau`, `CarryAndHatchService.luau`, `MovementAuthorityService.luau`, `RaidAndGadgetService.luau`, `GameBootstrap.server.luau`, `VFXAndGuideController.client.luau`, `HUD/UIKit.luau`, `HUDController.client.luau`.
+  - `rojo build default.project.json -o _verify.rbxl` (`ROJO_EXIT=0`, `VERIFY_SIZE=166277`, deleted); byte-exact DJB2 LF-normalized sync verified across all 5 modified scripts (`AudioConfig`, `AudioController`, `VFXAndGuideController`, `BountyService`, `CarryAndHatchService`).
+  - Redlines intact: `--!native` line 1 on `BaseIncomeService`, `PvEGuardService`, `BlackMarketService`; `PvEGuardService.GetSummary()` intact; `GameConfig` `GP=6, DP=4` (`SummonMeteor` removed); `TsunamiConfig.Shelters` `mismatches=0`; sightline rays `X=-25,0,+25` CLEAR to `CrownBase`.
+  - Playtest regression (`v73`, `ViewportSize=1332.8×548`, **`0` Lua errors / `0` warnings**): **`56.5 FPS`** (`avgMs=17.71, medianMs=17.62, p95Ms=21.08`; `v72` measured `59.6 FPS`), `GameAudio=18` (`StealBGM` gone, `DayBGM` playing), zero-arg `GrappleZip` (`sawPlaying=true, maxTimePos=0.086, workspaceDelta=0`), live `BountyPriceTag` (`$2.00K BOUNTY`) + `AQUA` wave (`0` overlap), live `Void` shelter cover & `Onboarding3DBeam` verified.
+  - Cloud save: `save_place` → **TeamCreate `v73`**.
+- **Key files**: `GameConfig.luau`, `TsunamiConfig.luau`, `AudioConfig.luau`, `AudioController.client.luau`, `VFXAndGuideController.client.luau`, `BountyService.luau`, `CarryAndHatchService.luau`, `RelicSpawnerService.luau`, `PvEGuardService.luau`, `WorldCycleService.luau`, `MovementAuthorityService.luau`, `RaidAndGadgetService.luau`, `GameBootstrap.server.luau`, `HUD/UIKit.luau`, `HUDController.client.luau`.
 
 ## Next Step
-- **v2.0 Tsunami-Dealer Redesign (Steps 0, 1, 2) is COMPLETE & saved to Cloud `v68`!**
-- Ready for:
-  1. User manual multiplayer / end-to-end playtest in Roblox Studio (or publish test build).
-  2. Push `feat/pr-21-zone3-4-rebuild` to GitHub & open PR into `main` when approved by user.
-  3. Optional follow-ups: visual polish/art pass on landmarks, shelters, audio SFX tuning, or live player retention balancing.
+- **PR #22 (`feat/pr-22-polish`) is COMPLETE & saved to Cloud `v73` — ready for PR submission / PR #23!**
+- Open items before/after next PR:
+  1. Review & merge PR #22 (`feat/pr-22-polish` → `main`) once approved by user (PR #21 is already merged into `main` at `666dcec`).
+  2. Minor optional follow-ups (PR #23): dedicated `RelicPickup` `VFXToCue` key instead of zero-arg `GrappleZip`; optional `FrontierPylon_0` / `RebirthPortal` framing polish for `FallbackSpawn`; optional low-angle (`y=10`) `ShelterSign` offset tweak if needed.
+  3. Recommended: user manual Galaxy A06 / multiplayer end-to-end playtest before publishing live build.
 - **Must NOT touch**: `--!native` headers (`BaseIncomeService`, `PvEGuardService`, `BlackMarketService`), `PvEGuardService.GetSummary()`, `GameConfig.GamePasses` (6) / `GameConfig.DevProducts` (4: `SaveMyLoot`, `ShieldExtend`, `ServerLuck2x`, `ShieldBreaker`; keep `SummonMeteor` removed).

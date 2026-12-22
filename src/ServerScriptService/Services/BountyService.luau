@@ -204,9 +204,9 @@ local function updateCharacterBountyVisuals(player: Player, rec: BountyRecord)
 
 	local bb = Instance.new("BillboardGui")
 	bb.Name = "BountyPriceTag"
-	bb.Size = UDim2.new(9.6, 0, 2.5, 0)
-	bb.StudsOffset = Vector3.new(0, 7.8, 0)
-	bb.MaxDistance = 360
+	bb.Size = UDim2.new(6.6, 0, 1.7, 0)
+	bb.StudsOffset = Vector3.new(0, 4.55, 0)
+	bb.MaxDistance = 260
 	bb.AlwaysOnTop = false
 	bb.Adornee = root
 	bb.Parent = folder
@@ -215,11 +215,12 @@ local function updateCharacterBountyVisuals(player: Player, rec: BountyRecord)
 	bg.Size = UDim2.fromScale(1, 1)
 	bg.BackgroundColor3 = Color3.fromRGB(12, 16, 30)
 	bg.BackgroundTransparency = 0.12
+	bg.BorderSizePixel = 0
 	bg.Parent = bb
 	Instance.new("UICorner", bg).CornerRadius = UDim.new(0.24, 0)
 	local st = Instance.new("UIStroke", bg)
 	st.Color = tier.Color
-	st.Thickness = 2.6
+	st.Thickness = 2.0
 
 	local t1 = Instance.new("TextLabel")
 	t1.Size = UDim2.fromScale(0.94, 0.54)
