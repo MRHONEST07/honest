@@ -15,9 +15,9 @@ local FormatUtil = require(RS.Shared.FormatUtil)
 local DataProfileService = require(script.Parent.DataProfileService)
 local BaseService = require(script.Parent.BaseService)
 local CarryAndHatchService = require(script.Parent.CarryAndHatchService)
-local ShieldAndRaidService = require(script.Parent.ShieldAndRaidService)
+local RaidAndGadgetService = require(script.Parent.RaidAndGadgetService)
 local RelicSpawnerService = require(script.Parent.RelicSpawnerService)
-local GlobalEventService = require(script.Parent.GlobalEventService)
+local WorldCycleService = require(script.Parent.WorldCycleService)
 local Analytics = require(SSS:WaitForChild("Analytics"))
 
 local MonetizationAndRewardsService = {}
@@ -74,20 +74,16 @@ local function fulfillDevProduct(player: Player, productKey: string): boolean
 		return true
 
 	elseif productKey == "ShieldExtend" then
-		return ShieldAndRaidService.ActivateShield(player, 180)
+		return RaidAndGadgetService.ActivateShield(player, 180)
 
 	elseif productKey == "ServerLuck2x" then
 		RelicSpawnerService.SetServerLuck(2.0, 900)
-		GlobalEventService.BroadcastState()
+		WorldCycleService.BroadcastEventState()
 		DataProfileService.Broadcast("THANK YOU " .. player.DisplayName .. "! SERVER 2x LUCK ACTIVE FOR 15 MINUTES!", "Secret", 6)
 		return true
 
-	elseif productKey == "SummonMeteor" then
-		GlobalEventService.TriggerEvent("MeteorSecret", player.DisplayName)
-		return true
-
 	elseif productKey == "ShieldBreaker" then
-		return ShieldAndRaidService.BreakNearestRivalShield(player)
+		return RaidAndGadgetService.BreakNearestRivalShield(player)
 	end
 	return false
 end
@@ -221,8 +217,7 @@ function MonetizationAndRewardsService.HandleSpinWheel(player: Player)
 
 	applyRewardPayload(player, prof, won, "SpinWheel")
 
-	local vfx = RS.Remotes:FindFirstChild("VFXEvent") :: RemoteEvent?
-	if vfx then vfx:FireClient(player, "SpinResult", won.Label) end
+	DataProfileService.FireVFX(player, "SpinResult", won.Label)
 	DataProfileService.Notify(player, "SPIN WHEEL WIN: " .. won.Label .. "!", "Success", 4.5)
 	DataProfileService.SyncClient(player)
 end

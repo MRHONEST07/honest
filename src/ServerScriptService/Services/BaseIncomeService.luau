@@ -37,19 +37,12 @@ local function collectSlot(player: Player, base: Model, slotIndex: number, silen
 		if bankLbl then bankLbl.Text = "$0" end
 	end
 
-	local fc = RS.Remotes:FindFirstChild("FloatingCash") :: RemoteEvent?
-	if fc and pad then
-		fc:FireClient(player, pad.Position + Vector3.new(0, 2.5, 0), "+" .. FormatUtil.Cash(amount))
+	if pad then
+		DataProfileService.FireFloatingCash(player, pad.Position + Vector3.new(0, 2.5, 0), "+" .. FormatUtil.Cash(amount))
 	end
 
 	Analytics.LogSource(player, "Coins", amount, prof.Coins, Enum.AnalyticsEconomyTransactionType.Gameplay.Name, "PedestalCollect")
-
-	if prof.OnboardingStep < 5 then
-		prof.OnboardingStep = 5
-		Analytics.LogOnboardingStep(player, 5)
-		local ob = RS.Remotes:FindFirstChild("OnboardingSync") :: RemoteEvent?
-		if ob then ob:FireClient(player, 5, BaseService.GetPlayerBaseIndex(player)) end
-	end
+	DataProfileService.AdvanceOnboarding(player, 5)
 
 	DataProfileService.SyncClient(player)
 end

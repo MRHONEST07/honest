@@ -20,16 +20,6 @@ function FormatUtil.Cash(n: number): string
 	return string.format("$%.2f%s", scaled, SUFFIXES[tier])
 end
 
-function FormatUtil.Number(n: number): string
-	local abs = math.abs(n)
-	if abs < 1000 then
-		return tostring(math.floor(n + 0.5))
-	end
-	local tier = math.min(#SUFFIXES, math.floor(math.log10(abs) / 3) + 1)
-	local scaled = n / (1000 ^ (tier - 1))
-	return string.format("%.1f%s", scaled, SUFFIXES[tier])
-end
-
 function FormatUtil.Time(seconds: number): string
 	local s = math.max(0, math.floor(seconds + 0.5))
 	local m = math.floor(s / 60)

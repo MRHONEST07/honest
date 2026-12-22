@@ -19,7 +19,7 @@ local function ensureRemotes()
 	local eventNames = {
 		"StateSync", "Notify", "VFXEvent", "FloatingCash", "OnboardingSync",
 		"MarketSync", "GlobalEventSync", "SaveLootPrompt", "UseGadget",
-		"ActionRequest", "ShopAction", "DayNightSync",
+		"ActionRequest", "ShopAction", "DayNightSync", "TsunamiSync", "BountySync",
 	}
 	for _, name in eventNames do
 		if not remotes:FindFirstChild(name) then
@@ -84,37 +84,33 @@ local Services = SSS:WaitForChild("Services")
 local DataProfileService = require(Services:WaitForChild("DataProfileService"))
 local MovementAuthorityService = require(Services:WaitForChild("MovementAuthorityService"))
 local BaseService = require(Services:WaitForChild("BaseService"))
+local BountyService = require(Services:WaitForChild("BountyService"))
 local RelicSpawnerService = require(Services:WaitForChild("RelicSpawnerService"))
 local CarryAndHatchService = require(Services:WaitForChild("CarryAndHatchService"))
 local BaseIncomeService = require(Services:WaitForChild("BaseIncomeService"))
-local UpgradeShopService = require(Services:WaitForChild("UpgradeShopService"))
 local PvEGuardService = require(Services:WaitForChild("PvEGuardService"))
-local ShieldAndRaidService = require(Services:WaitForChild("ShieldAndRaidService"))
-local GadgetService = require(Services:WaitForChild("GadgetService"))
+local RaidAndGadgetService = require(Services:WaitForChild("RaidAndGadgetService"))
 local BlackMarketService = require(Services:WaitForChild("BlackMarketService"))
 local ProgressionService = require(Services:WaitForChild("ProgressionService"))
-local GlobalEventService = require(Services:WaitForChild("GlobalEventService"))
+local WorldCycleService = require(Services:WaitForChild("WorldCycleService"))
 local MonetizationAndRewardsService = require(Services:WaitForChild("MonetizationAndRewardsService"))
-local TreadmillService = require(Services:WaitForChild("TreadmillService"))
-local DayNightService = require(Services:WaitForChild("DayNightService"))
+local TsunamiConfig = require(RS:WaitForChild("Config"):WaitForChild("TsunamiConfig"))
+local UpgradeConfig = require(RS:WaitForChild("Config"):WaitForChild("UpgradeConfig"))
 local Analytics = require(SSS:WaitForChild("Analytics"))
 
--- Start all services in clean dependency order
+-- Start all 12 services in clean dependency order
 DataProfileService.Start()
 MovementAuthorityService.Start()
 BaseService.Start()
+BountyService.Start()
 RelicSpawnerService.Start()
 CarryAndHatchService.Start()
 BaseIncomeService.Start()
-UpgradeShopService.Start()
-TreadmillService.Start()
 PvEGuardService.Start()
-ShieldAndRaidService.Start()
-GadgetService.Start()
+RaidAndGadgetService.Start()
 BlackMarketService.Start()
 ProgressionService.Start()
-GlobalEventService.Start()
-DayNightService.Start()
+WorldCycleService.Start()
 MonetizationAndRewardsService.Start()
 
 local SHOP_DEBOUNCE_SECONDS = 0.15
@@ -135,7 +131,7 @@ end
 -- Central Shop & Progression RemoteEvent Router
 local shopHandlers: {[string]: (Player, any, any) -> ()} = {
 	BuyUpgrade = function(p, a1)
-		if isValidShortString(a1) then UpgradeShopService.HandleBuyUpgrade(p, a1) end
+		if isValidShortString(a1) then ProgressionService.HandleBuyUpgrade(p, a1) end
 	end,
 	InstantSell = function(p, a1)
 		if isValidShortString(a1) then BlackMarketService.HandleInstantSell(p, a1) end
@@ -171,30 +167,85 @@ shopRe.OnServerEvent:Connect(function(player: Player, action: any, arg1: any, ar
 	fn(player, arg1, arg2)
 end)
 
+local actionHandlers: {[string]: (Player) -> ()} = {
+	ClaimDaily = MonetizationAndRewardsService.HandleClaimDaily,
+	SpinWheel = MonetizationAndRewardsService.HandleSpinWheel,
+	TeleportHome = function(player: Player)
+		if #CarryAndHatchService.GetCarried(player) > 0 then
+			DataProfileService.Notify(player, "Run back to your Base while carrying relics!", "Info", 3)
+		else
+			BaseService.TeleportToOwnBase(player)
+		end
+	end,
+	DropRelic = function(player: Player)
+		CarryAndHatchService.DropCarriedRelics(player, "Dropped", false)
+	end,
+	LockShield = RaidAndGadgetService.HandleQuickLockShield,
+	LaunderBounty = function(player: Player)
+		BountyService.HandleLaunderRequest(player)
+	end,
+}
+
 local actionRe = RS.Remotes:WaitForChild("ActionRequest") :: RemoteEvent
-actionRe.OnServerEvent:Connect(function(player: Player, action: any)
+actionRe.OnServerEvent:Connect(function(player: Player, action: any, payload: any)
 	if typeof(action) ~= "string" then return end
-	if action ~= "ClaimDaily" and action ~= "SpinWheel" and action ~= "TeleportHome" then
+	-- Movement toggles bypass debounce so hold/release never gets dropped
+	if action == "SetSprint" then
+		MovementAuthorityService.SetSprint(player, payload == true)
+		return
+	elseif action == "SetJetpack" then
+		MovementAuthorityService.SetJetpack(player, payload == true)
+		return
+	elseif action == "ProtoTriggerWave" then
+		if RunService:IsStudio() and typeof(payload) == "string" and TsunamiConfig.Tiers[payload] then
+			WorldCycleService.ForceTriggerTsunami(payload)
+		end
+		return
+	elseif action == "ProtoSetSpeed" then
+		if RunService:IsStudio() then
+			if payload == nil then
+				MovementAuthorityService.SetPrototypeSpeedOverride(player, nil)
+				local speed = MovementAuthorityService.ComputeAuthorizedSpeed(player)
+				DataProfileService.Notify(player, string.format("Studio Speed: REAL (WalkSpeed %.1f)", speed), "Info", 2.5)
+			elseif isFiniteNumber(payload) then
+				local lv = math.clamp(math.floor(payload), 0, 40)
+				MovementAuthorityService.SetPrototypeSpeedOverride(player, lv)
+				local sprintSpd = UpgradeConfig.GetBaseWalkSpeed(lv, true)
+				DataProfileService.Notify(player, string.format("Studio Speed: Lv.%d (Sprint %.1f stud/s)", lv, sprintSpd), "Info", 2.5)
+			end
+		end
+		return
+	elseif action == "ProtoTpZone6" then
+		if RunService:IsStudio() then
+			local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+			if root then
+				local dest = Vector3.new(45, 46, -1465)
+				MovementAuthorityService.AllowTeleport(player, dest)
+				root.CFrame = CFrame.lookAt(dest, Vector3.new(0, 46, -1545))
+				root.AssemblyLinearVelocity = Vector3.zero
+				DataProfileService.Notify(player, "Teleported to Zone 6 Summit!", "Info", 3.0)
+			end
+		end
+		return
+	elseif action == "ProtoBumpBounty" then
+		if RunService:IsStudio() then
+			BountyService.StudioCycleBounty(player)
+		end
+		return
+	elseif action == "ProtoToggleNight" then
+		if RunService:IsStudio() then
+			WorldCycleService.SetNight(not WorldCycleService.IsNight())
+		end
 		return
 	end
+	local fn = actionHandlers[action]
+	if not fn then return end
 	local now = os.clock()
 	if (now - (lastActionRequestAt[player.UserId] or 0)) < ACTION_DEBOUNCE_SECONDS then
 		return
 	end
 	lastActionRequestAt[player.UserId] = now
-
-	if action == "ClaimDaily" then
-		MonetizationAndRewardsService.HandleClaimDaily(player)
-	elseif action == "SpinWheel" then
-		MonetizationAndRewardsService.HandleSpinWheel(player)
-	elseif action == "TeleportHome" then
-		local carried = CarryAndHatchService.GetCarried(player)
-		if #carried > 0 then
-			DataProfileService.Notify(player, "Run back to your Base while carrying relics!", "Info", 3)
-		else
-			BaseService.TeleportToOwnBase(player)
-		end
-	end
+	fn(player)
 end)
 
 -- Player Join Lifecycle (Respecting Player.Presence best practice!)
@@ -213,7 +264,10 @@ local function onPlayerReady(player: Player)
 		local function handleDeathAndRespawn()
 			if respawned then return end
 			respawned = true
-			CarryAndHatchService.DropCarriedRelics(player, "Died", true)
+			if char:GetAttribute("TsunamiDrownKO") ~= true then
+				CarryAndHatchService.DropCarriedRelics(player, "Died", true)
+			end
+			BountyService.ClearOnKO(player, "Eliminated")
 			task.delay(2.0, function()
 				if player.Parent then
 					spawnPlayerInstant(player)
@@ -297,4 +351,4 @@ Players.PlayerRemoving:Connect(function(player: Player)
 	task.defer(DataProfileService.RefreshAllFriendCounts)
 end)
 
-print("[AbyssSteal] Server Bootstrap Online - All 16 Services Active!")
+print("[AbyssSteal] Server Bootstrap Online - All 12 Services Active!")

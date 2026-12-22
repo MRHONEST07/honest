@@ -8,12 +8,13 @@ local TweenService = game:GetService("TweenService")
 
 local GameConfig = require(RS:WaitForChild("Config"):WaitForChild("GameConfig"))
 local UpgradeConfig = require(RS.Config:WaitForChild("UpgradeConfig"))
+local TsunamiConfig = require(RS.Config:WaitForChild("TsunamiConfig"))
+local BountyConfig = require(RS.Config:WaitForChild("BountyConfig"))
 local FormatUtil = require(RS:WaitForChild("Shared"):WaitForChild("FormatUtil"))
 
 local HUDFolder = script.Parent:WaitForChild("HUD")
 local UIKit = require(HUDFolder:WaitForChild("UIKit"))
-local MarketForgePanels = require(HUDFolder:WaitForChild("MarketForgePanels"))
-local ProgressionShopPanels = require(HUDFolder:WaitForChild("ProgressionShopPanels"))
+local Panels = require(HUDFolder:WaitForChild("Panels"))
 
 local C = UIKit.Colors
 local player = Players.LocalPlayer
@@ -24,6 +25,8 @@ local Notify = Remotes:WaitForChild("Notify") :: RemoteEvent
 local MarketSync = Remotes:WaitForChild("MarketSync") :: RemoteEvent
 local GlobalEventSync = Remotes:WaitForChild("GlobalEventSync") :: RemoteEvent
 local DayNightSync = Remotes:WaitForChild("DayNightSync") :: RemoteEvent
+local TsunamiSync = Remotes:WaitForChild("TsunamiSync") :: RemoteEvent
+local BountySync = Remotes:WaitForChild("BountySync") :: RemoteEvent
 local SaveLootPrompt = Remotes:WaitForChild("SaveLootPrompt") :: RemoteEvent
 local ShopAction = Remotes:WaitForChild("ShopAction") :: RemoteEvent
 local ActionRequest = Remotes:WaitForChild("ActionRequest") :: RemoteEvent
@@ -31,13 +34,7 @@ local UseGadget = Remotes:WaitForChild("UseGadget") :: RemoteEvent
 local GetInitialState = Remotes:WaitForChild("GetInitialState") :: RemoteFunction
 local GetMarketSnapshot = Remotes:WaitForChild("GetMarketSnapshot") :: RemoteFunction
 
-local existingBus = player:FindFirstChild("ClientBus")
-if not existingBus then
-	existingBus = Instance.new("BindableEvent")
-	existingBus.Name = "ClientBus"
-	existingBus.Parent = player
-end
-local clientBus = existingBus :: BindableEvent
+local clientBus = UIKit.GetClientBus()
 
 local state: any = {
 	Coins = 0, IncomePerSec = 0, RebirthLevel = 0,
@@ -48,8 +45,11 @@ local state: any = {
 	ShieldRemaining = 0, NewbieRemaining = 300, PolicyRestrictedRandom = false, IsStudio = false,
 }
 local marketState: any = {HotList = {}, RefreshAt = 0, RefreshRemaining = 900}
-local eventState: any = {ActiveId = nil, ActiveName = nil, EndsAt = 0, NextEventAt = 0, ServerLuck = 1}
-local dayNightState: any = {IsNight = false, DayNumber = 1, Remaining = 240}
+local eventState: any = {ServerLuck = 1, GoldBoostEndsAt = 0}
+local dayNightState: any = {IsNight = false, DayNumber = 1, Remaining = 180}
+local tsunamiState: any = nil
+local bountyState: any = {Bounty = 0, Tag = "", StreetCut = 0, LaunderPayout = 0, CloakJammed = false, ActiveDrones = 0, IsTopTarget = false}
+local lastTsunamiHudUpdate = 0
 local preferredInputMode = "Keyboard"
 local activePanelName: string? = nil
 local activeUpgradeCategory = "Mobility"
@@ -65,6 +65,39 @@ gui.ResetOnSpawn = false
 gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 gui.Parent = playerGui
 
+local hudRoot = Instance.new("Frame")
+hudRoot.Name = "HudRoot"
+hudRoot.BackgroundTransparency = 1
+hudRoot.BorderSizePixel = 0
+hudRoot.Size = UDim2.fromScale(1, 1)
+hudRoot.Parent = gui
+
+local hudScale = Instance.new("UIScale")
+hudScale.Name = "ResponsiveScale"
+hudScale.Scale = 1
+hudScale.Parent = hudRoot
+
+local function updateHudScale()
+	local cam = workspace.CurrentCamera
+	if not cam then return end
+	local vp = cam.ViewportSize
+	if vp.X <= 1 or vp.Y <= 1 then return end
+	local s = math.clamp(math.min(vp.X / 1280, vp.Y / 720), 0.46, 1.0)
+	hudScale.Scale = s
+	hudRoot.Size = UDim2.fromScale(1 / s, 1 / s)
+end
+local vpConn: RBXScriptConnection? = nil
+local function bindViewportScale()
+	if vpConn then vpConn:Disconnect(); vpConn = nil end
+	local cam = workspace.CurrentCamera
+	if cam then
+		vpConn = cam:GetPropertyChangedSignal("ViewportSize"):Connect(updateHudScale)
+		updateHudScale()
+	end
+end
+workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(bindViewportScale)
+bindViewportScale()
+
 -- ============================================================
 -- 1. TOP HUD BAR & SHIELD PILL
 -- ============================================================
@@ -73,7 +106,7 @@ topBar.Name = "TopBar"
 topBar.Size = UDim2.new(0.96, 0, 0, 56)
 topBar.Position = UDim2.new(0.02, 0, 0, 10)
 topBar.BackgroundTransparency = 1
-topBar.Parent = gui
+topBar.Parent = hudRoot
 
 local currencyPill = Instance.new("Frame")
 currencyPill.Size = UDim2.new(0, 290, 1, 0)
@@ -86,25 +119,13 @@ local cashLbl = UIKit.MakeLabel(currencyPill, "$0", UDim2.new(0.58, 0, 0.56, 0),
 local incomeLbl = UIKit.MakeLabel(currencyPill, "+$0/s", UDim2.new(0.58, 0, 0.36, 0), UDim2.new(0.04, 0, 0.60, 0), C.CYAN, {AlignLeft = true, Bold = false})
 local friendLbl = UIKit.MakeLabel(currencyPill, "SPD 0 | R0", UDim2.new(0.36, 0, 0.54, 0), UDim2.new(0.62, 0, 0.22, 0), C.GOLD)
 
-local centerPill = Instance.new("Frame")
-centerPill.AnchorPoint = Vector2.new(0.5, 0)
-centerPill.Size = UDim2.new(0, 336, 1, 0)
-centerPill.Position = UDim2.new(0.5, 0, 0, 0)
-centerPill.BackgroundColor3 = C.DARK_BG
-centerPill.BackgroundTransparency = 0.04
-centerPill.Parent = topBar
-UIKit.StyleCard(centerPill, C.OUTLINE, 16)
-
-local eventTitleLbl = UIKit.MakeLabel(centerPill, "NEXT EVENT: 4:00", UDim2.new(0.94, 0, 0.52, 0), UDim2.new(0.03, 0, 0.05, 0), C.GOLD)
-local guideSubLbl = UIKit.MakeLabel(centerPill, "GRAB YOUR FIRST EGG & OUTRUN ROOKIE GUARDS!", UDim2.new(0.94, 0, 0.38, 0), UDim2.new(0.03, 0, 0.57, 0), C.CYAN, {Bold = false})
-
 local rightPill = Instance.new("Frame")
 rightPill.Name = "ShieldStatusPill"
 rightPill.Size = UDim2.new(0, 295, 0, 38)
 rightPill.Position = UDim2.new(0.02, 0, 0, 72)
 rightPill.BackgroundColor3 = C.DARK_BG
 rightPill.BackgroundTransparency = 0.04
-rightPill.Parent = gui
+rightPill.Parent = hudRoot
 UIKit.StyleCard(rightPill, C.OUTLINE, 14)
 
 local shieldStatusLbl = UIKit.MakeLabel(rightPill, "NEWBIE SHIELD: 5:00", UDim2.new(0.66, 0, 0.78, 0), UDim2.new(0.04, 0, 0.11, 0), C.CYAN, {AlignLeft = true})
@@ -114,21 +135,135 @@ homeBtn.MouseButton1Click:Connect(function()
 	ActionRequest:FireServer("TeleportHome")
 end)
 
-local audioMuteBtn = UIKit.MakeButton(gui, "SFX", UDim2.new(0, 52, 0, 38), UDim2.new(0.02, 303, 0, 72), C.DARK_BG, C.EMERALD, C.OUTLINE)
+local audioMuteBtn = UIKit.MakeButton(hudRoot, "SFX", UDim2.new(0, 58, 0, 38), UDim2.new(0.02, 303, 0, 72), C.DARK_BG, C.EMERALD, C.OUTLINE)
 audioMuteBtn.Name = "AudioMuteBtn"
 audioMuteBtn.MouseButton1Click:Connect(function()
 	clientBus:Fire("ToggleMute")
 end)
+
+-- Formal 1600-stud Tsunami-Dealer HUD (always active at top-center!)
+local tsunamiPill = Instance.new("Frame")
+tsunamiPill.Name = "TsunamiWavePill"
+tsunamiPill.AnchorPoint = Vector2.new(0.5, 0)
+tsunamiPill.Size = UDim2.new(0, 380, 0, 56)
+tsunamiPill.Position = UDim2.new(0.5, 0, 0, 10)
+tsunamiPill.BackgroundColor3 = C.DARK_BG
+tsunamiPill.BackgroundTransparency = 0.04
+tsunamiPill.Visible = true
+tsunamiPill.Parent = hudRoot
+local tsunamiStroke = Instance.new("UIStroke")
+tsunamiStroke.Color = C.CYAN
+tsunamiStroke.Thickness = 2.6
+tsunamiStroke.Parent = tsunamiPill
+Instance.new("UICorner", tsunamiPill).CornerRadius = UDim.new(0, 16)
+local tsunamiTitleLbl = UIKit.MakeLabel(tsunamiPill, "NEXT: AQUA WAVE IN 18.0s", UDim2.new(0.94, 0, 0.54, 0), UDim2.new(0.03, 0, 0.05, 0), C.CYAN)
+local tsunamiSubLbl = UIKit.MakeLabel(tsunamiPill, "48 stud/s  |  Zones 1-6 Staircase", UDim2.new(0.94, 0, 0.36, 0), UDim2.new(0.03, 0, 0.58, 0), C.WHITE, {Bold = false})
+
+local shelterStatusPill = Instance.new("Frame")
+shelterStatusPill.Name = "ShelterStatusPill"
+shelterStatusPill.AnchorPoint = Vector2.new(0.5, 0)
+shelterStatusPill.Size = UDim2.new(0, 320, 0, 28)
+shelterStatusPill.Position = UDim2.new(0.5, 0, 0, 70)
+shelterStatusPill.BackgroundColor3 = C.DARK_BG
+shelterStatusPill.BackgroundTransparency = 0.08
+shelterStatusPill.Visible = true
+shelterStatusPill.Parent = hudRoot
+local shelterStroke = Instance.new("UIStroke")
+shelterStroke.Color = C.EMERALD
+shelterStroke.Thickness = 2
+shelterStroke.Parent = shelterStatusPill
+Instance.new("UICorner", shelterStatusPill).CornerRadius = UDim.new(0, 12)
+local shelterStatusLbl = UIKit.MakeLabel(shelterStatusPill, "NEWBIE SAFE ZONE (Z >= -180)", UDim2.new(0.94, 0, 0.84, 0), UDim2.new(0.03, 0, 0.08, 0), C.CYAN)
+
+local protoTunerBar: Frame? = nil
+if RunService:IsStudio() then
+	local tuner = Instance.new("Frame")
+	tuner.Name = "ProtoTunerBar"
+	tuner.AnchorPoint = Vector2.new(1, 0.5)
+	tuner.Size = UDim2.new(0, 260, 0, 142)
+	tuner.Position = UDim2.new(1, -14, 0.5, 0)
+	tuner.BackgroundColor3 = C.DARK_BG
+	tuner.BackgroundTransparency = 0.06
+	tuner.Visible = true
+	tuner.Parent = hudRoot
+	UIKit.StyleCard(tuner, C.GOLD, 14)
+
+	UIKit.MakeLabel(tuner, "STUDIO WAVE TUNER", UDim2.new(0.92, 0, 0, 20), UDim2.new(0.04, 0, 0, 6), C.GOLD)
+
+	local bAqua = UIKit.MakeButton(tuner, "AQUA 48", UDim2.new(0.30, 0, 0, 32), UDim2.new(0.04, 0, 0, 30), Color3.fromRGB(0, 185, 225), C.PURE_WHITE, C.OUTLINE, 10)
+	local bVoid = UIKit.MakeButton(tuner, "VOID 74", UDim2.new(0.30, 0, 0, 32), UDim2.new(0.35, 0, 0, 30), Color3.fromRGB(165, 65, 240), C.PURE_WHITE, C.OUTLINE, 10)
+	local bGold = UIKit.MakeButton(tuner, "GOLD 102", UDim2.new(0.30, 0, 0, 32), UDim2.new(0.66, 0, 0, 30), Color3.fromRGB(235, 175, 25), C.PURE_WHITE, C.OUTLINE, 10)
+
+	bAqua.MouseButton1Click:Connect(function() ActionRequest:FireServer("ProtoTriggerWave", "Aqua") end)
+	bVoid.MouseButton1Click:Connect(function() ActionRequest:FireServer("ProtoTriggerWave", "Void") end)
+	bGold.MouseButton1Click:Connect(function() ActionRequest:FireServer("ProtoTriggerWave", "Gold") end)
+
+	local speedCycle: {number?} = {nil, 0, 5, 10, 25}
+	local speedLabels = {"SPD: REAL", "SPD: Lv0", "SPD: Lv5", "SPD: Lv10", "SPD: Lv25"}
+	local speedIdx = 1
+	local bSpd = UIKit.MakeButton(tuner, speedLabels[1], UDim2.new(0.58, 0, 0, 32), UDim2.new(0.04, 0, 0, 68), C.CARD_BG, C.CYAN, C.OUTLINE, 10)
+	bSpd.MouseButton1Click:Connect(function()
+		speedIdx = (speedIdx % #speedCycle) + 1
+		bSpd.Text = speedLabels[speedIdx]
+		ActionRequest:FireServer("ProtoSetSpeed", speedCycle[speedIdx])
+	end)
+
+	local bZ6 = UIKit.MakeButton(tuner, "Z6 SUMMIT", UDim2.new(0.32, 0, 0, 32), UDim2.new(0.64, 0, 0, 68), C.EMERALD, C.PURE_WHITE, C.OUTLINE, 10)
+	bZ6.MouseButton1Click:Connect(function() ActionRequest:FireServer("ProtoTpZone6") end)
+
+	local bHeat = UIKit.MakeButton(tuner, "BOUNTY +$ / DRONES", UDim2.new(0.92, 0, 0, 28), UDim2.new(0.04, 0, 0, 106), Color3.fromRGB(235, 58, 92), C.PURE_WHITE, C.OUTLINE, 10)
+	bHeat.MouseButton1Click:Connect(function() ActionRequest:FireServer("ProtoBumpBounty") end)
+	protoTunerBar = tuner
+end
+
+-- Top-right Original Electronic Black Market Bounty Price Tag (NO stars, NO 1-5 pips!)
+local bountyCard = Instance.new("Frame")
+bountyCard.Name = "BountyTagCard"
+bountyCard.AnchorPoint = Vector2.new(1, 0)
+bountyCard.Size = UDim2.new(0, 294, 0, 88)
+bountyCard.Position = UDim2.new(1, -14, 0, 10)
+bountyCard.BackgroundColor3 = C.DARK_BG
+bountyCard.BackgroundTransparency = 0.04
+bountyCard.Visible = false
+bountyCard.Parent = hudRoot
+local bountyStroke = Instance.new("UIStroke")
+bountyStroke.Color = C.CYAN
+bountyStroke.Thickness = 2.6
+bountyStroke.Parent = bountyCard
+Instance.new("UICorner", bountyCard).CornerRadius = UDim.new(0, 14)
+
+local bountyTagLbl = UIKit.MakeLabel(bountyCard, "HOT BOUNTY", UDim2.new(0, 162, 0, 20), UDim2.new(0, 12, 0, 6), C.CYAN, {AlignLeft = true})
+local bountyRightStatusLbl = UIKit.MakeLabel(bountyCard, "TRACKED", UDim2.new(0, 112, 0, 20), UDim2.new(1, -122, 0, 6), C.GOLD)
+local bountyAmtLbl = UIKit.MakeLabel(bountyCard, "$2,000", UDim2.new(0, 166, 0, 32), UDim2.new(0, 12, 0, 24), Color3.fromRGB(224, 138, 0), {AlignLeft = true})
+
+local bountyCutPill = Instance.new("Frame")
+bountyCutPill.Name = "StreetCutPill"
+bountyCutPill.Size = UDim2.new(0, 104, 0, 24)
+bountyCutPill.Position = UDim2.new(1, -114, 0, 28)
+bountyCutPill.BackgroundColor3 = Color3.fromRGB(20, 48, 38)
+bountyCutPill.Parent = bountyCard
+UIKit.StyleCard(bountyCutPill, C.EMERALD, 8)
+local bountyCutLbl = UIKit.MakeLabel(bountyCutPill, "+12% BM CUT", UDim2.fromScale(0.94, 0.86), UDim2.fromScale(0.03, 0.07), C.EMERALD)
+
+local launderBtn = UIKit.MakeButton(bountyCard, "LAUNDER 40% (+$800)", UDim2.new(1, -20, 0, 24), UDim2.new(0, 10, 0, 58), C.EMERALD, C.PURE_WHITE, C.OUTLINE, 8)
+launderBtn.Name = "LaunderBountyBtn"
+launderBtn.Visible = false
+launderBtn.MouseButton1Click:Connect(function()
+	clientBus:Fire("PlaySFX", "UIClick")
+	ActionRequest:FireServer("LaunderBounty")
+end)
+
+local bountyHintLbl = UIKit.MakeLabel(bountyCard, "SURVIVE WAVES +25% · SAFE TO LAUNDER", UDim2.new(1, -20, 0, 22), UDim2.new(0, 10, 0, 59), Color3.fromRGB(68, 82, 114), {Bold = false})
 
 -- ============================================================
 -- 2. LEFT NAV RAIL & MODAL SHELL
 -- ============================================================
 local leftRail = Instance.new("Frame")
 leftRail.Name = "LeftNavRail"
-leftRail.Size = UDim2.new(0, 128, 0, 360)
+leftRail.Size = UDim2.new(0, 138, 0, 360)
 leftRail.Position = UDim2.new(0, 14, 0, 122)
 leftRail.BackgroundTransparency = 1
-leftRail.Parent = gui
+leftRail.Parent = hudRoot
 local railLayout = Instance.new("UIListLayout")
 railLayout.Padding = UDim.new(0, 6)
 railLayout.Parent = leftRail
@@ -152,7 +287,7 @@ modalBackdrop.BackgroundColor3 = C.DARK_BG
 modalBackdrop.BackgroundTransparency = 0.06
 modalBackdrop.Visible = false
 modalBackdrop.ZIndex = 10
-modalBackdrop.Parent = gui
+modalBackdrop.Parent = hudRoot
 UIKit.StyleCard(modalBackdrop, C.CYAN, 18)
 
 local modalSizeConstraint = Instance.new("UISizeConstraint")
@@ -188,13 +323,13 @@ modalBody.ZIndex = 11
 modalBody.Parent = modalBackdrop
 
 local PANEL_RENDERERS: {[string]: (any) -> ()} = {
-	Upgrades = ProgressionShopPanels.RenderUpgrades,
-	BlackMarket = MarketForgePanels.RenderBlackMarket,
-	Forge = MarketForgePanels.RenderForge,
-	Index = ProgressionShopPanels.RenderIndex,
-	Rebirth = ProgressionShopPanels.RenderRebirth,
-	Rewards = ProgressionShopPanels.RenderRewards,
-	Shop = ProgressionShopPanels.RenderShop,
+	Upgrades = Panels.RenderUpgrades,
+	BlackMarket = Panels.RenderBlackMarket,
+	Forge = Panels.RenderForge,
+	Index = Panels.RenderIndex,
+	Rebirth = Panels.RenderRebirth,
+	Rewards = Panels.RenderRewards,
+	Shop = Panels.RenderShop,
 }
 
 local function renderActiveModal()
@@ -243,7 +378,7 @@ bottomBar.AnchorPoint = Vector2.new(0.5, 1)
 bottomBar.Size = UDim2.new(0, 430, 0, 74)
 bottomBar.Position = UDim2.new(0.5, 0, 1, -12)
 bottomBar.BackgroundTransparency = 1
-bottomBar.Parent = gui
+bottomBar.Parent = hudRoot
 
 local hotLayout = Instance.new("UIListLayout")
 hotLayout.FillDirection = Enum.FillDirection.Horizontal
@@ -294,7 +429,7 @@ fuelFrame.Size = UDim2.new(0, 220, 0, 14)
 fuelFrame.Position = UDim2.new(0.5, 0, 1, -84)
 fuelFrame.BackgroundColor3 = C.DARK_BG
 fuelFrame.Visible = false
-fuelFrame.Parent = gui
+fuelFrame.Parent = hudRoot
 UIKit.StyleCard(fuelFrame, C.CYAN, 7)
 local fuelFill = Instance.new("Frame")
 fuelFill.Size = UDim2.fromScale(1, 1)
@@ -308,10 +443,10 @@ UIKit.StyleCard(fuelFill, nil, 7)
 local toastStack = Instance.new("Frame")
 toastStack.AnchorPoint = Vector2.new(0.5, 0)
 toastStack.Size = UDim2.new(0, 520, 0, 190)
-toastStack.Position = UDim2.new(0.5, 0, 0, 74)
+toastStack.Position = UDim2.new(0.5, 0, 0, 106)
 toastStack.BackgroundTransparency = 1
 toastStack.ZIndex = 20
-toastStack.Parent = gui
+toastStack.Parent = hudRoot
 local toastLayout = Instance.new("UIListLayout")
 toastLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
 toastLayout.Padding = UDim.new(0, 6)
@@ -352,7 +487,7 @@ revealCard.Position = UDim2.new(0.5, 0, 0.34, 0)
 revealCard.BackgroundColor3 = C.DARK_BG
 revealCard.Visible = false
 revealCard.ZIndex = 30
-revealCard.Parent = gui
+revealCard.Parent = hudRoot
 UIKit.StyleCard(revealCard, C.GOLD, 18)
 
 UIKit.MakeLabel(revealCard, "DE-RUST COMPLETE!", UDim2.new(0.92, 0, 0.22, 0), UDim2.new(0.04, 0, 0.06, 0), C.CYAN, {ZIndex = 31})
@@ -367,7 +502,7 @@ rescueCard.Position = UDim2.new(0.5, 0, 0.62, 0)
 rescueCard.BackgroundColor3 = Color3.fromRGB(255, 240, 242)
 rescueCard.Visible = false
 rescueCard.ZIndex = 35
-rescueCard.Parent = gui
+rescueCard.Parent = hudRoot
 UIKit.StyleCard(rescueCard, C.CRIMSON, 16)
 
 UIKit.MakeLabel(rescueCard, "LOOT DROPPED! SAVE IT NOW!", UDim2.new(0.92, 0, 0.26, 0), UDim2.new(0.04, 0, 0.06, 0), C.CRIMSON, {ZIndex = 36})
@@ -401,7 +536,7 @@ local STEP_HINTS = {
 	[3] = "SCANNED! Place on Pedestal #1 & collect Cash!",
 	[4] = "STEP ON THE GREEN PAD in front of Pedestal #1!",
 	[5] = "JOG ON YOUR SPEED TREADMILL (FREE!) or Buy Speed Lv.1!",
-	[6] = "VENTURE NORTH into the Desert Canyon or Raid Rivals!",
+	[6] = "VENTURE NORTH into Candy Canyon or Raid Rivals!",
 }
 
 local function refreshHUD()
@@ -437,7 +572,6 @@ local function refreshHUD()
 	end
 
 	fuelFrame.Visible = ((state.Upgrades and state.Upgrades.Jetpack) or 0) >= 1
-	guideSubLbl.Text = STEP_HINTS[state.OnboardingStep or 1] or "RAID, FUSE, SELL HOT & ASCEND!"
 	renderActiveModal()
 end
 
@@ -457,40 +591,24 @@ MarketSync.OnClientEvent:Connect(function(snap: any)
 	end
 end)
 
-local function refreshTopCenterBanner()
-	local meteorRem = math.max(0, (eventState.EndsAt or 0) - workspace:GetServerTimeNow())
-	if eventState.ActiveName and meteorRem > 0 then
-		eventTitleLbl.Text = string.format("%s (COSMIC/DM BOOST!) - %s", eventState.ActiveName, FormatUtil.Time(meteorRem))
-		eventTitleLbl.TextColor3 = C.MAGENTA
-	elseif dayNightState.IsNight then
-		eventTitleLbl.Text = string.format("NIGHT LOCKDOWN (RESTOCKING) - %s", FormatUtil.Time(dayNightState.Remaining or 0))
-		eventTitleLbl.TextColor3 = Color3.fromRGB(64, 98, 224)
-	else
-		local luckTag = (eventState.ServerLuck and eventState.ServerLuck > 1) and " | 2x LUCK" or ""
-		eventTitleLbl.Text = string.format("DAY #%d STEAL OPEN - %s%s", dayNightState.DayNumber or 1, FormatUtil.Time(dayNightState.Remaining or 0), luckTag)
-		eventTitleLbl.TextColor3 = C.GOLD
-	end
-end
-
-task.spawn(function()
-	while true do
-		task.wait(1)
-		if eventState.ActiveName and (eventState.EndsAt or 0) > workspace:GetServerTimeNow() then
-			refreshTopCenterBanner()
-		end
-	end
-end)
-
 GlobalEventSync.OnClientEvent:Connect(function(ev: any)
 	if typeof(ev) ~= "table" then return end
 	eventState = ev
-	refreshTopCenterBanner()
 end)
 
 DayNightSync.OnClientEvent:Connect(function(dn: any)
 	if typeof(dn) ~= "table" then return end
 	dayNightState = dn
-	refreshTopCenterBanner()
+end)
+
+TsunamiSync.OnClientEvent:Connect(function(ts: any)
+	if typeof(ts) ~= "table" then return end
+	tsunamiState = ts
+end)
+
+BountySync.OnClientEvent:Connect(function(bs: any)
+	if typeof(bs) ~= "table" then return end
+	bountyState = bs
 end)
 
 clientBus.Event:Connect(function(cmd: string, a: any)
@@ -546,8 +664,105 @@ RunService.RenderStepped:Connect(function()
 			end
 		end
 	end
+	local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+
+	-- Animate Electronic Black Market Bounty Price Tag across the entire formal map
+	local bountyAmt = tonumber(bountyState.Bounty) or 0
+	bountyCard.Visible = bountyAmt > 0
+	if bountyAmt > 0 then
+		local tier = BountyConfig.GetTierForBounty(bountyAmt)
+		if tier then
+			local pulseOn = (math.floor(now * (bountyAmt >= 15000 and 8 or 4)) % 2) == 0
+			local activeCol = pulseOn and tier.Color or tier.Accent
+			bountyStroke.Color = activeCol
+			bountyTagLbl.Text = (bountyState.IsTopTarget and "#1 " or "") .. tier.Tag
+			bountyTagLbl.TextColor3 = tier.Color
+			bountyAmtLbl.Text = FormatUtil.Cash(bountyAmt)
+			bountyCutLbl.Text = string.format("+%d%% BM CUT", math.floor(tier.StreetCut * 100 + 0.5))
+
+			local inSafe = root ~= nil and root.Position.Z >= -2
+			launderBtn.Visible = inSafe
+			bountyHintLbl.Visible = not inSafe
+			if inSafe then
+				local washVal = tonumber(bountyState.LaunderPayout) or math.max(50, math.floor(bountyAmt * BountyConfig.LaunderRate))
+				launderBtn.Text = "LAUNDER 40% (+" .. FormatUtil.Cash(washVal) .. ")"
+				bountyRightStatusLbl.Text = "SAFE ZONE"
+				bountyRightStatusLbl.TextColor3 = C.EMERALD
+			elseif bountyState.CloakJammed then
+				bountyRightStatusLbl.Text = "CLOAK JAM"
+				bountyRightStatusLbl.TextColor3 = C.CYAN
+			elseif (tonumber(bountyState.ActiveDrones) or 0) > 0 then
+				bountyRightStatusLbl.Text = tostring(bountyState.ActiveDrones) .. (bountyState.ActiveDrones == 1 and " DRONE" or " DRONES")
+				bountyRightStatusLbl.TextColor3 = C.CRIMSON
+			else
+				bountyRightStatusLbl.Text = "TRACKED"
+				bountyRightStatusLbl.TextColor3 = C.GOLD
+			end
+		end
+	end
+
+	if root and (now - lastTsunamiHudUpdate) >= 0.1 then
+		lastTsunamiHudUpdate = now
+		local st = tsunamiState
+		local sNow = workspace:GetServerTimeNow()
+		if st then
+			local displayTierId = (st.Phase == "Idle") and (st.NextWaveType or "Aqua") or (st.WaveType or "Aqua")
+			local tier = TsunamiConfig.Tiers[displayTierId] or TsunamiConfig.Tiers.Aqua
+			tsunamiStroke.Color = tier.Color
+			tsunamiTitleLbl.TextColor3 = tier.Color
+
+			if st.Phase == "Telegraph" then
+				local rem = math.max(0, (st.StartTime or sNow) - sNow)
+				tsunamiTitleLbl.Text = string.format("INCOMING %s! %.1fs", tier.Name, rem)
+				tsunamiSubLbl.Text = string.format("%d stud/s  |  DIVE INTO GLOWING SHELTERS!", tier.Speed)
+			elseif st.Phase == "Active" then
+				local waveZ = TsunamiConfig.ComputeWaveZ(st.StartZ or TsunamiConfig.Track.StartZ, st.StartTime or sNow, st.Speed or tier.Speed, sNow)
+				local dist = root.Position.Z - waveZ
+				if waveZ > (st.EndZ or TsunamiConfig.Track.EndZ) then
+					tsunamiTitleLbl.Text = string.format("%s DISSIPATING", tier.Name)
+					tsunamiSubLbl.Text = "Fresh eggs dealt across all 6 zones!"
+				elseif dist >= 0 then
+					tsunamiTitleLbl.Text = string.format("%s ACTIVE! %.0fm AWAY", tier.Name, dist)
+					tsunamiSubLbl.Text = string.format("%d stud/s  |  Sweeping & Dealing Eggs!", tier.Speed)
+				else
+					tsunamiTitleLbl.Text = string.format("%s PASSED!", tier.Name)
+					tsunamiSubLbl.Text = "Fresh eggs spawned behind the wave!"
+				end
+			else
+				local rem = math.max(0, (st.NextWaveAt or sNow) - sNow)
+				tsunamiTitleLbl.Text = string.format("NEXT: %s IN %.1fs", tier.Name, rem)
+				local step = state.OnboardingStep or 1
+				if step < 7 and STEP_HINTS[step] then
+					tsunamiSubLbl.Text = STEP_HINTS[step]
+				else
+					local boostTag = ""
+					if (eventState.ServerLuck or 1) > 1 then
+						boostTag = " | 2x LUCK"
+					elseif (eventState.GoldBoostEndsAt or 0) > sNow then
+						boostTag = " | GOLD BOOST!"
+					end
+					tsunamiSubLbl.Text = string.format("%d stud/s  |  Zones 1-6 Staircase%s", tier.Speed, boostTag)
+				end
+			end
+		end
+
+		local shelter = TsunamiConfig.FindContainingShelter(root.Position)
+		if shelter then
+			shelterStatusLbl.Text = "✓ " .. shelter.Label .. " (+3.5m)"
+			shelterStatusLbl.TextColor3 = C.EMERALD
+			shelterStroke.Color = C.EMERALD
+		elseif root.Position.Z >= TsunamiConfig.Track.EndZ then
+			shelterStatusLbl.Text = "NEWBIE SAFE ZONE (Z >= -180)"
+			shelterStatusLbl.TextColor3 = C.CYAN
+			shelterStroke.Color = C.CYAN
+		else
+			shelterStatusLbl.Text = "! EXPOSED — TAKE COVER !"
+			shelterStatusLbl.TextColor3 = C.CRIMSON
+			shelterStroke.Color = C.CRIMSON
+		end
+	end
+
 	if not fuelFrame.Visible then return end
-	local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
 	if root then
 		local f = tonumber(root:GetAttribute("JetpackFuel")) or 0
 		local m = tonumber(root:GetAttribute("JetpackMaxFuel")) or 1

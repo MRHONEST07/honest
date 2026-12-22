@@ -7,6 +7,7 @@ local RS = game:GetService("ReplicatedStorage")
 
 local GameConfig = require(RS.Config.GameConfig)
 local UpgradeConfig = require(RS.Config.UpgradeConfig)
+local TsunamiConfig = require(RS.Config.TsunamiConfig)
 local DataProfileService = require(script.Parent.DataProfileService)
 
 local MovementAuthorityService = {}
@@ -17,6 +18,21 @@ local stolenCarryProvider: ((Player) -> boolean)? = nil
 local jetpackFuel: {[number]: number} = {}
 local lastLaunchPadAt: {[number]: number} = {}
 local launchGraceUntil: {[number]: number} = {}
+local overdriveUntil: {[number]: number} = {}
+local overdriveCooldownUntil: {[number]: number} = {}
+local protoSpeedOverride: {[number]: number} = {}
+
+function MovementAuthorityService.SetPrototypeSpeedOverride(player: Player, speedLevel: number?)
+	if not RunService:IsStudio() then
+		return
+	end
+	if speedLevel == nil then
+		protoSpeedOverride[player.UserId] = nil
+	else
+		protoSpeedOverride[player.UserId] = math.clamp(math.floor(speedLevel), 0, 40)
+	end
+	MovementAuthorityService.ApplyAuthorizedStats(player)
+end
 
 function MovementAuthorityService.SetCarryPenaltyProvider(fn: (Player) -> number)
 	carryPenaltyProvider = fn
@@ -37,6 +53,12 @@ function MovementAuthorityService.ComputeAuthorizedSpeed(player: Player): number
 	end
 
 	local speedLv = prof.Upgrades.Speed or 0
+	if RunService:IsStudio() then
+		local ov = protoSpeedOverride[player.UserId]
+		if ov ~= nil then
+			speedLv = ov
+		end
+	end
 	local baseSpeed = UpgradeConfig.GetBaseWalkSpeed(speedLv, meta.IsSprinting)
 	if prof.OwnedPasses.StarterPack then
 		baseSpeed *= 1.15
@@ -55,6 +77,10 @@ function MovementAuthorityService.ComputeAuthorizedSpeed(player: Player): number
 
 	if now < meta.SlowedUntil then
 		speed *= 0.55
+	end
+
+	if now < (overdriveUntil[player.UserId] or 0) then
+		speed *= 1.35
 	end
 
 	return math.clamp(speed, 6, 130)
@@ -83,6 +109,34 @@ function MovementAuthorityService.GrantLaunchGrace(player: Player, durationSec: 
 	launchGraceUntil[player.UserId] = math.max(launchGraceUntil[player.UserId] or 0, deadline)
 end
 
+function MovementAuthorityService.GrantOverdrive(player: Player, durationSec: number?)
+	local deadline = workspace:GetServerTimeNow() + (durationSec or 12)
+	overdriveUntil[player.UserId] = math.max(overdriveUntil[player.UserId] or 0, deadline)
+	MovementAuthorityService.ApplyAuthorizedStats(player)
+end
+
+local function wireOverdriveGates()
+	local world = workspace:FindFirstChild("World")
+	local z6 = world and world:FindFirstChild("Zone6_SingularityVault")
+	local layout = z6 and z6:FindFirstChild("Layout")
+	local trigger = layout and layout:FindFirstChild("OverdriveGateTrigger", true)
+	local prompt = trigger and trigger:FindFirstChild("OverdriveGatePrompt") :: ProximityPrompt?
+	if not prompt or not trigger:IsA("BasePart") then return end
+
+	prompt.Triggered:Connect(function(player: Player)
+		local now = workspace:GetServerTimeNow()
+		local cd = overdriveCooldownUntil[player.UserId] or 0
+		if now < cd then
+			DataProfileService.Notify(player, string.format("Singularity Gate recharging (%ds left)!", math.ceil(cd - now)), "Info", 2.5)
+			return
+		end
+		overdriveCooldownUntil[player.UserId] = now + 45
+		MovementAuthorityService.GrantOverdrive(player, 12)
+		DataProfileService.FireVFX(player, "OverdriveBoost", trigger.Position)
+		DataProfileService.Notify(player, "SINGULARITY OVERDRIVE! +35% Escape Speed for 12s - SPRINT HOME!", "Success", 4.5)
+	end)
+end
+
 local function wireJumpPads()
 	local world = workspace:FindFirstChild("World")
 	if not world then return end
@@ -103,15 +157,12 @@ local function wireJumpPads()
 						local now = workspace:GetServerTimeNow()
 						if (now - (lastLaunchPadAt[player.UserId] or 0)) < 0.7 then return end
 						lastLaunchPadAt[player.UserId] = now
-						local root = char:FindFirstChild("HumanoidRootPart") :: BasePart?
-						if root then
-							root.AssemblyLinearVelocity = launchVel
-							MovementAuthorityService.GrantLaunchGrace(player, 1.5)
-							local vfx = RS.Remotes:FindFirstChild("VFXEvent") :: RemoteEvent?
-							if vfx then
-								vfx:FireClient(player, "JumpPadBoost", pad.Position)
+							local root = char:FindFirstChild("HumanoidRootPart") :: BasePart?
+							if root then
+								root.AssemblyLinearVelocity = launchVel
+								MovementAuthorityService.GrantLaunchGrace(player, 1.5)
+								DataProfileService.FireVFX(player, "JumpPadBoost", pad.Position)
 							end
-						end
 					end)
 				end
 			end
@@ -119,29 +170,33 @@ local function wireJumpPads()
 	end
 end
 
+function MovementAuthorityService.SetSprint(player: Player, isSprinting: boolean)
+	local meta = DataProfileService.GetMeta(player)
+	if not meta then return end
+	meta.IsSprinting = isSprinting
+	MovementAuthorityService.ApplyAuthorizedStats(player)
+end
+
+function MovementAuthorityService.SetJetpack(player: Player, isJetpacking: boolean)
+	local meta = DataProfileService.GetMeta(player)
+	if not meta then return end
+	local prof = DataProfileService.GetProfile(player)
+	local jpLv = prof and (prof.Upgrades.Jetpack or 0) or 0
+	meta.IsJetpacking = isJetpacking and (jpLv >= 1)
+end
+
 function MovementAuthorityService.Start()
 	wireJumpPads()
-
-	-- Listen to client Sprint / Jetpack input intent (validated authoritatively on server!)
-	local actionRe = RS.Remotes:WaitForChild("ActionRequest") :: RemoteEvent
-	actionRe.OnServerEvent:Connect(function(player: Player, action: string, payload: any)
-		local meta = DataProfileService.GetMeta(player)
-		if not meta then return end
-		if action == "SetSprint" then
-			meta.IsSprinting = payload == true
-			MovementAuthorityService.ApplyAuthorizedStats(player)
-		elseif action == "SetJetpack" then
-			local prof = DataProfileService.GetProfile(player)
-			local jpLv = prof and (prof.Upgrades.Jetpack or 0) or 0
-			meta.IsJetpacking = (payload == true) and (jpLv >= 1)
-		end
-	end)
+	wireOverdriveGates()
 
 	Players.PlayerRemoving:Connect(function(player)
 		lastValidPos[player.UserId] = nil
 		jetpackFuel[player.UserId] = nil
 		lastLaunchPadAt[player.UserId] = nil
 		launchGraceUntil[player.UserId] = nil
+		overdriveUntil[player.UserId] = nil
+		overdriveCooldownUntil[player.UserId] = nil
+		protoSpeedOverride[player.UserId] = nil
 	end)
 
 	-- Server-Authoritative Heartbeat enforcement (speed cap, jetpack lift, anti-teleport, shield intrusion check)
@@ -188,15 +243,17 @@ function MovementAuthorityService.Start()
 				end
 			end
 
-			-- 4. Keep players safely out of void (Y < -45) and enforce corridor Z >= WorldMinZ (-3380)
-			local minZ = GameConfig.WorldMinZ or -3380
+			-- 4. Keep players safely out of void (Y < -45) and enforce corridor Z >= WorldMinZ (-1600)
+			local minZ = GameConfig.WorldMinZ or -1600
 			if cur.Y < -45 then
-				local safePos = Vector3.new(math.clamp(cur.X, -290, 290), 8, math.clamp(cur.Z, minZ, 40))
+				local clampedZ = math.clamp(cur.Z, minZ, 40)
+				local clampedX = (clampedZ < -180) and math.clamp(cur.X, -100, 100) or math.clamp(cur.X, -290, 290)
+				local safePos = Vector3.new(clampedX, TsunamiConfig.GetFloorYAtZ(clampedZ) + 4, clampedZ)
 				root.CFrame = CFrame.new(safePos)
 				root.AssemblyLinearVelocity = Vector3.zero
 				cur = safePos
 			elseif cur.Z < minZ then
-				local safePos = Vector3.new(math.clamp(cur.X, -290, 290), math.max(cur.Y, 6), minZ)
+				local safePos = Vector3.new(math.clamp(cur.X, -100, 100), TsunamiConfig.GetFloorYAtZ(minZ) + 4, minZ)
 				root.CFrame = CFrame.new(safePos)
 				root.AssemblyLinearVelocity = Vector3.zero
 				cur = safePos

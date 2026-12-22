@@ -159,6 +159,10 @@ function UpgradeConfig.GetBaseWalkSpeed(speedLevel: number, isSprinting: boolean
 	return speed
 end
 
+function UpgradeConfig.GetSpeedTrainRequired(speedLevel: number): number
+	return 10 + speedLevel * 8
+end
+
 function UpgradeConfig.GetShieldDuration(shieldLevel: number, rebirthLevel: number): number
 	return 60 + (shieldLevel * 15) + (rebirthLevel * 5)
 end

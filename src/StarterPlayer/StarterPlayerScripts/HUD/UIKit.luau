@@ -1,7 +1,20 @@
 --!strict
 -- Bright Cartoon HUD Theme Palette & Shared UI Builders
 
+local Players = game:GetService("Players")
+
 local UIKit = {}
+
+function UIKit.GetClientBus(): BindableEvent
+	local player = Players.LocalPlayer
+	local bus = player:FindFirstChild("ClientBus")
+	if not bus then
+		bus = Instance.new("BindableEvent")
+		bus.Name = "ClientBus"
+		bus.Parent = player
+	end
+	return bus :: BindableEvent
+end
 
 UIKit.Colors = {
 	DARK_BG = Color3.fromRGB(252, 249, 240),
@@ -66,12 +79,12 @@ function UIKit.MakeButton(parent: Instance, text: string, size: UDim2, pos: UDim
 	b.Parent = parent
 	UIKit.StyleCard(b, strokeColor or UIKit.Colors.OUTLINE, 12)
 	local tc = Instance.new("UITextSizeConstraint")
-	tc.MinTextSize = 10
+	tc.MinTextSize = 6
 	tc.MaxTextSize = 17
 	tc.Parent = b
 	local pad = Instance.new("UIPadding")
-	pad.PaddingLeft = UDim.new(0, 8)
-	pad.PaddingRight = UDim.new(0, 8)
+	pad.PaddingLeft = UDim.new(0, 5)
+	pad.PaddingRight = UDim.new(0, 5)
 	pad.PaddingTop = UDim.new(0, 5)
 	pad.PaddingBottom = UDim.new(0, 5)
 	pad.Parent = b

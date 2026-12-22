@@ -4,6 +4,7 @@
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
 local UIS = game:GetService("UserInputService")
+local UIKit = require(script.Parent:WaitForChild("HUD"):WaitForChild("UIKit"))
 
 local player = Players.LocalPlayer
 local Remotes = RS:WaitForChild("Remotes")
@@ -24,13 +25,7 @@ local baseCtx = templateContexts:WaitForChild("BaseContext"):Clone() :: InputCon
 baseCtx.Parent = myContexts
 
 -- Bindable event to talk cleanly with HUDController
-local clientBus = player:FindFirstChild("ClientBus")
-if not clientBus then
-	clientBus = Instance.new("BindableEvent")
-	clientBus.Name = "ClientBus"
-	clientBus.Parent = player
-end
-local bus = clientBus :: BindableEvent
+local bus = UIKit.GetClientBus()
 
 local function getCameraLook(): Vector3
 	local cam = workspace.CurrentCamera

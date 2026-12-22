@@ -8,16 +8,26 @@ GameConfig.NewbieShieldSeconds = 300 -- 5 minutes absolute protection
 GameConfig.DeRustDuration = 3.0 -- 3-second laser de-rust hatch
 GameConfig.CashInsuranceRate = 0.25 -- 25% Cash guaranteed insurance on PvE loss / completed raid steal
 GameConfig.FriendBonusPerFriend = 0.10 -- +10% per friend in server
-GameConfig.DayDuration = 240
-GameConfig.NightDuration = 10
-GameConfig.WorldMinZ = -3380
+GameConfig.DayDuration = 180
+GameConfig.NightDuration = 90
+GameConfig.WorldMinZ = -1600
 GameConfig.Zones = {
-	{Id = "Zone1", Folder = "Zone1_OuterRuins", Name = "Sunny Starter Park", MinZ = -380, MaxZ = 0},
-	{Id = "Zone2", Folder = "Zone2_MidWreck", Name = "Pillar Canyon", MinZ = -960, MaxZ = -380},
-	{Id = "Zone3", Folder = "Zone3_AbyssBridges", Name = "Sky Twin Bridges", MinZ = -1560, MaxZ = -960},
-	{Id = "Zone4", Folder = "Zone4_MeteorCrater", Name = "Concentric Meteor Crater", MinZ = -2160, MaxZ = -1560},
-	{Id = "Zone5", Folder = "Zone5_VoidRift", Name = "Void Rift", MinZ = -2780, MaxZ = -2160},
-	{Id = "Zone6", Folder = "Zone6_SingularityVault", Name = "Singularity Vault", MinZ = -3400, MaxZ = -2780},
+	{Id = "Zone1", Folder = "Zone1_OuterRuins", Name = "Sunny Neon Park", MinZ = -380, MaxZ = 0},
+	{Id = "Zone2", Folder = "Zone2_MidWreck", Name = "Sunset Candy Canyon", MinZ = -620, MaxZ = -380},
+	{Id = "Zone3", Folder = "Zone3_AbyssBridges", Name = "Electric Aqua Skyway", MinZ = -860, MaxZ = -620},
+	{Id = "Zone4", Folder = "Zone4_SunkenTemple", Name = "Hyper Prism Temple", MinZ = -1100, MaxZ = -860},
+	{Id = "Zone5", Folder = "Zone5_VoidRift", Name = "Ultraviolet Rift", MinZ = -1340, MaxZ = -1100},
+	{Id = "Zone6", Folder = "Zone6_SingularityVault", Name = "Candy Gold Singularity", MinZ = -1600, MaxZ = -1340},
+}
+GameConfig.ZoneFolderById = {} :: {[string]: string}
+for _, z in GameConfig.Zones do
+	GameConfig.ZoneFolderById[z.Id] = z.Folder
+end
+
+GameConfig.Lighting = {
+	Day = {ClockTime = 14.0, Brightness = 2.6, Ambient = Color3.fromRGB(145, 162, 188), OutdoorAmbient = Color3.fromRGB(165, 185, 215)},
+	Night = {ClockTime = 20.5, Brightness = 1.6, Ambient = Color3.fromRGB(108, 124, 178), OutdoorAmbient = Color3.fromRGB(115, 132, 192)},
+	Meteor = {ClockTime = 16.5, Ambient = Color3.fromRGB(165, 140, 195), OutdoorAmbient = Color3.fromRGB(190, 160, 220)},
 }
 
 GameConfig.RarityOrder = {"Common", "Rare", "Epic", "Legendary", "Mythic", "Secret"}
@@ -64,21 +74,6 @@ GameConfig.BlackMarket = {
 	MaxHotMult = 2.5,
 }
 
--- 10-Minute Global Server Events (First event fires at 240s so new sessions experience excitement early!)
-GameConfig.GlobalEvents = {
-	FirstEventDelay = 240,
-	IntervalSeconds = 600, -- Every 10 minutes
-	Events = {
-		MeteorSecret = {
-			Id = "MeteorSecret",
-			Name = "METEOR SECRET DROP",
-			Duration = 120,
-			BannerColor = Color3.fromRGB(255, 80, 210),
-			Description = "Meteor shower! 2 Mythic/Secret relics landed in Zone 4 AND all scanner hatches gain boosted Cosmic/DarkMatter mutation odds for 120s!",
-		},
-	},
-}
-
 -- 7-Day Login Streak Rewards (Creator Rewards retention driver!)
 GameConfig.DailyRewards = {
 	{Day = 1, Type = "Coins", Amount = 500, Label = "$500 Cash"},
@@ -106,7 +101,7 @@ GameConfig.SpinWheelPrizes = {
 GameConfig.GamePasses = {
 	StarterPack = {Id = 0, Key = "StarterPack", Name = "Starter Boost Pack", PriceRobux = 49, IsRandomItem = false, Description = "+$1,500 Cash, +15% Permanent Speed & Starter Neon Relic!"},
 	AutoCollect = {Id = 0, Key = "AutoCollect", Name = "Auto-Collect Base", PriceRobux = 99, IsRandomItem = false, Description = "Automatically banks pedestal cash every second - no pad stepping needed!"},
-	ExtraCarry = {Id = 0, Key = "ExtraCarry", Name = "+1 Extra Carry Slot", PriceRobux = 149, IsRandomItem = false, Description = "Carry an extra relic at once (stacks with Dual-Carry Rig up to 3!)."},
+	ExtraCarry = {Id = 0, Key = "ExtraCarry", Name = "+1 Extra Carry Slot", PriceRobux = 149, IsRandomItem = false, Description = "Carry an extra relic at once (stacks with Carry Capacity Rig up to 5!)."},
 	LuckScanner = {Id = 0, Key = "LuckScanner", Name = "Lucky Laser Scanner", PriceRobux = 199, IsRandomItem = true, Description = "Permanent 2x higher chance of rare & mutated relics during 3s De-Rust!"},
 	DoubleCash = {Id = 0, Key = "DoubleCash", Name = "2x Pedestal Income", PriceRobux = 349, IsRandomItem = false, Description = "Permanent 2x multiplier on ALL base pedestal cash generation!"},
 	VIP = {Id = 0, Key = "VIP", Name = "VIP Neon Tycoon", PriceRobux = 499, IsRandomItem = false, Description = "Golden VIP Base Trim, [VIP] Tag, +25% Cash & Daily Bonus Spin!"},
@@ -116,7 +111,6 @@ GameConfig.DevProducts = {
 	SaveMyLoot = {Id = 0, Key = "SaveMyLoot", Name = "Save My Loot!", PriceRobux = 29, IsRandomItem = false, Description = "Instantly rescue your dropped relic & teleport safely back to your base!"},
 	ShieldExtend = {Id = 0, Key = "ShieldExtend", Name = "Mega Shield (+180s)", PriceRobux = 39, IsRandomItem = false, Description = "Instantly lock & extend your base laser shield by +3 minutes!"},
 	ServerLuck2x = {Id = 0, Key = "ServerLuck2x", Name = "Server 2x Luck (15m)", PriceRobux = 99, IsRandomItem = true, Description = "Boosts Luck 2x for EVERY player in the server for 15 minutes with global shoutout!"},
-	SummonMeteor = {Id = 0, Key = "SummonMeteor", Name = "Summon Meteor Event", PriceRobux = 199, IsRandomItem = true, Description = "Immediately triggers a Meteor Shower: 2 Crater Mythic/Secret drops + server-wide Cosmic/DarkMatter scan boost!"},
 	ShieldBreaker = {Id = 0, Key = "ShieldBreaker", Name = "Tactical Shield Pulse", PriceRobux = 59, IsRandomItem = false, Description = "Disables nearest non-newbie rival shield (15m target immunity enforced for fairness!)."},
 }
 
