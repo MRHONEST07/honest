@@ -246,17 +246,17 @@ end
 
 local tsunamiState: any = nil
 
-local function findNearestSafeShelterTarget(rootPos: Vector3, isActive: boolean, waveZ: number): (Vector3, number)
+local function findNearestSafeShelterTarget(rootPos: Vector3, isActive: boolean, waveZ: number, halfFront: number): (Vector3, number)
 	local track = TsunamiConfig.Track
 
 	local bestPos = Vector3.new(math.clamp(rootPos.X, -track.HalfWidth + 12, track.HalfWidth - 12), 2.0, track.EndZ + 10)
 	local bestRingY = 0.18
-	local bestScore = (bestPos - rootPos).Magnitude + ((isActive and bestPos.Z < waveZ + 12) and 999 or 0)
+	local bestScore = (bestPos - rootPos).Magnitude + ((isActive and bestPos.Z < waveZ + halfFront) and 999 or 0)
 
 	for _, s in TsunamiConfig.Shelters do
 		local cand = Vector3.new(s.Center.X, s.DeckY + 2.0, s.Center.Z)
 		local score = (cand - rootPos).Magnitude
-		if isActive and s.Center.Z < waveZ + 12 then
+		if isActive and s.Center.Z < waveZ + halfFront then
 			score += 999
 		end
 		if score < bestScore then
@@ -282,13 +282,14 @@ local function computeGuideTarget(root: BasePart?, hum: Humanoid?): (Vector3?, n
 		else
 			waveZ = st.StartZ or track.StartZ
 		end
+		local halfFront, halfBack = TsunamiConfig.GetWaveHalfExtents(st.WaveType)
 		local inDangerCorridor = root.Position.Z < track.EndZ + 4
-		local waveStillApproaching = (not isActive) or (waveZ <= root.Position.Z + 18 and waveZ <= track.DissipateTailZ)
+		local waveStillApproaching = (not isActive) or (waveZ <= root.Position.Z + halfBack + 4 and waveZ <= track.EndZ + halfBack + 16)
 		if inDangerCorridor and waveStillApproaching then
 			if TsunamiConfig.FindContainingShelter(root.Position) ~= nil then
 				return nil, 0, nil
 			end
-			local sPos, sRingY = findNearestSafeShelterTarget(root.Position, isActive, waveZ)
+			local sPos, sRingY = findNearestSafeShelterTarget(root.Position, isActive, waveZ, halfFront)
 			return sPos, sRingY, "shelter"
 		end
 	end
@@ -849,6 +850,9 @@ local waveCore: Part? = nil
 local waveShell: Part? = nil
 local waveCrest: Part? = nil
 local waveBaseFoam: Part? = nil
+local waveTrailCrest: Part? = nil
+local waveTrailBase: Part? = nil
+local waveEmitterZone: Part? = nil
 local waveScanLines: {Part} = {}
 local waveFoamEmitter: ParticleEmitter? = nil
 local safeLinePulse: Part? = nil
@@ -881,19 +885,30 @@ local function ensureClientWaveRig()
 
 	local track = TsunamiConfig.Track
 	local w = track.HalfWidth * 2 + 12
+	local defaultFront, defaultBack = TsunamiConfig.GetWaveHalfExtents("Aqua")
+	local defaultTotal = defaultFront + defaultBack
 
-	-- 90/8/2 EMP Scanner Wall: dark obsidian matte containment core + ForceField laser grid + sharp neon scan rails
+	-- 90/8/2 EMP Scanner Wall: dark obsidian matte containment core + ForceField laser grid + sharp neon front/back scan rails
 	waveCore = makeWavePart("ContainmentCore", m, Enum.Material.SmoothPlastic)
-	waveCore.Size = Vector3.new(w, track.WaveHeight, 8)
+	waveCore.Size = Vector3.new(w, track.WaveHeight, math.max(4, defaultTotal - 2.0))
 
 	waveShell = makeWavePart("EnergyGridShell", m, Enum.Material.ForceField)
-	waveShell.Size = Vector3.new(w + 6, track.WaveHeight + 4, 18)
+	waveShell.Size = Vector3.new(w + 2, track.WaveHeight + 2, defaultTotal)
 
 	waveCrest = makeWavePart("TopScanRail", m, Enum.Material.Neon, Enum.PartType.Block)
-	waveCrest.Size = Vector3.new(w + 4, 2.2, 2.8)
+	waveCrest.Size = Vector3.new(w + 4, 2.2, 2.4)
 
 	waveBaseFoam = makeWavePart("GroundScanEdge", m, Enum.Material.Neon)
-	waveBaseFoam.Size = Vector3.new(w + 6, 1.4, 3.2)
+	waveBaseFoam.Size = Vector3.new(w + 6, 1.4, 2.6)
+
+	waveTrailCrest = makeWavePart("TrailTopRail", m, Enum.Material.Neon, Enum.PartType.Block)
+	waveTrailCrest.Size = Vector3.new(w + 4, 2.2, 2.4)
+
+	waveTrailBase = makeWavePart("TrailGroundEdge", m, Enum.Material.Neon)
+	waveTrailBase.Size = Vector3.new(w + 6, 1.4, 2.6)
+
+	waveEmitterZone = makeWavePart("EMPStaticZone", m, Enum.Material.SmoothPlastic)
+	waveEmitterZone.Size = Vector3.new(w, 14, defaultTotal)
 
 	table.clear(waveScanLines)
 	for i = 1, 3 do
@@ -905,7 +920,7 @@ local function ensureClientWaveRig()
 	local pe = Instance.new("ParticleEmitter")
 	pe.Name = "EMPStatic"
 	pe.Enabled = false
-	pe.Rate = 28
+	pe.Rate = 42
 	pe.LightEmission = 0.55
 	pe.Speed = NumberRange.new(14, 28)
 	pe.Lifetime = NumberRange.new(0.20, 0.42)
@@ -913,7 +928,7 @@ local function ensureClientWaveRig()
 	pe.Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 0.12), NumberSequenceKeypoint.new(1, 1)})
 	pe.SpreadAngle = Vector2.new(40, 40)
 	pe.EmissionDirection = Enum.NormalId.Front
-	pe.Parent = waveBaseFoam
+	pe.Parent = waveEmitterZone
 	waveFoamEmitter = pe
 	lastFoamTier = ""
 
@@ -927,6 +942,8 @@ local function hideClientWave()
 	if waveShell then waveShell.Transparency = 1 end
 	if waveCrest then waveCrest.Transparency = 1 end
 	if waveBaseFoam then waveBaseFoam.Transparency = 1 end
+	if waveTrailCrest then waveTrailCrest.Transparency = 1 end
+	if waveTrailBase then waveTrailBase.Transparency = 1 end
 	for _, bar in waveScanLines do
 		bar.Transparency = 1
 	end
@@ -965,11 +982,14 @@ local function updateClientWave(root: BasePart?, hum: Humanoid?, dt: number)
 	end
 
 	ensureClientWaveRig()
-	local wc, ws, wcr, wbf, slp = waveCore, waveShell, waveCrest, waveBaseFoam, safeLinePulse
-	if not wc or not ws or not wcr or not wbf or not slp then return end
+	local wc, ws, wcr, wbf = waveCore, waveShell, waveCrest, waveBaseFoam
+	local wtr, wte, wez, slp = waveTrailCrest, waveTrailBase, waveEmitterZone, safeLinePulse
+	if not wc or not ws or not wcr or not wbf or not wtr or not wte or not wez or not slp then return end
 
 	local tier = TsunamiConfig.Tiers[st.WaveType] or TsunamiConfig.Tiers.Aqua
 	local track = TsunamiConfig.Track
+	local halfFront, halfBack = TsunamiConfig.GetWaveHalfExtents(st.WaveType)
+	local totalZ = halfFront + halfBack
 	local now = workspace:GetServerTimeNow()
 	local w = track.HalfWidth * 2 + 12
 	local playerZ = root and root.Position.Z or 0
@@ -985,32 +1005,53 @@ local function updateClientWave(root: BasePart?, hum: Humanoid?, dt: number)
 		local pulse = 0.5 + 0.5 * math.sin(now * pulseRate)
 		local h = 18 + (track.WaveHeight - 18) * easedRise
 		local z = st.StartZ or track.StartZ
-		local fy = TsunamiConfig.GetFloorYAtZ(z)
+		local frontZ = z + halfFront
+		local backZ = z - halfBack
+		local centerZ = z + (halfFront - halfBack) * 0.5
+		local fyFront = TsunamiConfig.GetFloorYAtZ(frontZ)
+		local fyBack = TsunamiConfig.GetFloorYAtZ(backZ)
+		local fy = math.min(fyFront, fyBack)
+		local emitH = math.min(h, 14)
 
 		wc.Color = tier.ShellColor
-		wc.Size = Vector3.new(w, h, 8)
-		wc.CFrame = CFrame.new(track.CenterX, fy + h * 0.5, z)
-		wc.Transparency = 0.36 + (1 - easedRise) * 0.28
+		wc.Size = Vector3.new(w, h, math.max(4, totalZ - 2.0))
+		wc.CFrame = CFrame.new(track.CenterX, fy + h * 0.5, centerZ)
+		wc.Transparency = 0.34 + (1 - easedRise) * 0.28
 
 		ws.Color = tier.Color
-		ws.Size = Vector3.new(w + 6, h + 4, 18)
-		ws.CFrame = CFrame.new(track.CenterX, fy + h * 0.5, z)
+		ws.Size = Vector3.new(w + 2, h + 2, totalZ)
+		ws.CFrame = CFrame.new(track.CenterX, fy + h * 0.5, centerZ)
 		ws.Transparency = 0.50
 
 		wcr.Color = tier.CrestColor
-		wcr.Size = Vector3.new(w + 4, 2.2, 2.8)
-		wcr.CFrame = CFrame.new(track.CenterX, fy + h, z + 5.6)
+		wcr.Size = Vector3.new(w + 4, 2.2, 2.4)
+		wcr.CFrame = CFrame.new(track.CenterX, fy + h, frontZ - 1.2)
 		wcr.Transparency = 0.14 + pulse * 0.18
 
 		wbf.Color = tier.Color
-		wbf.CFrame = CFrame.new(track.CenterX, fy + 0.9, z + 9.2)
+		wbf.Size = Vector3.new(w + 6, 1.4, 2.6)
+		wbf.CFrame = CFrame.new(track.CenterX, fyFront + 0.9, frontZ - 1.3)
 		wbf.Transparency = 0.16 + pulse * 0.20
+
+		wtr.Color = tier.CrestColor
+		wtr.Size = Vector3.new(w + 4, 2.2, 2.4)
+		wtr.CFrame = CFrame.new(track.CenterX, fy + h, backZ + 1.2)
+		wtr.Transparency = 0.18 + pulse * 0.18
+
+		wte.Color = tier.CrestColor
+		wte.Size = Vector3.new(w + 6, 1.4, 2.6)
+		wte.CFrame = CFrame.new(track.CenterX, fyBack + 0.9, backZ + 1.3)
+		wte.Transparency = 0.16 + pulse * 0.18
+
+		wez.Size = Vector3.new(w, emitH, totalZ)
+		wez.CFrame = CFrame.new(track.CenterX, fy + emitH * 0.5, centerZ)
 
 		local barSpan = math.max(6, h - 6)
 		for i, bar in waveScanLines do
 			local frac = (now * 0.55 + (i - 1) / #waveScanLines) % 1
-			bar.Color = (i == 1) and tier.CrestColor or tier.Color
-			bar.CFrame = CFrame.new(track.CenterX, fy + 3 + frac * barSpan, z + 5.6)
+			local barZ = (i == 1) and (frontZ - 0.7) or ((i == 2) and centerZ or (backZ + 0.7))
+			bar.Color = (i == 2) and tier.Color or tier.CrestColor
+			bar.CFrame = CFrame.new(track.CenterX, fy + 3 + frac * barSpan, barZ)
 			bar.Transparency = 0.22 + (1 - easedRise) * 0.35
 		end
 
@@ -1023,7 +1064,7 @@ local function updateClientWave(root: BasePart?, hum: Humanoid?, dt: number)
 				lastFoamTier = tier.Id
 				waveFoamEmitter.Color = TIER_FOAM_COLORS[tier.Id] or ColorSequence.new(tier.CrestColor, tier.Color)
 			end
-			local nearWave = math.abs(playerZ - z) <= 550
+			local nearWave = math.abs(playerZ - frontZ) <= 550
 			if waveFoamEmitter.Enabled ~= nearWave then
 				waveFoamEmitter.Enabled = nearWave
 			end
@@ -1045,7 +1086,9 @@ local function updateClientWave(root: BasePart?, hum: Humanoid?, dt: number)
 
 	elseif st.Phase == "Active" then
 		local waveZ = TsunamiConfig.ComputeWaveZ(st.StartZ or track.StartZ, st.StartTime or now, st.Speed or tier.Speed, now)
-		if waveZ > track.DissipateTailZ then
+		local fadeStartZ = track.EndZ + halfBack - 16
+		local fadeEndZ = track.EndZ + halfBack + 16
+		if waveZ > fadeEndZ then
 			hideClientWave()
 			if not drownOverlayActive and edgeGlowStroke.Transparency < 0.995 then
 				edgeGlowStroke.Transparency = math.min(1, edgeGlowStroke.Transparency + dt * 3.0)
@@ -1054,41 +1097,62 @@ local function updateClientWave(root: BasePart?, hum: Humanoid?, dt: number)
 			return
 		end
 
+		local frontZ = waveZ + halfFront
+		local backZ = waveZ - halfBack
+		local centerZ = waveZ + (halfFront - halfBack) * 0.5
 		local elapsedActive = math.max(0, now - (st.StartTime or now))
 		local launchSwell = (elapsedActive < 0.6) and (math.sin((elapsedActive / 0.6) * math.pi) * 0.1) or 0
 		local fade = 0
-		if waveZ > -235 then
-			fade = math.clamp((waveZ - (-235)) / (track.DissipateTailZ - (-235)), 0, 1)
+		if waveZ > fadeStartZ then
+			fade = math.clamp((waveZ - fadeStartZ) / (fadeEndZ - fadeStartZ), 0, 1)
 		end
 		local h = track.WaveHeight * (1 - fade * 0.75) * (1 + launchSwell)
-		local fy = TsunamiConfig.GetFloorYAtZ(waveZ)
+		local fyFront = TsunamiConfig.GetFloorYAtZ(frontZ)
+		local fyBack = TsunamiConfig.GetFloorYAtZ(backZ)
+		local fy = math.min(fyFront, fyBack)
+		local emitH = math.min(h, 14)
 		local scanRate = (tier.Id == "Gold") and 1.85 or ((tier.Id == "Void") and 1.25 or 0.85)
 		local scanPulse = 0.5 + 0.5 * math.sin(now * ((tier.Id == "Gold") and 18 or 11))
 
 		wc.Color = tier.ShellColor
-		wc.Size = Vector3.new(w, h, 8)
-		wc.CFrame = CFrame.new(track.CenterX, fy + h * 0.5, waveZ)
-		wc.Transparency = math.clamp(0.36 + fade * 0.64, 0, 1)
+		wc.Size = Vector3.new(w, h, math.max(4, totalZ - 2.0))
+		wc.CFrame = CFrame.new(track.CenterX, fy + h * 0.5, centerZ)
+		wc.Transparency = math.clamp(0.30 + fade * 0.70, 0, 1)
 
 		ws.Color = tier.Color
-		ws.Size = Vector3.new(w + 6, h + 4, 18)
-		ws.CFrame = CFrame.new(track.CenterX, fy + h * 0.5, waveZ)
-		ws.Transparency = math.clamp(0.52 + fade * 0.48, 0, 1)
+		ws.Size = Vector3.new(w + 2, h + 2, totalZ)
+		ws.CFrame = CFrame.new(track.CenterX, fy + h * 0.5, centerZ)
+		ws.Transparency = math.clamp(0.50 + fade * 0.50, 0, 1)
 
 		wcr.Color = tier.CrestColor
-		wcr.Size = Vector3.new(w + 4, 2.2, 2.8)
-		wcr.CFrame = CFrame.new(track.CenterX, fy + h * 0.99, waveZ + 5.6)
+		wcr.Size = Vector3.new(w + 4, 2.2, 2.4)
+		wcr.CFrame = CFrame.new(track.CenterX, fy + h * 0.99, frontZ - 1.2)
 		wcr.Transparency = math.clamp(0.10 + scanPulse * 0.14 + fade * 0.76, 0, 1)
 
 		wbf.Color = tier.Color
-		wbf.CFrame = CFrame.new(track.CenterX, fy + 0.9, waveZ + 9.2)
+		wbf.Size = Vector3.new(w + 6, 1.4, 2.6)
+		wbf.CFrame = CFrame.new(track.CenterX, fyFront + 0.9, frontZ - 1.3)
 		wbf.Transparency = math.clamp(0.14 + scanPulse * 0.16 + fade * 0.70, 0, 1)
+
+		wtr.Color = tier.CrestColor
+		wtr.Size = Vector3.new(w + 4, 2.2, 2.4)
+		wtr.CFrame = CFrame.new(track.CenterX, fy + h * 0.99, backZ + 1.2)
+		wtr.Transparency = math.clamp(0.12 + scanPulse * 0.14 + fade * 0.74, 0, 1)
+
+		wte.Color = tier.CrestColor
+		wte.Size = Vector3.new(w + 6, 1.4, 2.6)
+		wte.CFrame = CFrame.new(track.CenterX, fyBack + 0.9, backZ + 1.3)
+		wte.Transparency = math.clamp(0.10 + scanPulse * 0.14 + fade * 0.76, 0, 1)
+
+		wez.Size = Vector3.new(w, emitH, totalZ)
+		wez.CFrame = CFrame.new(track.CenterX, fy + emitH * 0.5, centerZ)
 
 		local barSpan = math.max(6, h - 6)
 		for i, bar in waveScanLines do
 			local frac = (now * scanRate + (i - 1) / #waveScanLines) % 1
-			bar.Color = (i == 1) and tier.CrestColor or tier.Color
-			bar.CFrame = CFrame.new(track.CenterX, fy + 3 + frac * barSpan, waveZ + 5.6)
+			local barZ = (i == 1) and (frontZ - 0.7) or ((i == 2) and centerZ or (backZ + 0.7))
+			bar.Color = (i == 2) and tier.Color or tier.CrestColor
+			bar.CFrame = CFrame.new(track.CenterX, fy + 3 + frac * barSpan, barZ)
 			bar.Transparency = math.clamp(0.18 + fade * 0.82, 0, 1)
 		end
 
@@ -1101,7 +1165,8 @@ local function updateClientWave(root: BasePart?, hum: Humanoid?, dt: number)
 				lastFoamTier = tier.Id
 				waveFoamEmitter.Color = TIER_FOAM_COLORS[tier.Id] or ColorSequence.new(tier.CrestColor, tier.Color)
 			end
-			local wantFoam = (fade < 0.72) and (math.abs(playerZ - waveZ) <= 550)
+			local wallDist = math.max(0, backZ - playerZ, playerZ - frontZ)
+			local wantFoam = (fade < 0.72) and (wallDist <= 550)
 			if waveFoamEmitter.Enabled ~= wantFoam then
 				waveFoamEmitter.Enabled = wantFoam
 			end
@@ -1111,8 +1176,8 @@ local function updateClientWave(root: BasePart?, hum: Humanoid?, dt: number)
 		desiredWaveRumble = 0
 		if hum and root and hum.Health > 0 then
 			isSubmerged = TsunamiConfig.IsInTrackHitBounds(root.Position)
-				and root.Position.Z >= waveZ - 14
-				and root.Position.Z <= waveZ + 12
+				and root.Position.Z >= backZ
+				and root.Position.Z <= frontZ
 				and (not inShelter)
 				and fade < 0.8
 
@@ -1128,7 +1193,7 @@ local function updateClientWave(root: BasePart?, hum: Humanoid?, dt: number)
 				wantEdgeGlowTrans = 0.14
 			end
 
-			local dist = math.abs(root.Position.Z - waveZ)
+			local dist = math.max(0, backZ - root.Position.Z, root.Position.Z - frontZ)
 			if dist < 150 and fade < 0.9 then
 				local atten = (1 - dist / 150) * (1 - fade)
 				if inShelter then
@@ -1141,7 +1206,7 @@ local function updateClientWave(root: BasePart?, hum: Humanoid?, dt: number)
 					wantEdgeGlowTrans = math.min(wantEdgeGlowTrans, 0.24 + (1 - atten) * 0.62)
 				end
 				desiredWaveRumble = atten * 0.46
-			elseif inShelter and playerZ < track.EndZ + 4 and waveZ <= playerZ + 18 then
+			elseif inShelter and playerZ < track.EndZ + 4 and waveZ <= playerZ + halfBack + 4 then
 				wantEdgeGlowColor = Color3.fromRGB(64, 255, 178)
 				wantEdgeGlowTrans = 0.72
 			end

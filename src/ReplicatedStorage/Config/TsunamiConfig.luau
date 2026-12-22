@@ -6,6 +6,8 @@ export type WaveTierDef = {
 	Id: string,
 	Name: string,
 	Speed: number,
+	HitHalfFront: number,
+	HitHalfBack: number,
 	Color: Color3,
 	CrestColor: Color3,
 	ShellColor: Color3,
@@ -59,7 +61,7 @@ TsunamiConfig.Track = {
 	DissipateTailZ = -155,
 	WaveHeight = 120,
 	WaveHitHalfFront = 12,
-	WaveHitHalfBack = 14,
+	WaveHitHalfBack = 60,
 	FirstWaveDelay = 18,
 	CadenceMin = 60,
 	CadenceMax = 75,
@@ -76,6 +78,8 @@ TsunamiConfig.Tiers = {
 		Id = "Aqua",
 		Name = "EMP SWEEP",
 		Speed = 48,
+		HitHalfFront = 12,
+		HitHalfBack = 60,
 		Color = Color3.fromRGB(0, 212, 255),
 		CrestColor = Color3.fromRGB(190, 248, 255),
 		ShellColor = Color3.fromRGB(14, 24, 38),
@@ -90,6 +94,8 @@ TsunamiConfig.Tiers = {
 		Id = "Void",
 		Name = "BLACKOUT PURGE",
 		Speed = 74,
+		HitHalfFront = 12,
+		HitHalfBack = 84,
 		Color = Color3.fromRGB(178, 72, 255),
 		CrestColor = Color3.fromRGB(238, 198, 255),
 		ShellColor = Color3.fromRGB(20, 12, 34),
@@ -104,6 +110,8 @@ TsunamiConfig.Tiers = {
 		Id = "Gold",
 		Name = "OVERDRIVE SCAN",
 		Speed = 102,
+		HitHalfFront = 12,
+		HitHalfBack = 114,
 		Color = Color3.fromRGB(255, 68, 72),
 		CrestColor = Color3.fromRGB(255, 196, 84),
 		ShellColor = Color3.fromRGB(28, 10, 14),
@@ -171,6 +179,13 @@ end
 
 function TsunamiConfig.ComputeWaveZ(startZ: number, startTime: number, speed: number, now: number): number
 	return startZ + math.max(0, now - startTime) * speed
+end
+
+function TsunamiConfig.GetWaveHalfExtents(waveType: string?): (number, number)
+	local tier = waveType and TsunamiConfig.Tiers[waveType]
+	local halfFront = (tier and tier.HitHalfFront) or TsunamiConfig.Track.WaveHitHalfFront
+	local halfBack = (tier and tier.HitHalfBack) or TsunamiConfig.Track.WaveHitHalfBack
+	return halfFront, halfBack
 end
 
 function TsunamiConfig.FindContainingShelter(pos: Vector3): ShelterDef?
