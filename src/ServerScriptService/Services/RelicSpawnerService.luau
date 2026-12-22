@@ -17,6 +17,11 @@ local STARTER_PAD_RESTOCK_SECONDS = 10
 
 local runtimeRelics: Folder
 local relicTemplates: Folder
+local spawnRng = Random.new()
+local sharedOverlapParams = OverlapParams.new()
+sharedOverlapParams.FilterType = Enum.RaycastFilterType.Exclude
+local sharedRayParams = RaycastParams.new()
+sharedRayParams.FilterType = Enum.RaycastFilterType.Exclude
 local serverLuckMultiplier = 1.0
 local serverLuckUntil = 0
 local meteorBoostUntil = 0
@@ -266,7 +271,7 @@ local function attachPickupBillboardAndPrompt(model: Model, def: RelicConfig.Rel
 	bb.Name = "RelicLabel"
 	bb.Size = isMeteorDrop and UDim2.new(10.5, 0, 3.2, 0) or UDim2.new(8.5, 0, 2.8, 0)
 	bb.StudsOffset = Vector3.new(0, isMeteorDrop and 4.4 or 3.6, 0)
-	bb.MaxDistance = isMeteorDrop and 280 or (isStarter and 220 or 140)
+	bb.MaxDistance = isMeteorDrop and 200 or (isStarter and 115 or 85)
 	bb.Parent = primary
 
 	local bg = Instance.new("Frame")
@@ -355,7 +360,10 @@ function RelicSpawnerService.SpawnWorldRelic(zone: string, pos: Vector3, opts: {
 	local isMeteorDrop = o.IsMeteorDrop == true
 	local model = RelicSpawnerService.BuildRelicVisual(def.Id, muts, isRust, not isMeteorDrop)
 	model.Name = (isMeteorDrop and "MeteorRelic_" or "WorldRelic_") .. HttpService:GenerateGUID(false):sub(1, 8)
-	model:PivotTo(CFrame.new(pos + Vector3.new(0, isMeteorDrop and 2.5 or 2.2, 0)))
+	model:PivotTo(
+		CFrame.new(pos + Vector3.new(0, isMeteorDrop and 2.5 or 2.2, 0))
+			* CFrame.Angles(0, spawnRng:NextNumber(0, math.pi * 2), 0)
+	)
 
 	model:SetAttribute("RelicUid", HttpService:GenerateGUID(false))
 	model:SetAttribute("RelicId", def.Id)
@@ -433,17 +441,45 @@ local function isAwayFromPoints(pt: Vector3, avoid: {Vector3}, minDist: number):
 	return true
 end
 
-local function isClearGroundPoint(pt: Vector3): boolean
-	local params = OverlapParams.new()
-	params.FilterType = Enum.RaycastFilterType.Exclude
-	params.FilterDescendantsInstances = runtimeRelics and {runtimeRelics} or {}
-	local hits = workspace:GetPartBoundsInBox(CFrame.new(pt.X, pt.Y + 2.5, pt.Z), Vector3.new(4.5, 3.0, 4.5), params)
+local function isClearGroundPoint(pt: Vector3, expectedY: number?): boolean
+	if runtimeRelics then
+		sharedOverlapParams.FilterDescendantsInstances = {runtimeRelics}
+		sharedRayParams.FilterDescendantsInstances = {runtimeRelics}
+	else
+		sharedOverlapParams.FilterDescendantsInstances = {}
+		sharedRayParams.FilterDescendantsInstances = {}
+	end
+	if expectedY ~= nil then
+		local hit = workspace:Raycast(Vector3.new(pt.X, expectedY + 12, pt.Z), Vector3.new(0, -18, 0), sharedRayParams)
+		if not hit or not hit.Instance.CanCollide or math.abs(hit.Position.Y - expectedY) > 1.5 then
+			return false
+		end
+	end
+	local hits = workspace:GetPartBoundsInBox(CFrame.new(pt.X, pt.Y + 2.5, pt.Z), Vector3.new(4.8, 3.0, 4.8), sharedOverlapParams)
 	for _, part in hits do
 		if part.CanCollide then
 			return false
 		end
 	end
 	return true
+end
+
+local function shuffleList<T>(list: {T})
+	for i = #list, 2, -1 do
+		local j = spawnRng:NextInteger(1, i)
+		list[i], list[j] = list[j], list[i]
+	end
+end
+
+local function collectRelicPositions(filterFn: ((Instance) -> boolean)?): {Vector3}
+	local pts: {Vector3} = {}
+	if not runtimeRelics then return pts end
+	for _, child in runtimeRelics:GetChildren() do
+		if child:IsA("Model") and (not filterFn or filterFn(child)) then
+			table.insert(pts, child:GetPivot().Position)
+		end
+	end
+	return pts
 end
 
 local function getSegmentForZone(zoneId: string): TsunamiConfig.SegmentDef
@@ -455,28 +491,99 @@ local function getSegmentForZone(zoneId: string): TsunamiConfig.SegmentDef
 	return TsunamiConfig.Segments[1]
 end
 
-local function randomPointInSegment(seg: TsunamiConfig.SegmentDef, avoid: {Vector3}?, margin: number?): Vector3
-	local pad = margin or 6
-	local minX = TsunamiConfig.Track.CenterX - TsunamiConfig.Track.HalfWidth + 12
-	local maxX = TsunamiConfig.Track.CenterX + TsunamiConfig.Track.HalfWidth - 12
-	local minZ = math.min(seg.MinZ, seg.MaxZ)
-	local maxZ = math.max(seg.MinZ, seg.MaxZ)
-	for _ = 1, 24 do
-		local pt = Vector3.new(math.random(minX, maxX), seg.FloorY, math.random(minZ, maxZ))
-		if not TsunamiConfig.IsNearAnyShelterFootprint(pt, pad)
-			and (not avoid or isAwayFromPoints(pt, avoid, 12))
-			and isClearGroundPoint(pt)
+local function randomPointInSegment(
+	seg: TsunamiConfig.SegmentDef,
+	avoid: {Vector3}?,
+	margin: number?,
+	minSpacing: number?,
+	cellBounds: {MinX: number, MaxX: number, MinZ: number, MaxZ: number}?
+): Vector3
+	local pad = margin or 7
+	local segMinX = TsunamiConfig.Track.CenterX - TsunamiConfig.Track.HalfWidth + 14
+	local segMaxX = TsunamiConfig.Track.CenterX + TsunamiConfig.Track.HalfWidth - 14
+	local segMinZ = math.min(seg.MinZ, seg.MaxZ) + 5
+	local segMaxZ = math.max(seg.MinZ, seg.MaxZ) - 5
+	local baseSpacing = minSpacing or 22
+
+	-- Pass 1: organic continuous pick inside assigned jittered cell (if provided)
+	if cellBounds then
+		local cxMin = math.max(segMinX, cellBounds.MinX)
+		local cxMax = math.min(segMaxX, cellBounds.MaxX)
+		local czMin = math.max(segMinZ, cellBounds.MinZ)
+		local czMax = math.min(segMaxZ, cellBounds.MaxZ)
+		if cxMax > cxMin and czMax > czMin then
+			for _ = 1, 16 do
+				local pt = Vector3.new(spawnRng:NextNumber(cxMin, cxMax), seg.FloorY, spawnRng:NextNumber(czMin, czMax))
+				if not TsunamiConfig.IsNearAnyShelterFootprint(pt, pad)
+					and (not avoid or isAwayFromPoints(pt, avoid, baseSpacing))
+					and isClearGroundPoint(pt, seg.FloorY)
+				then
+					return pt
+				end
+			end
+		end
+	end
+
+	-- Pass 2: full-segment continuous scatter with progressive spacing relaxation (never stacks on fixed ±36!)
+	local spacingTiers = {baseSpacing, math.max(14, baseSpacing * 0.68), 10}
+	for _, spacing in spacingTiers do
+		for _ = 1, 24 do
+			local pt = Vector3.new(spawnRng:NextNumber(segMinX, segMaxX), seg.FloorY, spawnRng:NextNumber(segMinZ, segMaxZ))
+			if not TsunamiConfig.IsNearAnyShelterFootprint(pt, pad)
+				and (not avoid or isAwayFromPoints(pt, avoid, spacing))
+				and isClearGroundPoint(pt, seg.FloorY)
+			then
+				return pt
+			end
+		end
+	end
+
+	-- Pass 3: any clear shelter-free random spot inside segment
+	for _ = 1, 20 do
+		local pt = Vector3.new(spawnRng:NextNumber(segMinX, segMaxX), seg.FloorY, spawnRng:NextNumber(segMinZ, segMaxZ))
+		if not TsunamiConfig.IsNearAnyShelterFootprint(pt, math.max(4, pad - 2))
+			and isClearGroundPoint(pt, seg.FloorY)
 		then
 			return pt
 		end
 	end
-	local fallbackX = (math.random() < 0.5) and (TsunamiConfig.Track.CenterX - 36) or (TsunamiConfig.Track.CenterX + 36)
-	return Vector3.new(fallbackX, seg.FloorY, math.floor((minZ + maxZ) * 0.5))
+
+	return Vector3.new(spawnRng:NextNumber(segMinX, segMaxX), seg.FloorY, spawnRng:NextNumber(segMinZ, segMaxZ))
 end
 
-local function randomPointForZone(zone: string, _meteorMode: boolean?): Vector3
+local function buildJitteredSegmentCells(seg: TsunamiConfig.SegmentDef, count: number): {{MinX: number, MaxX: number, MinZ: number, MaxZ: number}}
+	local segMinX = TsunamiConfig.Track.CenterX - TsunamiConfig.Track.HalfWidth + 14
+	local segMaxX = TsunamiConfig.Track.CenterX + TsunamiConfig.Track.HalfWidth - 14
+	local segMinZ = math.min(seg.MinZ, seg.MaxZ) + 5
+	local segMaxZ = math.max(seg.MinZ, seg.MaxZ) - 5
+	local cols = 4
+	local rows = math.max(3, math.ceil((count + 2) / cols))
+	local cellW = (segMaxX - segMinX) / cols
+	local cellD = (segMaxZ - segMinZ) / rows
+	-- Slight 22% cell-overflow jitter erases any hint of a grid while guaranteeing wide coverage
+	local overflowX = cellW * 0.22
+	local overflowZ = cellD * 0.22
+	local cells: {{MinX: number, MaxX: number, MinZ: number, MaxZ: number}} = {}
+	for c = 0, cols - 1 do
+		for r = 0, rows - 1 do
+			table.insert(cells, {
+				MinX = segMinX + c * cellW - overflowX,
+				MaxX = segMinX + (c + 1) * cellW + overflowX,
+				MinZ = segMinZ + r * cellD - overflowZ,
+				MaxZ = segMinZ + (r + 1) * cellD + overflowZ,
+			})
+		end
+	end
+	shuffleList(cells)
+	return cells
+end
+
+local function randomPointForZone(zone: string, meteorMode: boolean?): Vector3
 	local seg = getSegmentForZone(zone)
-	return randomPointInSegment(seg, nil, 6)
+	local existing = collectRelicPositions(function(child)
+		return child:GetAttribute("Zone") == zone or child:GetAttribute("SegmentIndex") == seg.Index
+	end)
+	return randomPointInSegment(seg, existing, meteorMode and 10 or 7, meteorMode and 20 or 18)
 end
 
 function RelicSpawnerService.SpawnMeteorDrops(onStrike: ((Vector3) -> ())?): (number, {string})
@@ -521,13 +628,26 @@ local function hasStarterPadRelic(padIndex: number): boolean
 	return false
 end
 
+local function pickStarterPoint(padIndex: number): Vector3
+	local px = -297 + (padIndex - 1) * 54
+	local existingStarters = collectRelicPositions(function(child)
+		return child:GetAttribute("IsStarter") == true
+	end)
+	for _ = 1, 18 do
+		local pt = Vector3.new(px + spawnRng:NextNumber(-15, 15), 0.5, spawnRng:NextNumber(-68, -16))
+		if isAwayFromPoints(pt, existingStarters, 16) and isClearGroundPoint(pt, 0.0) then
+			return pt
+		end
+	end
+	return Vector3.new(px, 0.5, -25)
+end
+
 local function spawnStarterRelicAtPad(padIndex: number)
 	if hasStarterPadRelic(padIndex) then
 		return
 	end
-	local px = -297 + (padIndex - 1) * 54
 	local starterId = STARTER_POOL[((padIndex - 1) % #STARTER_POOL) + 1]
-	RelicSpawnerService.SpawnWorldRelic("Zone1", Vector3.new(px, 0.5, -25), {
+	RelicSpawnerService.SpawnWorldRelic("Zone1", pickStarterPoint(padIndex), {
 		IsStarter = true,
 		StarterPadIndex = padIndex,
 		ForcedDef = RelicConfig.ById[starterId],
@@ -581,10 +701,13 @@ function RelicSpawnerService.DealZoneSegment(segIndex: number, waveType: string,
 		highMut = true
 	end
 
-	local placed: {Vector3} = {}
+	local placed: {Vector3} = collectRelicPositions(function(child)
+		return child:GetAttribute("SegmentIndex") == segIndex and child:GetAttribute("Dropped") == true
+	end)
+	local cells = buildJitteredSegmentCells(seg, seg.Count)
 	local spawned = 0
-	for _ = 1, seg.Count do
-		local pt = randomPointInSegment(seg, placed, 6)
+	for i = 1, seg.Count do
+		local pt = randomPointInSegment(seg, placed, 7, 22, cells[i])
 		table.insert(placed, pt)
 		local def, muts = RelicSpawnerService.RollRelicForZone(poolZone, luck, highMut)
 		local m = RelicSpawnerService.SpawnWorldRelic(poolZone, pt, {
@@ -598,7 +721,7 @@ function RelicSpawnerService.DealZoneSegment(segIndex: number, waveType: string,
 
 	-- 3. Gold Meteor Wave: spawn 1 bonus Meteor Egg on Meteor segments
 	if waveType == "Gold" and seg.GoldMeteorPool then
-		local mPos = randomPointInSegment(seg, placed, 7)
+		local mPos = randomPointInSegment(seg, placed, 10, 20)
 		table.insert(placed, mPos)
 		local mDef, mMuts = RelicSpawnerService.RollRelicForZone(seg.GoldMeteorPool, 2.0, true)
 		if onMeteorStrike then
