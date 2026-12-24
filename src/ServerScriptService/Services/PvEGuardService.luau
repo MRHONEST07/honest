@@ -1,6 +1,6 @@
 --!native
 --!strict
--- Hybrid PvE Patrol Guards (18 total + 3 Bosses) & 3 Unified Overlap Hazard Classes (Pulse / Sweeper / Rotator)
+-- Hybrid PvE Patrol Guards (6 Patrol Guards + 1 Zone 6 Boss) & 3 Unified Overlap Hazard Classes (Pulse / Sweeper / Rotator)
 -- Empty-handed players see pure time-function Lerp + pingpong patrols; carrying thieves trigger leashed pursuit!
 -- 20Hz server tick; static/dynamic local-space overlap checks; chase/turnaround flash telegraph; 25% Cash Insurance on drop.
 
@@ -36,15 +36,76 @@ local RAY_WALL_MAX_NORMAL_Y = 0.7
 local BOSS_HOVER_BOB_AMP = 1.4
 local BOSS_MIN_FLOOR_CLEARANCE = 1.40
 local BOSS_HOME_POS = Vector3.new(0, 42.0, -1502)
-local BOSS_ORBIT_RADIUS = 28
+local BOSS_MIN_X = -88
+local BOSS_MAX_X = 88
+local BOSS_MIN_Z = -1555
+local BOSS_MAX_Z = -1390
+local BOSS_ZONE_MIN_X = -108
+local BOSS_ZONE_MAX_X = 108
+local BOSS_ZONE_MIN_Z = -1585
+local BOSS_ZONE_MAX_Z = -1374
+local BOSS_ZONE_MIN_Y = 38.0
+local BOSS_ZONE_MAX_Y = 66.0
+local BOSS_PATROL_SPEED = 18.0
+local BOSS_CHASE_SPEED = 29.0
+local BOSS_ATTACK_TRIGGER_RADIUS = 24.0
+local BOSS_ATTACK_RADIUS = 24.0
+local BOSS_WINDUP_DURATION = 1.25
+local BOSS_STRIKE_DURATION = 0.35
+local BOSS_RECOVER_DURATION = 1.25
+local BOSS_BODY_RADIUS = 5.5
+local BOSS_STRIKE_MIN_DY = -4.0
+local BOSS_STRIKE_MAX_DY = 14.0
 
+-- Multi-waypoint patrol loop across Zone 6 (all clear of Shelter_Z6_A at (-56, 42.9, -1460) Radius=8)
+local BOSS_WAYPOINTS: {Vector3} = {
+	Vector3.new(0, 42.0, -1495),
+	Vector3.new(54, 42.0, -1445),
+	Vector3.new(56, 42.0, -1535),
+	Vector3.new(-28, 42.0, -1538),
+	Vector3.new(-24, 42.0, -1432),
+}
+
+type BossStateName = "PATROL" | "CHASE" | "WINDUP" | "STRIKE" | "RECOVER"
 type HazardDamage = {Lethal: boolean, PushForce: number, SlowDuration: number, CanDropRelic: boolean, Reason: string}
 type PlayerSnapshot = {Player: Player, Pos: Vector3, FeetOffset: number, HeadOffset: number, Cloaked: boolean, NewbieProtected: boolean, Carrying: boolean}
 type FlashPart = {Part: BasePart, BaseColor: Color3}
 type ShelterCircle = {CenterX: number, CenterZ: number, Radius: number, RadiusSq: number}
 type GuardSpec = {Name: string, Rookie: boolean, A: Vector3, B: Vector3, Speed: number, ChaseSpeed: number, DetectRadius: number, MinX: number, MaxX: number, MinZ: number, MaxZ: number, Phase: number, HoverY: number, Radius: number, VertTol: number, Label: string}
 type GuardAgent = {Model: Model, PointA: Vector3, PointB: Vector3, DirAB: Vector3, LegTime: number, Phase: number, HoverY: number, HoverOffset: number, BodyRadius: number, SphereRadius: number, SkinMargin: number, ShelterCircles: {ShelterCircle}, FlankSign: number, CurrentPos: Vector3, ChaseSpeed: number, DetectRadiusSq: number, MinX: number, MaxX: number, MinZ: number, MaxZ: number, ContactRadiusSq: number, VerticalTolerance: number, UseWaddle: boolean, IsZone1Rookie: boolean, ZoneLabel: string, FlashParts: {FlashPart}, WarnState: number, IsChasing: boolean, PursuitTargetUserId: number?, BurstUntil: number, AlertGui: BillboardGui?, AlertLabel: TextLabel?, HideGuiWhenIdle: boolean, IdleLabel: string, IdleColor: Color3}
-type BossEntity = {Name: string, Model: Model, HomePos: Vector3, HoverOffset: number, OrbitRadius: number, AttackRadius: number, NextAttackAt: number, AttackInterval: number}
+type BossEntity = {
+	Name: string,
+	Model: Model,
+	RootPart: BasePart,
+	HomePos: Vector3,
+	CurrentPos: Vector3,
+	LookDir: Vector3,
+	HoverOffset: number,
+	BodyRadius: number,
+	SphereRadius: number,
+	SkinMargin: number,
+	ShelterCircles: {ShelterCircle},
+	FlankSign: number,
+	MinX: number,
+	MaxX: number,
+	MinZ: number,
+	MaxZ: number,
+	Waypoints: {Vector3},
+	WaypointIndex: number,
+	StuckTime: number,
+	PatrolSpeed: number,
+	ChaseSpeed: number,
+	AttackTriggerRadius: number,
+	AttackRadius: number,
+	State: BossStateName,
+	StateStart: number,
+	StateEnd: number,
+	TargetUserId: number?,
+	StrikePos: Vector3,
+	StrikeHitApplied: boolean,
+	WarningRing: Part?,
+	WarningFill: Part?,
+}
 type PulseStyle = {Cycle: number, WarnAt: number, ActiveAt: number, OffColor: Color3, OffTrans: number, WarnColor: Color3, WarnTrans: number, ActiveColor: Color3, ActiveTrans: number}
 type PulseHazard = {Part: BasePart, Half: Vector3, IsCylinder: boolean, HalfX: number, RadiusSq: number, CycleOffset: number, Style: PulseStyle?, LastPhase: number, Damage: HazardDamage, VisualBars: {BasePart}?}
 type SweeperHazard = {Part: BasePart, Half: Vector3, BaseX: number, BaseY: number, BaseZ: number, Phase: number, YAmp: number, YFreq: number, ZAmp: number, ZFreq: number, Damage: HazardDamage}
@@ -108,6 +169,19 @@ local function measureModelBounds(model: Model): (number, number)
 	return minLocalY, math.clamp(maxHoriz, 2.8, 4.2)
 end
 
+local function measureModelMinYRelativeTo(model: Model, refCF: CFrame): number
+	local minLocalY = math.huge
+	for _, d in model:GetDescendants() do
+		if d:IsA("BasePart") then
+			local rel = refCF:ToObjectSpace(d.CFrame)
+			local sz = d.Size
+			local hy = (math.abs(rel.XVector.Y) * sz.X + math.abs(rel.YVector.Y) * sz.Y + math.abs(rel.ZVector.Y) * sz.Z) * 0.5
+			minLocalY = math.min(minLocalY, rel.Position.Y - hy)
+		end
+	end
+	return (minLocalY == math.huge) and -11.5 or minLocalY
+end
+
 local function buildShelterCircles(minX: number, maxX: number, minZ: number, maxZ: number, padXZ: number): {ShelterCircle}
 	local circles: {ShelterCircle} = {}
 	for _, s in TsunamiConfig.Shelters do
@@ -148,19 +222,19 @@ local function castHorizontalWall(origin: Vector3, dirXZ: Vector3, dist: number,
 	return nil
 end
 
-local function trySphereMove(originY: number, fromX: number, fromZ: number, moveX: number, moveZ: number, g: GuardAgent): (number, number)
+local function trySphereMoveParams(originY: number, fromX: number, fromZ: number, moveX: number, moveZ: number, sphereR: number, skinMargin: number): (number, number)
 	local moveLen = math.sqrt(moveX * moveX + moveZ * moveZ)
 	if moveLen <= 0.0001 then
 		return fromX, fromZ
 	end
 	local dir = Vector3.new(moveX / moveLen, 0, moveZ / moveLen)
 	local origin = Vector3.new(fromX, originY, fromZ)
-	local hit = castHorizontalWall(origin, dir, moveLen + g.SkinMargin, g.SphereRadius)
+	local hit = castHorizontalWall(origin, dir, moveLen + skinMargin, sphereR)
 	if not hit then
 		return fromX + moveX, fromZ + moveZ
 	end
 
-	local allowed = math.max(0, hit.Distance - g.SkinMargin)
+	local allowed = math.max(0, hit.Distance - skinMargin)
 	local curX = fromX + dir.X * allowed
 	local curZ = fromZ + dir.Z * allowed
 	local remX = moveX - dir.X * allowed
@@ -175,18 +249,22 @@ local function trySphereMove(originY: number, fromX: number, fromZ: number, move
 		local slideLen = math.sqrt(slideX * slideX + slideZ * slideZ)
 		if slideLen > 0.01 then
 			local slideDir = Vector3.new(slideX / slideLen, 0, slideZ / slideLen)
-			local slideHit = castHorizontalWall(Vector3.new(curX, originY, curZ), slideDir, slideLen + g.SkinMargin, g.SphereRadius)
+			local slideHit = castHorizontalWall(Vector3.new(curX, originY, curZ), slideDir, slideLen + skinMargin, sphereR)
 			if not slideHit then
 				curX += slideX
 				curZ += slideZ
 			else
-				local slideAllowed = math.max(0, slideHit.Distance - g.SkinMargin)
+				local slideAllowed = math.max(0, slideHit.Distance - skinMargin)
 				curX += slideDir.X * slideAllowed
 				curZ += slideDir.Z * slideAllowed
 			end
 		end
 	end
 	return curX, curZ
+end
+
+local function trySphereMove(originY: number, fromX: number, fromZ: number, moveX: number, moveZ: number, g: GuardAgent): (number, number)
+	return trySphereMoveParams(originY, fromX, fromZ, moveX, moveZ, g.SphereRadius, g.SkinMargin)
 end
 
 local function moveGuardWithCollision(g: GuardAgent, aimX: number, aimZ: number, stepDist: number): (number, number, number)
@@ -248,6 +326,67 @@ local function moveGuardWithCollision(g: GuardAgent, aimX: number, aimZ: number,
 
 	local finalFloorY = TsunamiConfig.GetFloorYAtZ(candZ)
 	return candX, candZ, finalFloorY + g.HoverOffset
+end
+
+local function moveBossWithCollision(b: BossEntity, aimX: number, aimZ: number, stepDist: number): (number, number, number)
+	local prevX, prevZ = b.CurrentPos.X, b.CurrentPos.Z
+	local dx, dz = aimX - prevX, aimZ - prevZ
+	local dist = math.sqrt(dx * dx + dz * dz)
+	if dist <= 0.0001 or stepDist <= 0.0001 then
+		local fy = TsunamiConfig.GetFloorYAtZ(prevZ)
+		return prevX, prevZ, fy + b.HoverOffset
+	end
+
+	local moveLen = math.min(dist, stepDist)
+	local moveX = (dx / dist) * moveLen
+	local moveZ = (dz / dist) * moveLen
+	local originY = TsunamiConfig.GetFloorYAtZ(prevZ) + math.max(b.HoverOffset, 5.5)
+
+	local candX, candZ = trySphereMoveParams(originY, prevX, prevZ, moveX, moveZ, b.SphereRadius, b.SkinMargin)
+	local hitShelter = false
+
+	for _, c in b.ShelterCircles do
+		if not isStrictlyInsideCircle(candX, candZ, c) then continue end
+		hitShelter = true
+		if isStrictlyInsideCircle(prevX, prevZ, c) then
+			candX, candZ = pushOutOfCircle(candX, candZ, c)
+			continue
+		end
+
+		-- Tangent flank steering around Shelter_Z6_A circular dome (sticky sign prevents oscillation)
+		local rx, rz = prevX - c.CenterX, prevZ - c.CenterZ
+		local rLen = math.sqrt(rx * rx + rz * rz)
+		if rLen < 0.001 then
+			candX, candZ = pushOutOfCircle(candX, candZ, c)
+			continue
+		end
+		local tx, tz = -rz / rLen, rx / rLen
+		if b.FlankSign == 0 then
+			local aimDot = (aimX - prevX) * tx + (aimZ - prevZ) * tz
+			b.FlankSign = (aimDot >= 0) and 1 or -1
+		end
+		candX, candZ = trySphereMoveParams(originY, prevX, prevZ, tx * b.FlankSign * moveLen, tz * b.FlankSign * moveLen, b.SphereRadius, b.SkinMargin)
+		if isStrictlyInsideCircle(candX, candZ, c) then
+			candX, candZ = pushOutOfCircle(candX, candZ, c)
+		end
+	end
+
+	if not hitShelter then
+		b.FlankSign = 0
+	end
+
+	candX = math.clamp(candX, b.MinX, b.MaxX)
+	candZ = math.clamp(candZ, b.MinZ, b.MaxZ)
+	for _, c in b.ShelterCircles do
+		if isStrictlyInsideCircle(candX, candZ, c) then
+			candX, candZ = pushOutOfCircle(candX, candZ, c)
+		end
+	end
+	candX = math.clamp(candX, b.MinX, b.MaxX)
+	candZ = math.clamp(candZ, b.MinZ, b.MaxZ)
+
+	local finalFloorY = TsunamiConfig.GetFloorYAtZ(candZ)
+	return candX, candZ, finalFloorY + b.HoverOffset
 end
 
 local function isInAnyShelterCircle(g: GuardAgent, x: number, z: number): boolean
@@ -312,6 +451,17 @@ local function killPlayerByNpc(player: Player, origin: Vector3, npcName: string)
 	hum.Health = 0
 end
 
+-- Dedicated Boss lethal strike: never silently dropped by prior non-lethal hitCooldown
+local function killPlayerByBoss(player: Player, origin: Vector3, bossName: string)
+	local char = player.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not hum or hum.Health <= 0 or not char:FindFirstChild("HumanoidRootPart") then return end
+	hitCooldown[player.UserId] = workspace:GetServerTimeNow()
+	handleRelicDrop(player, origin, "Eliminated by " .. bossName)
+	DataProfileService.Notify(player, "CRUSHED by " .. bossName .. "! Escape the red impact ring or shelter in Dome 6!", "Warning", 3.5)
+	hum.Health = 0
+end
+
 local function hitPlayerNonLethal(player: Player, origin: Vector3, pushForce: number, slowDuration: number, canDropRelic: boolean, reason: string)
 	local now = workspace:GetServerTimeNow()
 	if (now - (hitCooldown[player.UserId] or 0)) < 1.6 then return end
@@ -348,43 +498,100 @@ local function isOverlappingHazard(snap: PlayerSnapshot, part: BasePart, half: V
 	return (lp.Y - snap.FeetOffset) <= half.Y and (lp.Y + snap.HeadOffset) >= -half.Y
 end
 
-local function spawnTelegraphedBossShockwave(boss: BossEntity, center: Vector3)
+local function clearBossWarningParts(b: BossEntity)
+	if b.WarningRing then
+		if b.WarningRing.Parent then b.WarningRing:Destroy() end
+		b.WarningRing = nil
+	end
+	if b.WarningFill then
+		if b.WarningFill.Parent then b.WarningFill:Destroy() end
+		b.WarningFill = nil
+	end
+end
+
+local function spawnBossWarningParts(b: BossEntity, center: Vector3, radius: number)
+	clearBossWarningParts(b)
+
 	local ring = Instance.new("Part")
-	ring.Name, ring.Shape = "BossWarningRing", Enum.PartType.Cylinder
-	ring.Anchored, ring.CanCollide, ring.CastShadow = true, false, false
-	ring.Material, ring.Color, ring.Transparency = Enum.Material.SmoothPlastic, Color3.fromRGB(255, 84, 84), 0.45
-	ring.Size = Vector3.new(0.45, 6, 6)
-	ring.CFrame = CFrame.new(center.X, center.Y + 0.35, center.Z) * CFrame.Angles(0, 0, math.rad(90))
+	ring.Name = "BossWarningRing"
+	ring.Shape = Enum.PartType.Cylinder
+	ring.Anchored = true
+	ring.CanCollide = false
+	ring.CanQuery = false
+	ring.CanTouch = false
+	ring.CastShadow = false
+	ring.Material = Enum.Material.Neon
+	ring.Color = Color3.fromRGB(255, 52, 68)
+	ring.Transparency = 0.68
+	ring.Size = Vector3.new(0.18, radius * 2, radius * 2)
+	ring.CFrame = CFrame.new(center.X, center.Y + 0.28, center.Z) * CFrame.Angles(0, 0, math.rad(90))
 	ring.Parent = hazardsFolder
 
-	DataProfileService.FireVFX(nil, "BossTelegraph", center, boss.AttackRadius)
+	local fill = Instance.new("Part")
+	fill.Name = "BossWarningFill"
+	fill.Shape = Enum.PartType.Cylinder
+	fill.Anchored = true
+	fill.CanCollide = false
+	fill.CanQuery = false
+	fill.CanTouch = false
+	fill.CastShadow = false
+	fill.Material = Enum.Material.SmoothPlastic
+	fill.Color = Color3.fromRGB(255, 78, 68)
+	fill.Transparency = 0.58
+	fill.Size = Vector3.new(0.24, 4, 4)
+	fill.CFrame = CFrame.new(center.X, center.Y + 0.34, center.Z) * CFrame.Angles(0, 0, math.rad(90))
+	fill.Parent = hazardsFolder
 
-	task.spawn(function()
-		local steps, maxDia = 14, boss.AttackRadius * 2
-		for s = 1, steps do
-			if not ring.Parent then return end
-			local alpha = s / steps
-			local dia = 6 + (maxDia - 6) * alpha
-			ring.Size = Vector3.new(0.45, dia, dia)
-			ring.Transparency = 0.55 - alpha * 0.35
-			task.wait(1.40 / steps)
-		end
-		if ring.Parent then
-			ring.Color, ring.Transparency = Color3.fromRGB(255, 220, 70), 0.05
-			Debris:AddItem(ring, 0.35)
-		end
-		DataProfileService.FireVFX(nil, "BossShockwave", center, boss.AttackRadius)
-		for _, player in Players:GetPlayers() do
-			local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
-			if root
-				and not WorldCycleService.IsPositionShielded(root.Position)
-				and Vector3.new(root.Position.X - center.X, 0, root.Position.Z - center.Z).Magnitude <= boss.AttackRadius
-				and math.abs(root.Position.Y - center.Y) <= 12
-			then
-				killPlayerByNpc(player, center, boss.Name)
-			end
-		end
-	end)
+	b.WarningRing = ring
+	b.WarningFill = fill
+end
+
+local function updateBossWarningParts(b: BossEntity, alpha: number)
+	local clamped = math.clamp(alpha, 0, 1)
+	local fill = b.WarningFill
+	if fill and fill.Parent then
+		local maxDia = b.AttackRadius * 2
+		local dia = 4 + (maxDia - 4) * clamped
+		fill.Size = Vector3.new(0.24, dia, dia)
+		fill.Transparency = 0.58 - clamped * 0.32
+		fill.Color = Color3.fromRGB(255, math.floor(110 - clamped * 72), math.floor(68 - clamped * 24))
+	end
+	local ring = b.WarningRing
+	if ring and ring.Parent then
+		ring.Transparency = 0.68 - clamped * 0.22
+	end
+end
+
+local function executeBossStrikeHit(b: BossEntity)
+	local flashColor = Color3.fromRGB(255, 218, 72)
+	if b.WarningRing and b.WarningRing.Parent then
+		b.WarningRing.Color = flashColor
+		b.WarningRing.Transparency = 0.12
+	end
+	if b.WarningFill and b.WarningFill.Parent then
+		local maxDia = b.AttackRadius * 2
+		b.WarningFill.Size = Vector3.new(0.28, maxDia, maxDia)
+		b.WarningFill.Color = flashColor
+		b.WarningFill.Transparency = 0.12
+	end
+
+	local center = b.StrikePos
+	local radiusSq = b.AttackRadius * b.AttackRadius
+	DataProfileService.FireVFX(nil, "BossShockwave", center, b.AttackRadius)
+
+	for _, player in Players:GetPlayers() do
+		local char = player.Character
+		local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		if not root or not hum or hum.Health <= 0 then continue end
+		if WorldCycleService.IsPositionShielded(root.Position) then continue end
+		local dx = root.Position.X - center.X
+		local dz = root.Position.Z - center.Z
+		if (dx * dx + dz * dz) > radiusSq then continue end
+		local dy = root.Position.Y - center.Y
+		if dy < BOSS_STRIKE_MIN_DY or dy > BOSS_STRIKE_MAX_DY then continue end
+		killPlayerByBoss(player, center, b.Name)
+	end
 end
 
 local function createHoverChaseTag(model: Model): (BillboardGui?, TextLabel?)
@@ -495,19 +702,86 @@ local function spawnEnemies()
 	if overlordTpl then
 		local vaultBoss = overlordTpl:Clone() :: Model
 		vaultBoss.Name = "SingularityOverlordBoss"
-		local bossMinY = measureModelBounds(vaultBoss)
+		vaultBoss.ModelStreamingMode = Enum.ModelStreamingMode.Atomic
+
+		for _, d in vaultBoss:GetDescendants() do
+			if d:IsA("BasePart") then
+				d.Anchored = true
+				d.CanCollide = false
+				d.CanQuery = false
+				d.CanTouch = false
+			end
+		end
+
+		local torso = (vaultBoss:FindFirstChild("Torso") or vaultBoss.PrimaryPart or vaultBoss:FindFirstChildWhichIsA("BasePart")) :: BasePart?
+		local bossMinY = torso and measureModelMinYRelativeTo(vaultBoss, torso.CFrame) or -11.5
 		local bossHoverOffset = math.max(0, -bossMinY) + BOSS_HOVER_BOB_AMP + BOSS_MIN_FLOOR_CLEARANCE
-		vaultBoss:PivotTo(CFrame.new(BOSS_HOME_POS.X, BOSS_HOME_POS.Y + bossHoverOffset, BOSS_HOME_POS.Z))
+		local wp1 = BOSS_WAYPOINTS[1]
+		local initPos = Vector3.new(wp1.X, wp1.Y + bossHoverOffset, wp1.Z)
+		if torso then
+			vaultBoss.PrimaryPart = torso
+			vaultBoss:PivotTo(CFrame.new(initPos))
+		else
+			vaultBoss:PivotTo(CFrame.new(initPos))
+		end
+
+		-- Single replicated root anchor so server sends 1 CFrame/tick instead of 200+ anchored parts
+		local bossRoot = Instance.new("Part")
+		bossRoot.Name = "BossRoot"
+		bossRoot.Size = Vector3.new(1, 1, 1)
+		bossRoot.Anchored = true
+		bossRoot.CanCollide = false
+		bossRoot.CanQuery = false
+		bossRoot.CanTouch = false
+		bossRoot.CastShadow = false
+		bossRoot.Transparency = 1
+		bossRoot.CFrame = CFrame.new(initPos)
+		bossRoot.Parent = vaultBoss
+		vaultBoss.PrimaryPart = bossRoot
+
+		vaultBoss:SetAttribute("BossState", "PATROL")
+		vaultBoss:SetAttribute("BossStateStart", now)
+		vaultBoss:SetAttribute("BossStateDuration", 0)
+		vaultBoss:SetAttribute("BossStrikePos", initPos)
+		vaultBoss:SetAttribute("BossAttackRadius", BOSS_ATTACK_RADIUS)
 		vaultBoss.Parent = hazardsFolder
+
+		local bossSphereR = math.clamp(BOSS_BODY_RADIUS * 0.6, 1.8, 2.8)
+		local bossSkinMargin = math.max(0.8, BOSS_BODY_RADIUS - bossSphereR + GUARD_WALL_SKIN_PAD)
+		local bossShelters = buildShelterCircles(BOSS_MIN_X, BOSS_MAX_X, BOSS_MIN_Z, BOSS_MAX_Z, BOSS_BODY_RADIUS + GUARD_SHELTER_MARGIN)
+
 		table.insert(bosses, {
 			Name = "Singularity Overlord",
 			Model = vaultBoss,
+			RootPart = bossRoot,
 			HomePos = BOSS_HOME_POS,
+			CurrentPos = initPos,
+			LookDir = Vector3.new(0, 0, -1),
 			HoverOffset = bossHoverOffset,
-			OrbitRadius = BOSS_ORBIT_RADIUS,
-			AttackRadius = 32,
-			NextAttackAt = now + 3.0,
-			AttackInterval = 3.6,
+			BodyRadius = BOSS_BODY_RADIUS,
+			SphereRadius = bossSphereR,
+			SkinMargin = bossSkinMargin,
+			ShelterCircles = bossShelters,
+			FlankSign = 0,
+			MinX = BOSS_MIN_X,
+			MaxX = BOSS_MAX_X,
+			MinZ = BOSS_MIN_Z,
+			MaxZ = BOSS_MAX_Z,
+			Waypoints = BOSS_WAYPOINTS,
+			WaypointIndex = 2,
+			StuckTime = 0,
+			PatrolSpeed = BOSS_PATROL_SPEED,
+			ChaseSpeed = BOSS_CHASE_SPEED,
+			AttackTriggerRadius = BOSS_ATTACK_TRIGGER_RADIUS,
+			AttackRadius = BOSS_ATTACK_RADIUS,
+			State = "PATROL",
+			StateStart = now,
+			StateEnd = 0,
+			TargetUserId = nil,
+			StrikePos = initPos,
+			StrikeHitApplied = false,
+			WarningRing = nil,
+			WarningFill = nil,
 		})
 	end
 end
@@ -713,7 +987,174 @@ local function onRelicGrabbed(player: Player, grabPos: Vector3)
 	end
 end
 
-local function stepGuardsAndBosses(now: number, snaps: {PlayerSnapshot})
+local function setBossState(b: BossEntity, newState: BossStateName, now: number, duration: number, strikePos: Vector3?)
+	b.State = newState
+	b.StateStart = now
+	b.StateEnd = (duration > 0) and (now + duration) or 0
+	b.Model:SetAttribute("BossState", newState)
+	b.Model:SetAttribute("BossStateStart", now)
+	b.Model:SetAttribute("BossStateDuration", duration)
+	if strikePos then
+		b.StrikePos = strikePos
+		b.Model:SetAttribute("BossStrikePos", strikePos)
+	end
+end
+
+local function isSnapValidBossTarget(snap: PlayerSnapshot): boolean
+	if snap.Cloaked or isSnapSafeHaven(snap) then return false end
+	local p = snap.Pos
+	return p.X >= BOSS_ZONE_MIN_X and p.X <= BOSS_ZONE_MAX_X
+		and p.Z >= BOSS_ZONE_MIN_Z and p.Z <= BOSS_ZONE_MAX_Z
+		and p.Y >= BOSS_ZONE_MIN_Y and p.Y <= BOSS_ZONE_MAX_Y
+end
+
+local function acquireBossTarget(b: BossEntity, snaps: {PlayerSnapshot}, snapByUserId: {[number]: PlayerSnapshot}): PlayerSnapshot?
+	local lockedSnap: PlayerSnapshot? = nil
+	local lockedDist = math.huge
+	if b.TargetUserId then
+		local cand = snapByUserId[b.TargetUserId]
+		if cand and isSnapValidBossTarget(cand) then
+			lockedSnap = cand
+			local dx, dz = cand.Pos.X - b.CurrentPos.X, cand.Pos.Z - b.CurrentPos.Z
+			lockedDist = math.sqrt(dx * dx + dz * dz)
+		end
+	end
+
+	local bestSnap: PlayerSnapshot? = nil
+	local bestDist = math.huge
+	for _, snap in snaps do
+		if not isSnapValidBossTarget(snap) then continue end
+		local dx, dz = snap.Pos.X - b.CurrentPos.X, snap.Pos.Z - b.CurrentPos.Z
+		local d = math.sqrt(dx * dx + dz * dz)
+		if d < bestDist then
+			bestDist = d
+			bestSnap = snap
+		end
+	end
+
+	if lockedSnap and (not bestSnap or bestDist >= lockedDist - 15) then
+		return lockedSnap
+	end
+	return bestSnap
+end
+
+local function faceBossTowardXZ(b: BossEntity, targetX: number, targetZ: number)
+	local dx, dz = targetX - b.CurrentPos.X, targetZ - b.CurrentPos.Z
+	local d = math.sqrt(dx * dx + dz * dz)
+	if d > 0.1 then
+		b.LookDir = Vector3.new(dx / d, 0, dz / d)
+	end
+end
+
+local function stepBosses(now: number, dt: number, snaps: {PlayerSnapshot}, snapByUserId: {[number]: PlayerSnapshot})
+	for _, b in bosses do
+		if not b.Model.Parent or not b.RootPart.Parent then
+			clearBossWarningParts(b)
+			continue
+		end
+
+		if b.State == "PATROL" then
+			clearBossWarningParts(b)
+			local target = acquireBossTarget(b, snaps, snapByUserId)
+			if target then
+				b.TargetUserId = target.Player.UserId
+				b.StuckTime = 0
+				b.FlankSign = 0
+				setBossState(b, "CHASE", now, 0, nil)
+			else
+				local wp = b.Waypoints[b.WaypointIndex] or b.HomePos
+				local wdx, wdz = wp.X - b.CurrentPos.X, wp.Z - b.CurrentPos.Z
+				local wDist = math.sqrt(wdx * wdx + wdz * wdz)
+				if wDist <= 4.0 then
+					b.WaypointIndex = (b.WaypointIndex % #b.Waypoints) + 1
+					b.StuckTime = 0
+					wp = b.Waypoints[b.WaypointIndex]
+				end
+				local prevX, prevZ = b.CurrentPos.X, b.CurrentPos.Z
+				local nx, nz, nhy = moveBossWithCollision(b, wp.X, wp.Z, b.PatrolSpeed * dt)
+				local mdx, mdz = nx - prevX, nz - prevZ
+				local mLen = math.sqrt(mdx * mdx + mdz * mdz)
+				b.CurrentPos = Vector3.new(nx, nhy, nz)
+				if mLen > 0.05 then
+					b.LookDir = Vector3.new(mdx / mLen, 0, mdz / mLen)
+					b.StuckTime = 0
+				else
+					b.StuckTime += dt
+					if b.StuckTime >= 0.6 then
+						b.WaypointIndex = (b.WaypointIndex % #b.Waypoints) + 1
+						b.StuckTime = 0
+						b.FlankSign = 0
+					end
+				end
+			end
+		elseif b.State == "CHASE" then
+			local target = acquireBossTarget(b, snaps, snapByUserId)
+			if not target then
+				b.TargetUserId = nil
+				b.FlankSign = 0
+				setBossState(b, "PATROL", now, 0, nil)
+			else
+				b.TargetUserId = target.Player.UserId
+				local tPos = target.Pos
+				local dx, dz = tPos.X - b.CurrentPos.X, tPos.Z - b.CurrentPos.Z
+				local hDist = math.sqrt(dx * dx + dz * dz)
+				faceBossTowardXZ(b, tPos.X, tPos.Z)
+
+				if hDist <= b.AttackTriggerRadius then
+					local sx = math.clamp(tPos.X, b.MinX, b.MaxX)
+					local sz = math.clamp(tPos.Z, b.MinZ, b.MaxZ)
+					local strikePos = Vector3.new(sx, TsunamiConfig.GetFloorYAtZ(sz), sz)
+					faceBossTowardXZ(b, strikePos.X, strikePos.Z)
+					b.FlankSign = 0
+					b.StrikeHitApplied = false
+					setBossState(b, "WINDUP", now, BOSS_WINDUP_DURATION, strikePos)
+					spawnBossWarningParts(b, strikePos, b.AttackRadius)
+					DataProfileService.FireVFX(nil, "BossTelegraph", strikePos, b.AttackRadius, BOSS_WINDUP_DURATION)
+				else
+					local nx, nz, nhy = moveBossWithCollision(b, tPos.X, tPos.Z, b.ChaseSpeed * dt)
+					b.CurrentPos = Vector3.new(nx, nhy, nz)
+					faceBossTowardXZ(b, tPos.X, tPos.Z)
+				end
+			end
+		elseif b.State == "WINDUP" then
+			faceBossTowardXZ(b, b.StrikePos.X, b.StrikePos.Z)
+			local alpha = math.clamp((now - b.StateStart) / BOSS_WINDUP_DURATION, 0, 1)
+			updateBossWarningParts(b, alpha)
+			if now >= b.StateEnd then
+				b.StrikeHitApplied = false
+				setBossState(b, "STRIKE", now, BOSS_STRIKE_DURATION, nil)
+			end
+		elseif b.State == "STRIKE" then
+			faceBossTowardXZ(b, b.StrikePos.X, b.StrikePos.Z)
+			if not b.StrikeHitApplied then
+				b.StrikeHitApplied = true
+				executeBossStrikeHit(b)
+			end
+			if now >= b.StateEnd then
+				clearBossWarningParts(b)
+				setBossState(b, "RECOVER", now, BOSS_RECOVER_DURATION, nil)
+			end
+		elseif b.State == "RECOVER" then
+			faceBossTowardXZ(b, b.StrikePos.X, b.StrikePos.Z)
+			if now >= b.StateEnd then
+				local target = acquireBossTarget(b, snaps, snapByUserId)
+				if target then
+					b.TargetUserId = target.Player.UserId
+					b.FlankSign = 0
+					setBossState(b, "CHASE", now, 0, nil)
+				else
+					b.TargetUserId = nil
+					b.FlankSign = 0
+					setBossState(b, "PATROL", now, 0, nil)
+				end
+			end
+		end
+
+		b.RootPart.CFrame = CFrame.lookAt(b.CurrentPos, b.CurrentPos + b.LookDir)
+	end
+end
+
+local function stepGuardsAndBosses(now: number, dt: number, snaps: {PlayerSnapshot})
 	local snapByUserId: {[number]: PlayerSnapshot} = {}
 	for _, snap in snaps do
 		snapByUserId[snap.Player.UserId] = snap
@@ -846,35 +1287,7 @@ local function stepGuardsAndBosses(now: number, snaps: {PlayerSnapshot})
 		end
 	end
 
-	for i, b in bosses do
-		local ang = now * 0.65 + i * 2
-		local bx, bz = b.HomePos.X + math.cos(ang) * b.OrbitRadius, b.HomePos.Z + math.sin(ang) * b.OrbitRadius
-		local hoverY = b.HomePos.Y + b.HoverOffset + math.sin(now * 2.2) * BOSS_HOVER_BOB_AMP
-		b.Model:PivotTo(CFrame.lookAt(Vector3.new(bx, hoverY, bz), Vector3.new(b.HomePos.X + math.cos(ang + 0.3) * b.OrbitRadius, hoverY, b.HomePos.Z + math.sin(ang + 0.3) * b.OrbitRadius)))
-		if now >= b.NextAttackAt then
-			local closestPos: Vector3? = nil
-			local bestDist = b.AttackRadius * 2.2
-			local thiefPos: Vector3? = nil
-			local bestThiefDist = b.AttackRadius * 3.0
-			local bossOrigin = Vector3.new(bx, b.HomePos.Y, bz)
-			for _, snap in snaps do
-				if snap.Cloaked or isSnapSafeHaven(snap) then continue end
-				local d = (snap.Pos - bossOrigin).Magnitude
-				if snap.Carrying and d < bestThiefDist then
-					bestThiefDist, thiefPos = d, snap.Pos
-				elseif d < bestDist then
-					bestDist, closestPos = d, snap.Pos
-				end
-			end
-			local targetPos = thiefPos or closestPos
-			if targetPos then
-				b.NextAttackAt = now + (thiefPos and (b.AttackInterval * 0.8) or b.AttackInterval)
-				spawnTelegraphedBossShockwave(b, Vector3.new(targetPos.X, b.HomePos.Y, targetPos.Z))
-			else
-				b.NextAttackAt = now + 1.5
-			end
-		end
-	end
+	stepBosses(now, dt, snaps, snapByUserId)
 end
 
 local function stepShelterDomes(now: number, dt: number, snaps: {PlayerSnapshot})
@@ -1116,6 +1529,11 @@ function PvEGuardService.Start()
 				g.PursuitTargetUserId = nil
 			end
 		end
+		for _, b in bosses do
+			if b.TargetUserId == player.UserId then
+				b.TargetUserId = nil
+			end
+		end
 	end)
 
 	local accum = 0
@@ -1150,7 +1568,7 @@ function PvEGuardService.Start()
 		end
 		stepHazards(now, snaps)
 		stepShelterDomes(now, stepDt, snaps)
-		stepGuardsAndBosses(now, snaps)
+		stepGuardsAndBosses(now, stepDt, snaps)
 		stepTsunamiWave(now, snaps)
 	end)
 end
