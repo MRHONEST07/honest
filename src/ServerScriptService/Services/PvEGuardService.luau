@@ -1,6 +1,6 @@
 --!native
 --!strict
--- Hybrid PvE Patrol Guards (6 Patrol Guards + 1 Zone 6 Boss) & 3 Unified Overlap Hazard Classes (Pulse / Sweeper / Rotator)
+-- Hybrid PvE Patrol Guards (5 Patrol Guards across Zones 1-5 + 1 Zone 6 Boss) & 3 Unified Overlap Hazard Classes (Pulse / Sweeper / Rotator)
 -- Empty-handed players see pure time-function Lerp + pingpong patrols; carrying thieves trigger leashed pursuit!
 -- 20Hz server tick; static/dynamic local-space overlap checks; chase/turnaround flash telegraph; 25% Cash Insurance on drop.
 
@@ -127,7 +127,6 @@ local GUARD_SPECS: {GuardSpec} = {
 	{Name = "SkywayGuard_1",   Rookie = false, A = Vector3.new(90, 20.2, -780),  B = Vector3.new(-90, 20.2, -780),Speed = 22.0, ChaseSpeed = 28.0, DetectRadius = 115, MinX = -100, MaxX = 100, MinZ = -858,  MaxZ = -650,  Phase = 0.45, HoverY = 20.2, Radius = 6.5, VertTol = 12, Label = "Aqua Skyway Guard"},
 	{Name = "TempleGuard_1",   Rookie = false, A = Vector3.new(-90, 28.2, -935), B = Vector3.new(90, 28.2, -935), Speed = 24.0, ChaseSpeed = 30.0, DetectRadius = 120, MinX = -100, MaxX = 100, MinZ = -1098, MaxZ = -890,  Phase = 0.70, HoverY = 28.2, Radius = 6.8, VertTol = 12, Label = "Prism Temple Guard"},
 	{Name = "VoidGuard_1",     Rookie = false, A = Vector3.new(90, 36.2, -1225), B = Vector3.new(-90, 36.2, -1225),Speed = 26.0, ChaseSpeed = 32.0, DetectRadius = 125, MinX = -100, MaxX = 100, MinZ = -1338, MaxZ = -1130, Phase = 0.15, HoverY = 36.2, Radius = 7.0, VertTol = 12, Label = "Ultra Rift Guard"},
-	{Name = "VaultGuard_1",    Rookie = false, A = Vector3.new(-90, 46.2, -1425),B = Vector3.new(90, 46.2, -1425),Speed = 27.0, ChaseSpeed = 34.0, DetectRadius = 130, MinX = -100, MaxX = 100, MinZ = -1590, MaxZ = -1375, Phase = 0.55, HoverY = 46.2, Radius = 7.2, VertTol = 14, Label = "Singularity Sentinel"},
 }
 
 local hitCooldown: {[number]: number} = {}
@@ -1477,8 +1476,16 @@ local function stepTsunamiWave(now: number, snaps: {PlayerSnapshot})
 	end
 end
 
+-- Zones 1-5 patrol guards (5) + Zone 6 Boss (1) + active overlap hazards
 function PvEGuardService.GetSummary(): {[string]: number}
-	return {GuardCount = #guards, BossCount = #bosses, PulseCount = #pulseHazards, SweeperCount = #sweeperHazards, RotatorCount = #rotatorHazards}
+	return {
+		GuardCount = #guards,
+		ConfiguredGuardCount = #GUARD_SPECS,
+		BossCount = #bosses,
+		PulseCount = #pulseHazards,
+		SweeperCount = #sweeperHazards,
+		RotatorCount = #rotatorHazards,
+	}
 end
 
 function PvEGuardService.Start()
