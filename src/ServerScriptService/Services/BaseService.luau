@@ -1,5 +1,5 @@
 --!strict
--- Manages 12 Expandable 3-Floor Bases, Owner Collision Groups, Pedestal Unlocking & VIP/Rebirth Visuals
+-- Manages Expandable 3-Floor Bases (Dynamic Count, 180-deg Harbor Rotation-Safe), Owner Collision Groups, Pedestal Unlocking & VIP/Rebirth Visuals
 
 local Players = game:GetService("Players")
 local PhysicsService = game:GetService("PhysicsService")
@@ -14,22 +14,139 @@ local BaseService = {}
 local baseOwners: {[number]: number} = {} -- BaseIndex -> UserId
 local userToBase: {[number]: number} = {} -- UserId -> BaseIndex
 local baseModels: {[number]: Model} = {}
+local baseIndices: {number} = {}
+local assignOrder: {number} = {}
 local defaultLintelColors: {[number]: Color3} = {}
 local defaultOwnerLabelColors: {[number]: Color3} = {}
 
+local function findPart(base: Model, name: string): BasePart?
+	local inst = base:FindFirstChild(name) or base:FindFirstChild(name, true)
+	return (inst and inst:IsA("BasePart")) and inst or nil
+end
+
+local function parseBaseIndex(model: Model): number?
+	local attr = tonumber(model:GetAttribute("BaseIndex"))
+	if attr and attr > 0 then
+		return math.floor(attr)
+	end
+	local fromName = tonumber(string.match(model.Name, "^Base_(%d+)$"))
+	if fromName and fromName > 0 then
+		return math.floor(fromName)
+	end
+	return nil
+end
+
+local function buildAssignOrder(indices: {number}): {number}
+	local sorted = table.clone(indices)
+	table.sort(sorted)
+	local n = #sorted
+	if n == 0 then
+		return {}
+	end
+	local center = (n + 1) * 0.5
+	local ranked: {{Idx: number, Dist: number}} = {}
+	for rank, idx in sorted do
+		table.insert(ranked, {Idx = idx, Dist = math.abs(rank - center)})
+	end
+	table.sort(ranked, function(a, b)
+		if math.abs(a.Dist - b.Dist) > 1e-4 then
+			return a.Dist < b.Dist
+		end
+		return a.Idx < b.Idx
+	end)
+	local order: {number} = {}
+	for _, r in ranked do
+		table.insert(order, r.Idx)
+	end
+	return order
+end
+
+local function discoverBases()
+	table.clear(baseModels)
+	table.clear(baseIndices)
+	local world = workspace:WaitForChild("World")
+	local basesFolder = world:WaitForChild("Bases")
+	for _, child in basesFolder:GetChildren() do
+		if not child:IsA("Model") then continue end
+		local idx = parseBaseIndex(child)
+		if idx and not baseModels[idx] then
+			baseModels[idx] = child
+			baseOwners[idx] = baseOwners[idx] or 0
+			table.insert(baseIndices, idx)
+		end
+	end
+	table.sort(baseIndices)
+	assignOrder = buildAssignOrder(baseIndices)
+end
+
 local function setupCollisionGroups()
-	for i = 1, 12 do
-		local pGroup = "BaseOwner_" .. i
-		local wGroup = "BaseShield_" .. i
+	for _, idx in baseIndices do
+		local pGroup = "BaseOwner_" .. idx
+		local wGroup = "BaseShield_" .. idx
 		pcall(function() PhysicsService:RegisterCollisionGroup(pGroup) end)
 		pcall(function() PhysicsService:RegisterCollisionGroup(wGroup) end)
 	end
-	for i = 1, 12 do
-		-- Owner passes right through their own shield wall; everyone else collides!
+	for _, idx in baseIndices do
+		-- Owner passes right through their own shield wall & owner-pass window; everyone else collides!
 		pcall(function()
-			PhysicsService:CollisionGroupSetCollidable("BaseOwner_" .. i, "BaseShield_" .. i, false)
+			PhysicsService:CollisionGroupSetCollidable("BaseOwner_" .. idx, "BaseShield_" .. idx, false)
 		end)
 	end
+end
+
+function BaseService.GetAllBaseIndices(): {number}
+	return baseIndices
+end
+
+function BaseService.GetAllBaseModels(): {Model}
+	local list: {Model} = {}
+	for _, idx in baseIndices do
+		local m = baseModels[idx]
+		if m and m.Parent then
+			table.insert(list, m)
+		end
+	end
+	return list
+end
+
+function BaseService.GetBaseCount(): number
+	return #baseIndices
+end
+
+function BaseService.GetBaseFloor(base: Model): BasePart?
+	return findPart(base, "Floor1")
+end
+
+function BaseService.GetBaseSpawnPad(base: Model): BasePart?
+	local direct = base:FindFirstChild("SpawnPad")
+	if direct and direct:IsA("BasePart") then return direct end
+	local slot = base:FindFirstChild("SpawnPad_Slot", true)
+	if slot and slot:IsA("BasePart") then return slot end
+	return findPart(base, "SpawnPad")
+end
+
+function BaseService.GetBaseShieldWall(base: Model): BasePart?
+	return findPart(base, "ShieldWall")
+end
+
+function BaseService.GetBaseOutwardDir(base: Model): Vector3
+	local ref = BaseService.GetBaseFloor(base) or BaseService.GetBaseSpawnPad(base)
+	local rawLook = ref and ref.CFrame.LookVector or base:GetPivot().LookVector
+	local flat = Vector3.new(rawLook.X, 0, rawLook.Z)
+	if flat.Magnitude > 0.01 then
+		return flat.Unit
+	end
+	return Vector3.new(0, 0, -1)
+end
+
+function BaseService.GetBreachWindow(base: Model): (Model?, BasePart?)
+	local bw = base:FindFirstChild("BreachWindow_2F") or base:FindFirstChild("BreachWindow_2F", true)
+	if not bw or not bw:IsA("Model") then
+		return nil, nil
+	end
+	local paneInst = bw:FindFirstChild("GlassPane") or bw.PrimaryPart or bw:FindFirstChildWhichIsA("BasePart")
+	local pane = (paneInst and paneInst:IsA("BasePart")) and paneInst or nil
+	return bw, pane
 end
 
 function BaseService.GetBaseModel(baseIndex: number): Model?
@@ -66,7 +183,7 @@ function BaseService.EnsureOwnBase(inst: Instance, player: Player, denyMsg: stri
 end
 
 function BaseService.GetHeaderLabels(base: Model): (TextLabel?, TextLabel?)
-	local lintel = base:FindFirstChild("DoorLintel")
+	local lintel = base:FindFirstChild("DoorLintel") or base:FindFirstChild("DoorLintel", true)
 	local sg = lintel and lintel:FindFirstChild("BaseHeaderSign")
 	local fr = sg and sg:FindFirstChildOfClass("Frame")
 	if not fr then return nil, nil end
@@ -185,7 +302,7 @@ function BaseService.RefreshBaseVisuals(player: Player)
 	end
 
 	-- VIP Gold Trim
-	local ltrim = base:FindFirstChild("LintelTrim") :: BasePart?
+	local ltrim = findPart(base, "LintelTrim")
 	if ltrim then
 		if prof.OwnedPasses.VIP then
 			ltrim.Color = Color3.fromRGB(255, 210, 50)
@@ -196,14 +313,14 @@ function BaseService.RefreshBaseVisuals(player: Player)
 
 	-- Floor 2 & 3 Rebirth Expansion Gates
 	local f2 = base:FindFirstChild("Floor2Expansion")
-	local f2Gate = f2 and f2:FindFirstChild("Floor2LockGate") :: BasePart?
+	local f2Gate = (f2 and f2:FindFirstChild("Floor2LockGate") or findPart(base, "Floor2LockGate")) :: BasePart?
 	if f2Gate then
 		local unlocked = prof.RebirthLevel >= 1
 		f2Gate.CanCollide = not unlocked
 		f2Gate.Transparency = unlocked and 1 or 0.45
 	end
 	local f3 = base:FindFirstChild("Floor3Expansion")
-	local f3Gate = f3 and f3:FindFirstChild("Floor3LockGate") :: BasePart?
+	local f3Gate = (f3 and f3:FindFirstChild("Floor3LockGate") or findPart(base, "Floor3LockGate")) :: BasePart?
 	if f3Gate then
 		local unlocked = prof.RebirthLevel >= 2
 		f3Gate.CanCollide = not unlocked
@@ -212,33 +329,32 @@ function BaseService.RefreshBaseVisuals(player: Player)
 
 	-- Unlocked Pedestals
 	local unlockedCount = BaseService.GetUnlockedSlotCount(prof)
-	local peds = base:FindFirstChild("Pedestals")
+	local peds = base:FindFirstChild("Pedestals") or base:FindFirstChild("Pedestals", true)
 	if peds then
-		for slot = 1, 24 do
-			local ped = peds:FindFirstChild("Pedestal_" .. slot)
-			if ped then
-				local isUnlocked = slot <= unlockedCount
-				ped:SetAttribute("Unlocked", isUnlocked)
-				local trim = ped:FindFirstChild("PlinthTrim") :: BasePart?
-				local title, rate = BaseService.GetPedestalLabels(ped)
-				local data = prof.Pedestals[tostring(slot)]
-				if not data or not data.Item then
-					if trim then
-						trim.Color = isUnlocked and Color3.fromRGB(0, 240, 255) or Color3.fromRGB(70, 75, 95)
-					end
-					if title then
-						title.Text = isUnlocked and ("SLOT #" .. slot .. " (EMPTY)") or ("SLOT #" .. slot .. " (LOCKED)")
-					end
-					if rate then
-						if isUnlocked then
-							rate.Text = "Place Relic Here"
-						elseif slot > 16 then
-							rate.Text = "Requires Rebirth 2 + Expand"
-						elseif slot > 8 then
-							rate.Text = "Requires Rebirth 1 + Expand"
-						else
-							rate.Text = "Buy Expand Pedestals"
-						end
+		for _, ped in peds:GetChildren() do
+			local slot = tonumber(ped:GetAttribute("SlotIndex")) or tonumber(string.match(ped.Name, "^Pedestal_(%d+)$"))
+			if not slot then continue end
+			local isUnlocked = slot <= unlockedCount
+			ped:SetAttribute("Unlocked", isUnlocked)
+			local trim = ped:FindFirstChild("PlinthTrim") :: BasePart?
+			local title, rate = BaseService.GetPedestalLabels(ped)
+			local data = prof.Pedestals[tostring(slot)]
+			if not data or not data.Item then
+				if trim then
+					trim.Color = isUnlocked and Color3.fromRGB(0, 240, 255) or Color3.fromRGB(70, 75, 95)
+				end
+				if title then
+					title.Text = isUnlocked and ("SLOT #" .. slot .. " (EMPTY)") or ("SLOT #" .. slot .. " (LOCKED)")
+				end
+				if rate then
+					if isUnlocked then
+						rate.Text = "Place Relic Here"
+					elseif slot > 16 then
+						rate.Text = "Requires Rebirth 2 + Expand"
+					elseif slot > 8 then
+						rate.Text = "Requires Rebirth 1 + Expand"
+					else
+						rate.Text = "Buy Expand Pedestals"
 					end
 				end
 			end
@@ -253,13 +369,26 @@ function BaseService.TeleportToOwnBase(player: Player)
 	local char = player.Character
 	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
 	if not base or not root then return end
-	local spawnPad = base:FindFirstChild("SpawnPad") :: BasePart?
+	local spawnPad = BaseService.GetBaseSpawnPad(base)
+	local outDir = BaseService.GetBaseOutwardDir(base)
+	local spawnPos: Vector3
 	if spawnPad then
-		local targetCF = CFrame.lookAt(spawnPad.Position + Vector3.new(0, 3.6, 0), spawnPad.Position + Vector3.new(0, 3.6, -40))
-		MovementAuthorityService.AllowTeleport(player, targetCF.Position)
-		root.CFrame = targetCF
-		root.AssemblyLinearVelocity = Vector3.zero
+		local padLook = Vector3.new(spawnPad.CFrame.LookVector.X, 0, spawnPad.CFrame.LookVector.Z)
+		if padLook.Magnitude > 0.01 then
+			outDir = padLook.Unit
+		end
+		spawnPos = spawnPad.Position + Vector3.new(0, 3.6, 0)
+	else
+		local floor = BaseService.GetBaseFloor(base)
+		if not floor then return end
+		spawnPos = Vector3.new(floor.Position.X, floor.Position.Y + floor.Size.Y * 0.5, floor.Position.Z)
+			+ outDir * (floor.Size.Z * 0.5 + 6)
+			+ Vector3.new(0, 3.6, 0)
 	end
+	local targetCF = CFrame.lookAt(spawnPos, spawnPos + outDir * 20)
+	MovementAuthorityService.AllowTeleport(player, targetCF.Position)
+	root.CFrame = targetCF
+	root.AssemblyLinearVelocity = Vector3.zero
 end
 
 function BaseService.AssignBase(player: Player): number
@@ -267,9 +396,8 @@ function BaseService.AssignBase(player: Player): number
 		return userToBase[player.UserId]
 	end
 	local chosen = 0
-	-- Prefer center-ish bases first for best sightlines on small servers!
-	local order = {6, 7, 5, 8, 4, 9, 3, 10, 2, 11, 1, 12}
-	for _, idx in order do
+	-- Prefer arc-center bases first for best sightlines on small servers (dynamically computed for 10/12/N bases)
+	for _, idx in assignOrder do
 		if not baseOwners[idx] or baseOwners[idx] == 0 then
 			chosen = idx
 			break
@@ -308,11 +436,11 @@ function BaseService.ReleaseBase(player: Player)
 	base:SetAttribute("ShieldEndTime", 0)
 	base:SetAttribute("NewbieEndTime", 0)
 
-	local ltrim = base:FindFirstChild("LintelTrim") :: BasePart?
+	local ltrim = findPart(base, "LintelTrim")
 	if ltrim and defaultLintelColors[idx] then
 		ltrim.Color = defaultLintelColors[idx]
 	end
-	local shieldWall = base:FindFirstChild("ShieldWall") :: BasePart?
+	local shieldWall = BaseService.GetBaseShieldWall(base)
 	if shieldWall then
 		shieldWall.CanCollide = false
 		shieldWall.Transparency = 0.92
@@ -327,7 +455,7 @@ function BaseService.ReleaseBase(player: Player)
 	if sl then sl.Text = "OPEN" end
 
 	-- Clear displayed relic models
-	local peds = base:FindFirstChild("Pedestals")
+	local peds = base:FindFirstChild("Pedestals") or base:FindFirstChild("Pedestals", true)
 	if peds then
 		for _, ped in peds:GetChildren() do
 			local disp = ped:FindFirstChild("DisplayedRelic")
@@ -343,35 +471,57 @@ end
 
 function BaseService.IsPointInsideBase(baseIndex: number, pos: Vector3): boolean
 	local base = baseModels[baseIndex]
-	local floor = base and base:FindFirstChild("Floor1") :: BasePart?
-	if not floor then return false end
-	return math.abs(pos.X - floor.Position.X) <= 23.5 and pos.Z >= 55.2 and pos.Z <= 96
+	local floor = base and BaseService.GetBaseFloor(base)
+	if not base or not floor then return false end
+	local lp = floor.CFrame:PointToObjectSpace(pos)
+	local halfX = floor.Size.X * 0.5 - 0.5
+	local halfZ = floor.Size.Z * 0.5
+	local maxH = tonumber(base:GetAttribute("TotalHeight")) or 52
+	return math.abs(lp.X) <= halfX
+		and lp.Z >= -(halfZ - 0.2)
+		and lp.Z <= (halfZ + 1.0)
+		and lp.Y >= -2.0
+		and lp.Y <= maxH
 end
 
 function BaseService.Start()
+	discoverBases()
 	setupCollisionGroups()
 
-	local world = workspace:WaitForChild("World")
-	local basesFolder = world:WaitForChild("Bases")
-	for i = 1, 12 do
-		local b = basesFolder:FindFirstChild("Base_" .. i) :: Model?
+	for _, idx in baseIndices do
+		local b = baseModels[idx]
 		if b then
-			baseModels[i] = b
-			baseOwners[i] = 0
-			local wall = b:FindFirstChild("ShieldWall") :: BasePart?
+			local wall = BaseService.GetBaseShieldWall(b)
 			if wall then
-				wall.CollisionGroup = "BaseShield_" .. i
+				wall.CollisionGroup = "BaseShield_" .. idx
 			end
-			local ltrim = b:FindFirstChild("LintelTrim") :: BasePart?
+			local ltrim = findPart(b, "LintelTrim")
 			if ltrim then
-				defaultLintelColors[i] = ltrim.Color
+				defaultLintelColors[idx] = ltrim.Color
 			end
 			local ol = BaseService.GetHeaderLabels(b)
 			if ol then
-				defaultOwnerLabelColors[i] = ol.TextColor3
+				defaultOwnerLabelColors[idx] = ol.TextColor3
 			end
 		end
 	end
+
+	MovementAuthorityService.SetSafeRescueProvider(function(player: Player): Vector3?
+		local base = BaseService.GetPlayerBaseModel(player)
+		if not base then return nil end
+		local spawnPad = BaseService.GetBaseSpawnPad(base)
+		if spawnPad then
+			return spawnPad.Position + Vector3.new(0, 4, 0)
+		end
+		local floor = BaseService.GetBaseFloor(base)
+		if floor then
+			local outDir = BaseService.GetBaseOutwardDir(base)
+			return Vector3.new(floor.Position.X, floor.Position.Y + floor.Size.Y * 0.5, floor.Position.Z)
+				+ outDir * (floor.Size.Z * 0.5 + 6)
+				+ Vector3.new(0, 4, 0)
+		end
+		return nil
+	end)
 end
 
 return BaseService

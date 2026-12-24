@@ -373,7 +373,7 @@ function CarryAndHatchService.ReturnStolenRelics(thief: Player, reason: string?)
 					local peds = ownerBase:FindFirstChild("Pedestals")
 					local ped = targetSlot and peds and peds:FindFirstChild("Pedestal_" .. targetSlot)
 					local anchor = ped and ped:FindFirstChild("DisplayAnchor") :: BasePart?
-					local spawnPad = ownerBase:FindFirstChild("SpawnPad") :: BasePart?
+					local spawnPad = BaseService.GetBaseSpawnPad(ownerBase)
 					if anchor then
 						targetPos = anchor.Position
 					elseif spawnPad then
@@ -652,7 +652,7 @@ local function performDeRustHatch(player: Player, base: Model)
 	pendingHatchByUser[uid] = entry
 	CarryAndHatchService.RefreshOverheadVisuals(player)
 
-	local station = base:FindFirstChild("DeRustStation")
+	local station = base:FindFirstChild("DeRustStation") or base:FindFirstChild("DeRustStation", true)
 	local pad = station and station:FindFirstChild("ScannerPad") :: BasePart?
 	local cone = station and station:FindFirstChild("LaserScanCone") :: BasePart?
 	local bb = pad and pad:FindFirstChild("StationSign")
@@ -800,12 +800,18 @@ function CarryAndHatchService.Start()
 			task.spawn(performDeRustHatch, player, base)
 
 		elseif prompt.Name == "PedestalPrompt" then
-			local ped = prompt.Parent and prompt.Parent.Parent
-			local pedsFolder = ped and ped.Parent
-			local base = pedsFolder and pedsFolder.Parent
-			if not ped or not base or not base:IsA("Model") then return end
-			local baseIndex = tonumber(base:GetAttribute("BaseIndex")) or 0
-			local slotIndex = tonumber(ped:GetAttribute("SlotIndex")) or 0
+			local base = BaseService.FindOwningBase(prompt)
+			if not base then return end
+			local ped: Instance? = prompt.Parent
+			while ped and ped ~= base do
+				if ped:GetAttribute("SlotIndex") ~= nil or string.sub(ped.Name, 1, 9) == "Pedestal_" then
+					break
+				end
+				ped = ped.Parent
+			end
+			if not ped or ped == base then return end
+			local baseIndex = tonumber(base:GetAttribute("BaseIndex")) or tonumber(string.match(base.Name, "^Base_(%d+)$")) or 0
+			local slotIndex = tonumber(ped:GetAttribute("SlotIndex")) or tonumber(string.match(ped.Name, "^Pedestal_(%d+)$")) or 0
 			local ownerId = tonumber(base:GetAttribute("OwnerUserId")) or 0
 
 			if ownerId == player.UserId then
