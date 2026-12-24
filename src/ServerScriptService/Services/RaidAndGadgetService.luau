@@ -18,6 +18,7 @@ local BaseService = require(script.Parent.BaseService)
 local CarryAndHatchService = require(script.Parent.CarryAndHatchService)
 local MovementAuthorityService = require(script.Parent.MovementAuthorityService)
 local BountyService = require(script.Parent.BountyService)
+local WorldCycleService = require(script.Parent.WorldCycleService)
 local Analytics = require(SSS:WaitForChild("Analytics"))
 
 local RaidAndGadgetService = {}
@@ -33,6 +34,9 @@ local VALID_GADGETS: {[string]: boolean} = {
 local cooldowns: {[number]: {[string]: number}} = {}
 local stealthTokenByUser: {[number]: number} = {}
 local stealthSavedByUser: {[number]: {{Part: BasePart, Trans: number}}} = {}
+local shoveCasterCdUntil: {[number]: number} = {}
+local shoveTargetCdUntil: {[number]: {[number]: number}} = {}
+local shoveVictimImmuneUntil: {[number]: number} = {}
 
 -- === SHIELD & BASE RAID ===
 function RaidAndGadgetService.IsBaseProtected(baseIndex: number): (boolean, boolean, number)
@@ -350,7 +354,7 @@ local function useStunBaton(player: Player)
 				blockedBySafeZone = true
 				continue
 			end
-			if not isThief and not inMyBase and TsunamiConfig.FindContainingShelter(oRoot.Position) ~= nil then
+			if not isThief and not inMyBase and WorldCycleService.IsPositionShielded(oRoot.Position) then
 				blockedByShelter = true
 				continue
 			end
@@ -424,6 +428,103 @@ local function useQuantumGrapple(player: Player, aimDirection: Vector3?)
 	DataProfileService.Notify(player, "QUANTUM GRAPPLE!", "Info", 1.8)
 end
 
+-- === DOME EMP SHOVE PvP (Single-target, per-target CD, zero forced loot drop) ===
+function RaidAndGadgetService.HandleEMPShove(player: Player)
+	local w = WorldCycleService.GetTsunamiState()
+	if not w or (w.Phase ~= "Telegraph" and w.Phase ~= "Active") then
+		return
+	end
+	local char = player.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local meta = DataProfileService.GetMeta(player)
+	if not root or not hum or hum.Health <= 0 or not meta then return end
+
+	local now = workspace:GetServerTimeNow()
+	if now < meta.StunnedUntil then
+		return
+	end
+
+	local cfg = TsunamiConfig.Shove
+	local uid = player.UserId
+	if now < (shoveCasterCdUntil[uid] or 0) then
+		return
+	end
+
+	local dome = TsunamiConfig.FindNearestDomeWithin(root.Position, cfg.UseRadius)
+	if not dome then
+		return
+	end
+
+	local targetMap = shoveTargetCdUntil[uid]
+	local bestTarget: Player? = nil
+	local bestRoot: BasePart? = nil
+	local bestDistSq = cfg.Range * cfg.Range
+	local sawOnTargetCd = false
+	local sawVictimImmune = false
+
+	for _, other in Players:GetPlayers() do
+		if other == player then continue end
+		local oChar = other.Character
+		local oRoot = oChar and oChar:FindFirstChild("HumanoidRootPart") :: BasePart?
+		local oHum = oChar and oChar:FindFirstChildOfClass("Humanoid")
+		if not oRoot or not oHum or oHum.Health <= 0 then continue end
+		local delta = oRoot.Position - root.Position
+		local dSq = delta.X * delta.X + delta.Y * delta.Y + delta.Z * delta.Z
+		if dSq > bestDistSq then continue end
+
+		local oUid = other.UserId
+		if now < (shoveVictimImmuneUntil[oUid] or 0) then
+			sawVictimImmune = true
+			continue
+		end
+		if targetMap and now < (targetMap[oUid] or 0) then
+			sawOnTargetCd = true
+			continue
+		end
+		bestDistSq = dSq
+		bestTarget = other
+		bestRoot = oRoot
+	end
+
+	if not bestTarget or not bestRoot then
+		shoveCasterCdUntil[uid] = now + 0.35
+		DataProfileService.FireVFX(player, "EMPShoveCooldown", 0.35)
+		if sawOnTargetCd then
+			DataProfileService.Notify(player, "EMP Shove target is on 4s personal CD!", "Info", 1.5)
+		elseif sawVictimImmune then
+			DataProfileService.Notify(player, "Target has brief shove immunity!", "Info", 1.2)
+		else
+			DataProfileService.Notify(player, "No rival in shove range (9m)!", "Info", 1.2)
+		end
+		return
+	end
+
+	-- Apply cooldowns (caster 0.8s, per-target 4.0s, victim immunity 0.8s)
+	shoveCasterCdUntil[uid] = now + cfg.CasterCooldown
+	if not targetMap then
+		targetMap = {}
+		shoveTargetCdUntil[uid] = targetMap
+	end
+	targetMap[bestTarget.UserId] = now + cfg.TargetCooldown
+	shoveVictimImmuneUntil[bestTarget.UserId] = now + cfg.VictimImmunity
+
+	-- Direction strictly from dome center outward through target (horizontal XZ)
+	local out = Vector3.new(bestRoot.Position.X - dome.Center.X, 0, bestRoot.Position.Z - dome.Center.Z)
+	if out.Magnitude < 0.1 then
+		out = Vector3.new(bestRoot.Position.X - root.Position.X, 0, bestRoot.Position.Z - root.Position.Z)
+	end
+	local outDir = (out.Magnitude >= 0.1) and out.Unit or Vector3.new(0, 0, 1)
+
+	MovementAuthorityService.GrantLaunchGrace(bestTarget, cfg.GraceSeconds)
+	bestRoot.AssemblyLinearVelocity = outDir * cfg.KnockbackSpeed + Vector3.new(0, cfg.KnockbackY, 0)
+
+	DataProfileService.FireVFX(nil, "EMPShove", bestRoot.Position, outDir, dome.Center)
+	DataProfileService.FireVFX(bestTarget, "EMPShoveVictim", outDir, cfg.KnockbackSpeed, cfg.KnockbackY)
+	DataProfileService.FireVFX(player, "EMPShoveCooldown", cfg.CasterCooldown)
+	DataProfileService.Notify(bestTarget, "SHOVED out by " .. player.DisplayName .. "!", "Warning", 1.6)
+end
+
 function RaidAndGadgetService.Start()
 	CarryAndHatchService.SetRaidStealHandler(handleRaidSteal)
 	CarryAndHatchService.SetStolenCarryHandler(RaidAndGadgetService.CancelStealth)
@@ -477,9 +578,16 @@ function RaidAndGadgetService.Start()
 	end)
 
 	Players.PlayerRemoving:Connect(function(player)
-		cooldowns[player.UserId] = nil
-		stealthTokenByUser[player.UserId] = nil
-		stealthSavedByUser[player.UserId] = nil
+		local uid = player.UserId
+		cooldowns[uid] = nil
+		stealthTokenByUser[uid] = nil
+		stealthSavedByUser[uid] = nil
+		shoveCasterCdUntil[uid] = nil
+		shoveTargetCdUntil[uid] = nil
+		shoveVictimImmuneUntil[uid] = nil
+		for _, map in shoveTargetCdUntil do
+			map[uid] = nil
+		end
 	end)
 
 	-- 0.5s Shield visual & anti-intrusion enforcement loop

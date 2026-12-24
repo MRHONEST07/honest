@@ -12,6 +12,7 @@ local BountyConfig = require(RS.Config.BountyConfig)
 local TsunamiConfig = require(RS.Config.TsunamiConfig)
 local FormatUtil = require(RS.Shared.FormatUtil)
 local DataProfileService = require(script.Parent.DataProfileService)
+local WorldCycleService = require(script.Parent.WorldCycleService)
 local Analytics = require(SSS:WaitForChild("Analytics"))
 
 type DroneEntry = {
@@ -587,7 +588,7 @@ function BountyService.Start()
 					syncPlayer(player, rec)
 				end
 
-				local sheltered = TsunamiConfig.FindContainingShelter(pos) ~= nil
+				local sheltered = WorldCycleService.IsPositionShielded(pos)
 				local cloaked = rec.CloakJammed
 
 				for i, d in rec.Drones do
@@ -657,7 +658,7 @@ function BountyService.Start()
 							end
 							local cPos = cRoot.Position
 							if cPos.Z >= -4 then return end
-							if TsunamiConfig.FindContainingShelter(cPos) ~= nil then
+							if WorldCycleService.IsPositionShielded(cPos) then
 								return
 							end
 							local hDist = Vector3.new(cPos.X - strikePos.X, 0, cPos.Z - strikePos.Z).Magnitude

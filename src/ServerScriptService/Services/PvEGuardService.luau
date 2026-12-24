@@ -31,7 +31,6 @@ local GUARD_MIN_FLOOR_CLEARANCE = 0.45
 local GUARD_ROOKIE_TILT_MARGIN = 0.15
 local GUARD_ROOKIE_MIN_CLEARANCE = 0.50
 local GUARD_SHELTER_MARGIN = 1.0
-local GUARD_HIGH_PLATFORM_RAMP_EXTRA_Z = 14.0
 local GUARD_WALL_SKIN_PAD = 0.35
 local RAY_WALL_MAX_NORMAL_Y = 0.7
 local BOSS_HOVER_BOB_AMP = 1.4
@@ -42,9 +41,9 @@ local BOSS_ORBIT_RADIUS = 28
 type HazardDamage = {Lethal: boolean, PushForce: number, SlowDuration: number, CanDropRelic: boolean, Reason: string}
 type PlayerSnapshot = {Player: Player, Pos: Vector3, FeetOffset: number, HeadOffset: number, Cloaked: boolean, NewbieProtected: boolean, Carrying: boolean}
 type FlashPart = {Part: BasePart, BaseColor: Color3}
-type ShelterBox = {MinX: number, MaxX: number, MinZ: number, MaxZ: number, CenterX: number, CenterZ: number}
+type ShelterCircle = {CenterX: number, CenterZ: number, Radius: number, RadiusSq: number}
 type GuardSpec = {Name: string, Rookie: boolean, A: Vector3, B: Vector3, Speed: number, ChaseSpeed: number, DetectRadius: number, MinX: number, MaxX: number, MinZ: number, MaxZ: number, Phase: number, HoverY: number, Radius: number, VertTol: number, Label: string}
-type GuardAgent = {Model: Model, PointA: Vector3, PointB: Vector3, DirAB: Vector3, LegTime: number, Phase: number, HoverY: number, HoverOffset: number, BodyRadius: number, SphereRadius: number, SkinMargin: number, ShelterBoxes: {ShelterBox}, FlankSign: number, CurrentPos: Vector3, ChaseSpeed: number, DetectRadiusSq: number, MinX: number, MaxX: number, MinZ: number, MaxZ: number, ContactRadiusSq: number, VerticalTolerance: number, UseWaddle: boolean, IsZone1Rookie: boolean, ZoneLabel: string, FlashParts: {FlashPart}, WarnState: number, IsChasing: boolean, PursuitTargetUserId: number?, BurstUntil: number, AlertGui: BillboardGui?, AlertLabel: TextLabel?, HideGuiWhenIdle: boolean, IdleLabel: string, IdleColor: Color3}
+type GuardAgent = {Model: Model, PointA: Vector3, PointB: Vector3, DirAB: Vector3, LegTime: number, Phase: number, HoverY: number, HoverOffset: number, BodyRadius: number, SphereRadius: number, SkinMargin: number, ShelterCircles: {ShelterCircle}, FlankSign: number, CurrentPos: Vector3, ChaseSpeed: number, DetectRadiusSq: number, MinX: number, MaxX: number, MinZ: number, MaxZ: number, ContactRadiusSq: number, VerticalTolerance: number, UseWaddle: boolean, IsZone1Rookie: boolean, ZoneLabel: string, FlashParts: {FlashPart}, WarnState: number, IsChasing: boolean, PursuitTargetUserId: number?, BurstUntil: number, AlertGui: BillboardGui?, AlertLabel: TextLabel?, HideGuiWhenIdle: boolean, IdleLabel: string, IdleColor: Color3}
 type BossEntity = {Name: string, Model: Model, HomePos: Vector3, HoverOffset: number, OrbitRadius: number, AttackRadius: number, NextAttackAt: number, AttackInterval: number}
 type PulseStyle = {Cycle: number, WarnAt: number, ActiveAt: number, OffColor: Color3, OffTrans: number, WarnColor: Color3, WarnTrans: number, ActiveColor: Color3, ActiveTrans: number}
 type PulseHazard = {Part: BasePart, Half: Vector3, IsCylinder: boolean, HalfX: number, RadiusSq: number, CycleOffset: number, Style: PulseStyle?, LastPhase: number, Damage: HazardDamage, VisualBars: {BasePart}?}
@@ -83,6 +82,11 @@ local rotatorHazards: {RotatorHazard} = {}
 local hazardsFolder: Folder
 local guardCastParams: RaycastParams? = nil
 
+type DomeTracker = {OverloadTimer: number, DisabledUntil: number, LastState: string, LastCount: number, LastMaxSafe: number}
+local domeTrackers: {[string]: DomeTracker} = {}
+local lastDomeBroadcastAt = 0
+local lastTickNow = 0
+
 local function measureModelBounds(model: Model): (number, number)
 	local pivot = model:GetPivot()
 	local minLocalY = math.huge
@@ -104,50 +108,35 @@ local function measureModelBounds(model: Model): (number, number)
 	return minLocalY, math.clamp(maxHoriz, 2.8, 4.2)
 end
 
-local function buildShelterBoxes(minX: number, maxX: number, minZ: number, maxZ: number, padXZ: number): {ShelterBox}
-	local boxes: {ShelterBox} = {}
+local function buildShelterCircles(minX: number, maxX: number, minZ: number, maxZ: number, padXZ: number): {ShelterCircle}
+	local circles: {ShelterCircle} = {}
 	for _, s in TsunamiConfig.Shelters do
-		local half = s.VisualSize * 0.5
-		local extraZ = (s.Archetype == "HighPlatform") and GUARD_HIGH_PLATFORM_RAMP_EXTRA_Z or 0.0
-		local bMinX = s.Center.X - half.X - padXZ
-		local bMaxX = s.Center.X + half.X + padXZ
-		local bMinZ = s.Center.Z - half.Z - extraZ - padXZ
-		local bMaxZ = s.Center.Z + half.Z + extraZ + padXZ
-		if bMaxX >= minX - padXZ and bMinX <= maxX + padXZ and bMaxZ >= minZ - padXZ and bMinZ <= maxZ + padXZ then
-			table.insert(boxes, {
-				MinX = bMinX,
-				MaxX = bMaxX,
-				MinZ = bMinZ,
-				MaxZ = bMaxZ,
+		local r = s.Radius + padXZ
+		if s.Center.X + r >= minX - padXZ and s.Center.X - r <= maxX + padXZ and s.Center.Z + r >= minZ - padXZ and s.Center.Z - r <= maxZ + padXZ then
+			table.insert(circles, {
 				CenterX = s.Center.X,
 				CenterZ = s.Center.Z,
+				Radius = r,
+				RadiusSq = r * r,
 			})
 		end
 	end
-	return boxes
+	return circles
 end
 
-local function isStrictlyInsideBox(x: number, z: number, b: ShelterBox): boolean
-	return x > b.MinX and x < b.MaxX and z > b.MinZ and z < b.MaxZ
+local function isStrictlyInsideCircle(x: number, z: number, c: ShelterCircle): boolean
+	local dx, dz = x - c.CenterX, z - c.CenterZ
+	return (dx * dx + dz * dz) < c.RadiusSq
 end
 
-local function pushOutOfBox(x: number, z: number, b: ShelterBox): (number, number)
-	local dLeft = x - b.MinX
-	local dRight = b.MaxX - x
-	local dNorth = z - b.MinZ
-	local dSouth = b.MaxZ - z
-	local best = dLeft
-	local outX, outZ = b.MinX, z
-	if dRight < best then
-		best, outX, outZ = dRight, b.MaxX, z
+local function pushOutOfCircle(x: number, z: number, c: ShelterCircle): (number, number)
+	local dx, dz = x - c.CenterX, z - c.CenterZ
+	local d = math.sqrt(dx * dx + dz * dz)
+	if d < 0.001 then
+		return c.CenterX, c.CenterZ + c.Radius
 	end
-	if dNorth < best then
-		best, outX, outZ = dNorth, x, b.MinZ
-	end
-	if dSouth < best then
-		outX, outZ = x, b.MaxZ
-	end
-	return outX, outZ
+	local scale = c.Radius / d
+	return c.CenterX + dx * scale, c.CenterZ + dz * scale
 end
 
 local function castHorizontalWall(origin: Vector3, dirXZ: Vector3, dist: number, sphereR: number): RaycastResult?
@@ -217,71 +206,29 @@ local function moveGuardWithCollision(g: GuardAgent, aimX: number, aimZ: number,
 	local candX, candZ = trySphereMove(originY, prevX, prevZ, moveX, moveZ, g)
 	local hitShelter = false
 
-	for _, b in g.ShelterBoxes do
-		if not isStrictlyInsideBox(candX, candZ, b) then continue end
+	for _, c in g.ShelterCircles do
+		if not isStrictlyInsideCircle(candX, candZ, c) then continue end
 		hitShelter = true
-		if isStrictlyInsideBox(prevX, prevZ, b) then
-			candX, candZ = pushOutOfBox(candX, candZ, b)
+		if isStrictlyInsideCircle(prevX, prevZ, c) then
+			candX, candZ = pushOutOfCircle(candX, candZ, c)
 			continue
 		end
 
-		local bestX, bestZ = prevX, prevZ
-		local bestDistSq = math.huge
-		local hasSlide = false
-
-		if not isStrictlyInsideBox(candX, prevZ, b) then
-			local sx, sz = trySphereMove(originY, prevX, prevZ, candX - prevX, 0, g)
-			if not isStrictlyInsideBox(sx, sz, b) then
-				local adx, adz = aimX - sx, aimZ - sz
-				bestDistSq = adx * adx + adz * adz
-				bestX, bestZ = sx, sz
-				hasSlide = true
-			end
+		-- Tangent flank steering around circular dome (sticky sign prevents oscillation)
+		local rx, rz = prevX - c.CenterX, prevZ - c.CenterZ
+		local rLen = math.sqrt(rx * rx + rz * rz)
+		if rLen < 0.001 then
+			candX, candZ = pushOutOfCircle(candX, candZ, c)
+			continue
 		end
-		if not isStrictlyInsideBox(prevX, candZ, b) then
-			local sx, sz = trySphereMove(originY, prevX, prevZ, 0, candZ - prevZ, g)
-			if not isStrictlyInsideBox(sx, sz, b) then
-				local adx, adz = aimX - sx, aimZ - sz
-				local dSq = adx * adx + adz * adz
-				if not hasSlide or dSq < bestDistSq then
-					bestX, bestZ = sx, sz
-					hasSlide = true
-				end
-			end
+		local tx, tz = -rz / rLen, rx / rLen
+		if g.FlankSign == 0 then
+			local aimDot = (aimX - prevX) * tx + (aimZ - prevZ) * tz
+			g.FlankSign = (aimDot >= 0) and 1 or -1
 		end
-
-		local slidLen = math.sqrt((bestX - prevX) * (bestX - prevX) + (bestZ - prevZ) * (bestZ - prevZ))
-		if g.FlankSign == 0 and hasSlide and slidLen >= moveLen * 0.25 then
-			candX, candZ = bestX, bestZ
-		else
-			-- Head-on shelter block: flank around the closer side (sticky sign prevents oscillation)
-			local blockedZ = (prevZ <= b.MinZ or prevZ >= b.MaxZ)
-			if blockedZ then
-				if g.FlankSign == 0 then
-					local dLeft = prevX - b.MinX
-					local dRight = b.MaxX - prevX
-					if math.abs(dLeft - dRight) < 0.5 then
-						g.FlankSign = (aimX >= b.CenterX) and 1 or -1
-					else
-						g.FlankSign = (dLeft < dRight) and -1 or 1
-					end
-				end
-				candX, candZ = trySphereMove(originY, prevX, prevZ, g.FlankSign * moveLen, 0, g)
-			else
-				if g.FlankSign == 0 then
-					local dNorth = prevZ - b.MinZ
-					local dSouth = b.MaxZ - prevZ
-					if math.abs(dNorth - dSouth) < 0.5 then
-						g.FlankSign = (aimZ >= b.CenterZ) and 1 or -1
-					else
-						g.FlankSign = (dNorth < dSouth) and -1 or 1
-					end
-				end
-				candX, candZ = trySphereMove(originY, prevX, prevZ, 0, g.FlankSign * moveLen, g)
-			end
-			if isStrictlyInsideBox(candX, candZ, b) then
-				candX, candZ = pushOutOfBox(candX, candZ, b)
-			end
+		candX, candZ = trySphereMove(originY, prevX, prevZ, tx * g.FlankSign * moveLen, tz * g.FlankSign * moveLen, g)
+		if isStrictlyInsideCircle(candX, candZ, c) then
+			candX, candZ = pushOutOfCircle(candX, candZ, c)
 		end
 	end
 
@@ -291,9 +238,9 @@ local function moveGuardWithCollision(g: GuardAgent, aimX: number, aimZ: number,
 
 	candX = math.clamp(candX, g.MinX, g.MaxX)
 	candZ = math.clamp(candZ, g.MinZ, g.MaxZ)
-	for _, b in g.ShelterBoxes do
-		if isStrictlyInsideBox(candX, candZ, b) then
-			candX, candZ = pushOutOfBox(candX, candZ, b)
+	for _, c in g.ShelterCircles do
+		if isStrictlyInsideCircle(candX, candZ, c) then
+			candX, candZ = pushOutOfCircle(candX, candZ, c)
 		end
 	end
 	candX = math.clamp(candX, g.MinX, g.MaxX)
@@ -303,9 +250,9 @@ local function moveGuardWithCollision(g: GuardAgent, aimX: number, aimZ: number,
 	return candX, candZ, finalFloorY + g.HoverOffset
 end
 
-local function isInAnyShelterBox(g: GuardAgent, x: number, z: number): boolean
-	for _, b in g.ShelterBoxes do
-		if isStrictlyInsideBox(x, z, b) then return true end
+local function isInAnyShelterCircle(g: GuardAgent, x: number, z: number): boolean
+	for _, c in g.ShelterCircles do
+		if isStrictlyInsideCircle(x, z, c) then return true end
 	end
 	return false
 end
@@ -430,7 +377,7 @@ local function spawnTelegraphedBossShockwave(boss: BossEntity, center: Vector3)
 		for _, player in Players:GetPlayers() do
 			local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
 			if root
-				and TsunamiConfig.FindContainingShelter(root.Position) == nil
+				and not WorldCycleService.IsPositionShielded(root.Position)
 				and Vector3.new(root.Position.X - center.X, 0, root.Position.Z - center.Z).Magnitude <= boss.AttackRadius
 				and math.abs(root.Position.Y - center.Y) <= 12
 			then
@@ -493,7 +440,7 @@ local function spawnEnemies()
 		local spawnPos = Vector3.new(sp.A.X, spawnHoverY, sp.A.Z)
 		local sphereR = math.clamp(bodyRadius * 0.6, 1.6, 2.2)
 		local skinMargin = math.max(0.5, bodyRadius - sphereR + GUARD_WALL_SKIN_PAD)
-		local shelterBoxes = buildShelterBoxes(sp.MinX, sp.MaxX, sp.MinZ, sp.MaxZ, bodyRadius + GUARD_SHELTER_MARGIN)
+		local shelterCircles = buildShelterCircles(sp.MinX, sp.MaxX, sp.MinZ, sp.MaxZ, bodyRadius + GUARD_SHELTER_MARGIN)
 		m:PivotTo(CFrame.new(spawnPos))
 		m.Parent = hazardsFolder
 		local flashParts: {FlashPart} = {}
@@ -532,7 +479,7 @@ local function spawnEnemies()
 			LegTime = math.max(1, delta.Magnitude) / sp.Speed, Phase = sp.Phase,
 			HoverY = spawnHoverY, HoverOffset = hoverOffset,
 			BodyRadius = bodyRadius, SphereRadius = sphereR, SkinMargin = skinMargin,
-			ShelterBoxes = shelterBoxes, FlankSign = 0,
+			ShelterCircles = shelterCircles, FlankSign = 0,
 			CurrentPos = spawnPos, ChaseSpeed = sp.ChaseSpeed, DetectRadiusSq = sp.DetectRadius * sp.DetectRadius,
 			MinX = sp.MinX, MaxX = sp.MaxX, MinZ = sp.MinZ, MaxZ = sp.MaxZ,
 			ContactRadiusSq = sp.Radius * sp.Radius, VerticalTolerance = sp.VertTol,
@@ -685,7 +632,7 @@ local function stepHazards(now: number, snaps: {PlayerSnapshot})
 end
 
 local function isSnapSafeHaven(snap: PlayerSnapshot): boolean
-	return TsunamiConfig.FindContainingShelter(snap.Pos) ~= nil
+	return WorldCycleService.IsPositionShielded(snap.Pos)
 end
 
 local function isSnapInGuardBounds(g: GuardAgent, snap: PlayerSnapshot): boolean
@@ -858,7 +805,7 @@ local function stepGuardsAndBosses(now: number, snaps: {PlayerSnapshot})
 				g.HoverY = nhy
 				pos = Vector3.new(nx, nhy, nz)
 				lookDir = (mLen > 0.05) and Vector3.new(mdx / mLen, 0, mdz / mLen) or Vector3.new(dx / dist, 0, dz / dist)
-			elseif not isInAnyShelterBox(g, patrolPos.X, patrolPos.Z) then
+			elseif not isInAnyShelterCircle(g, patrolPos.X, patrolPos.Z) then
 				g.FlankSign = 0
 				g.HoverY = TsunamiConfig.GetFloorYAtZ(patrolPos.Z) + g.HoverOffset
 				pos = Vector3.new(patrolPos.X, g.HoverY, patrolPos.Z)
@@ -930,6 +877,81 @@ local function stepGuardsAndBosses(now: number, snaps: {PlayerSnapshot})
 	end
 end
 
+local function stepShelterDomes(now: number, dt: number, snaps: {PlayerSnapshot})
+	local w = WorldCycleService.GetTsunamiState()
+	local inWave = (w ~= nil and (w.Phase == "Telegraph" or w.Phase == "Active"))
+	local maxSafe, overloadGrace = TsunamiConfig.GetWaveMaxSafe(w and w.WaveType or "Aqua")
+	local counts: {[string]: number} = {}
+
+	for _, snap in snaps do
+		local s = TsunamiConfig.FindContainingShelter(snap.Pos)
+		if s then
+			counts[s.Id] = (counts[s.Id] or 0) + 1
+		end
+	end
+
+	local dirty = false
+	local anyUrgent = false
+	for _, s in TsunamiConfig.Shelters do
+		local tr = domeTrackers[s.Id]
+		if not tr then
+			tr = {OverloadTimer = 0, DisabledUntil = 0, LastState = "SAFE", LastCount = 0, LastMaxSafe = maxSafe}
+			domeTrackers[s.Id] = tr
+		end
+		local count = counts[s.Id] or 0
+		local state = "SAFE"
+		local overloadRem = 0
+		local overloadRatio = 0
+		local disabledRem = 0
+
+		if not inWave then
+			tr.OverloadTimer = 0
+			tr.DisabledUntil = 0
+			state = "SAFE"
+		elseif now < tr.DisabledUntil then
+			tr.OverloadTimer = 0
+			disabledRem = tr.DisabledUntil - now
+			state = "DISABLED"
+			anyUrgent = true
+		elseif count > maxSafe then
+			tr.OverloadTimer = math.min(overloadGrace, tr.OverloadTimer + dt)
+			if tr.OverloadTimer >= overloadGrace then
+				tr.DisabledUntil = now + TsunamiConfig.Shove.DisabledSeconds
+				tr.OverloadTimer = 0
+				disabledRem = TsunamiConfig.Shove.DisabledSeconds
+				state = "DISABLED"
+				DataProfileService.FireVFX(nil, "ShelterOverloadBreak", s.Center)
+			else
+				overloadRatio = tr.OverloadTimer / math.max(0.1, overloadGrace)
+				overloadRem = overloadGrace - tr.OverloadTimer
+				state = "OVERLOAD"
+			end
+			anyUrgent = true
+		else
+			if tr.OverloadTimer > 0 then
+				tr.OverloadTimer = math.max(0, tr.OverloadTimer - dt)
+				overloadRatio = tr.OverloadTimer / math.max(0.1, overloadGrace)
+				overloadRem = overloadGrace - tr.OverloadTimer
+				anyUrgent = true
+			end
+			state = (count >= 2) and "CONTESTED" or "SAFE"
+		end
+
+		if state ~= tr.LastState or count ~= tr.LastCount or maxSafe ~= tr.LastMaxSafe then
+			tr.LastState = state
+			tr.LastCount = count
+			tr.LastMaxSafe = maxSafe
+			dirty = true
+		end
+		WorldCycleService.SetDomeStateSnapshot(s.Id, state, count, maxSafe, overloadRatio, overloadRem, disabledRem, tr.DisabledUntil)
+	end
+
+	if dirty or (anyUrgent and (now - lastDomeBroadcastAt) >= 0.2) then
+		lastDomeBroadcastAt = now
+		WorldCycleService.BroadcastShelterStates()
+	end
+end
+
 local function stepTsunamiWave(now: number, snaps: {PlayerSnapshot})
 	local w = WorldCycleService.GetTsunamiState()
 	if not w or w.Phase ~= "Active" then
@@ -970,7 +992,7 @@ local function stepTsunamiWave(now: number, snaps: {PlayerSnapshot})
 		if isSnapSafeHaven(snap) then
 			if hitWaveIdByUser[uid] ~= w.WaveId
 				and waveZ > pos.Z + halfBack + 4
-				and TsunamiConfig.FindContainingShelter(pos) ~= nil
+				and WorldCycleService.IsPositionShielded(pos)
 			then
 				BountyService.AwardTsunamiSurvivalBonus(snap.Player, w.WaveId)
 			end
@@ -1103,6 +1125,8 @@ function PvEGuardService.Start()
 		accum %= TICK_INTERVAL
 
 		local now = workspace:GetServerTimeNow()
+		local stepDt = (lastTickNow > 0) and math.clamp(now - lastTickNow, 0.01, 0.25) or TICK_INTERVAL
+		lastTickNow = now
 		local snaps: {PlayerSnapshot} = {}
 		for _, p in Players:GetPlayers() do
 			local char = p.Character
@@ -1125,6 +1149,7 @@ function PvEGuardService.Start()
 			})
 		end
 		stepHazards(now, snaps)
+		stepShelterDomes(now, stepDt, snaps)
 		stepGuardsAndBosses(now, snaps)
 		stepTsunamiWave(now, snaps)
 	end)

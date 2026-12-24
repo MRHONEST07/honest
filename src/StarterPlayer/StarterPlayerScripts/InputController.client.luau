@@ -113,6 +113,21 @@ if quickLockAct and quickLockAct:IsA("InputAction") then
 	end)
 end
 
+-- Dome EMP Shove binding: F key (conflict-free with WASD/E/1-3/U/B/I/G/L/Shift/Space)
+local empShoveAct = exploreCtx:FindFirstChild("EMPShove")
+if empShoveAct and empShoveAct:IsA("InputAction") then
+	empShoveAct.Pressed:Connect(function()
+		bus:Fire("TriggerEMPShove")
+	end)
+else
+	UIS.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
+		if gameProcessed then return end
+		if input.KeyCode == Enum.KeyCode.F then
+			bus:Fire("TriggerEMPShove")
+		end
+	end)
+end
+
 -- Reset Double Jump on landing & sync CarryContext automatically
 local function bindCharacter(char: Model)
 	local hum = char:WaitForChild("Humanoid", 8) :: Humanoid?
