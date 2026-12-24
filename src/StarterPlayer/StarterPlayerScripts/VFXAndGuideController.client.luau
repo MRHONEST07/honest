@@ -1262,6 +1262,8 @@ ShelterStateSync.OnClientEvent:Connect(function(payload: any)
 	shelterStates = payload
 end)
 
+local updateBossRigs: (number, number) -> ()
+
 -- Update guide beam, tsunami wave, holo egg, shake & camera safety each frame!
 RunService.RenderStepped:Connect(function(rawDt: number)
 	local dt = math.min(rawDt, 0.1)
@@ -1279,6 +1281,9 @@ RunService.RenderStepped:Connect(function(rawDt: number)
 	updateCameraShake(hum, now, dt)
 	updateHoloEgg(now)
 	updateGuideBeam(root, hum, now, dt)
+	if updateBossRigs then
+		updateBossRigs(now, dt)
+	end
 end)
 
 -- === FLOATING +$ CASH POPUP ===
@@ -1609,12 +1614,17 @@ VFXEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any, arg3
 	elseif kind == "MeteorStrike" and typeof(arg1) == "Vector3" then
 		playMeteorStrike(arg1)
 	elseif kind == "BossTelegraph" and typeof(arg1) == "Vector3" then
-		spawnBurstRing(arg1 + Vector3.new(0, 0.8, 0), (tonumber(arg2) or 32) * 0.65, Color3.fromRGB(255, 185, 50), 0.9)
+		local rad = tonumber(arg2) or 24
+		local dur = tonumber(arg3) or 1.25
+		spawnBurstRing(arg1 + Vector3.new(0, 0.45, 0), rad, Color3.fromRGB(255, 72, 64), math.min(dur, 1.35), Enum.EasingStyle.Quad)
 	elseif kind == "GuardAlert" and typeof(arg1) == "Vector3" then
 		spawnBurstRing(arg1 + Vector3.new(0, 1.5, 0), 14, Color3.fromRGB(255, 55, 65), 0.55)
 		spawnFloatingText(arg1 + Vector3.new(0, 6.5, 0), "! SPOTTED !", Color3.fromRGB(255, 75, 75))
 	elseif kind == "BossShockwave" and typeof(arg1) == "Vector3" then
-		spawnBurstRing(arg1 + Vector3.new(0, 1, 0), tonumber(arg2) or 32, Color3.fromRGB(255, 90, 35), 0.6)
+		local rad = tonumber(arg2) or 24
+		spawnBurstRing(arg1 + Vector3.new(0, 0.65, 0), rad, Color3.fromRGB(255, 90, 35), 0.55, Enum.EasingStyle.Exponential)
+		spawnBurstRing(arg1 + Vector3.new(0, 0.9, 0), rad * 0.55, Color3.fromRGB(255, 220, 75), 0.35, Enum.EasingStyle.Exponential)
+		spawnParticlePop(arg1 + Vector3.new(0, 1.0, 0), Color3.fromRGB(255, 95, 45), Color3.fromRGB(255, 224, 84), 10, 22, 0.45)
 		local myPos = getPlayerPos()
 		if myPos then
 			local d = (myPos - arg1).Magnitude
@@ -1805,6 +1815,409 @@ VFXEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any, arg3
 			addCameraTrauma(0.22)
 		end
 	end
+end)
+
+-- === PROCEDURAL BOSS RIG ANIMATOR (Zero AnimationId, BulkMoveTo, Galaxy A06 budgeted) ===
+local BOSS_MODEL_NAME = "SingularityOverlordBoss"
+local BOSS_CULL_DIST = 280
+local BOSS_ALERT_RED = Color3.fromRGB(255, 42, 58)
+local BOSS_STRIKE_FLASH = Color3.fromRGB(255, 182, 56)
+
+-- Verified Torso-local pivots (template Torso rest=(0,1.5,0), facing -Z)
+local BOSS_SHOULDER_L = Vector3.new(-4.2, 1.2, 0)
+local BOSS_SHOULDER_R = Vector3.new(4.2, 1.2, 0)
+local BOSS_ELBOW_L = Vector3.new(-5.2, -1.7, -0.35)
+local BOSS_ELBOW_R = Vector3.new(5.2, -1.7, -0.35)
+local BOSS_NECK_PIVOT = Vector3.new(0, 3.0, 0)
+local BOSS_ORBIT_CYAN_CENTER = Vector3.new(0, 5.10, 0)
+local BOSS_ORBIT_PINK_CENTER = Vector3.new(0, 5.30, 0)
+local BOSS_PLANETS_CENTER = Vector3.new(0, 5.20, 0)
+local BOSS_VORTEX_CENTER = Vector3.new(0, -11.30, 0)
+
+-- Group IDs:
+-- 0=TorsoCore, 1=Head, 2=UpperArmL, 3=ForeArmL, 4=PauldronL,
+-- 5=UpperArmR, 6=ForeArmR, 7=PauldronR, 8=OrbitCyan, 9=OrbitPink,
+-- 10=Planets, 11=VortexOuter, 12=VortexMid
+type BossTemplateEntry = {Offset: CFrame, BaseColor: Color3}
+type BossGlowEntry = {Part: BasePart, BaseColor: Color3}
+type BossRig = {
+	Model: Model,
+	RootPart: BasePart,
+	Parts: {BasePart},
+	Groups: {number},
+	Offsets: {CFrame},
+	CFrames: {CFrame},
+	AuraGlowParts: {BossGlowEntry},
+	SmoothedRootCF: CFrame,
+	WasCulled: boolean,
+	OrbitAngle: number,
+	VortexAngle: number,
+	BobY: number,
+	TorsoPitch: number,
+	TorsoRoll: number,
+	HeadPitch: number,
+	ArmPitchL: number,
+	ArmPitchR: number,
+	ArmFlare: number,
+	ElbowBendL: number,
+	ElbowBendR: number,
+	OrbitSpeed: number,
+	AlertAlpha: number,
+	LastColorAlpha: number,
+	LastColorWasStrike: boolean,
+}
+
+local bossTemplateCache: {[string]: BossTemplateEntry}? = nil
+local bossRigs: {BossRig} = {}
+local bossRigPending: {[Model]: boolean} = setmetatable({}, { __mode = "k" }) :: any
+
+local function getRelativePartKey(root: Instance, inst: Instance): string
+	local parts: {string} = {inst.Name}
+	local cur = inst.Parent
+	while cur and cur ~= root do
+		table.insert(parts, 1, cur.Name)
+		cur = cur.Parent
+	end
+	return table.concat(parts, "/")
+end
+
+local function ensureBossTemplateCache(): {[string]: BossTemplateEntry}?
+	if bossTemplateCache then return bossTemplateCache end
+	local assetModels = RS:FindFirstChild("AssetModels")
+	local enemies = assetModels and assetModels:FindFirstChild("Enemies")
+	local tpl = enemies and enemies:FindFirstChild("Boss_SingularityOverlord")
+	if not tpl then return nil end
+	local torso = tpl:FindFirstChild("Torso")
+	if not torso or not torso:IsA("BasePart") then return nil end
+	local restTorsoCF = torso.CFrame
+	local cache: {[string]: BossTemplateEntry} = {}
+	for _, d in tpl:GetDescendants() do
+		if d:IsA("BasePart") then
+			cache[getRelativePartKey(tpl, d)] = {
+				Offset = restTorsoCF:ToObjectSpace(d.CFrame),
+				BaseColor = d.Color,
+			}
+		end
+	end
+	bossTemplateCache = cache
+	return cache
+end
+
+local function classifyBossPartGroup(name: string): number
+	if name == "UpArm_-1" or name == "Elbow_-1" then return 2 end
+	if name == "ForeArm_-1" or name == "Hand_-1" or string.sub(name, 1, 8) == "Cuff_-1_" then return 3 end
+	if name == "Pauldron_-1" or name == "PauldronGem_-1" or string.sub(name, 1, 14) == "PauldronRim_-1" then return 4 end
+	if name == "UpArm_1" or name == "Elbow_1" then return 5 end
+	if name == "ForeArm_1" or name == "Hand_1" or string.sub(name, 1, 7) == "Cuff_1_" then return 6 end
+	if name == "Pauldron_1" or name == "PauldronGem_1" or string.sub(name, 1, 13) == "PauldronRim_1" then return 7 end
+	if string.sub(name, 1, 10) == "OrbitCyan_" then return 8 end
+	if string.sub(name, 1, 10) == "OrbitPink_" then return 9 end
+	if name == "Planet1" or name == "Planet2" or name == "Planet3" or name == "Planet1_Ring" or name == "Planet2_Ring" then return 10 end
+	if string.sub(name, 1, 12) == "VortexOuter_" then return 11 end
+	if string.sub(name, 1, 10) == "VortexMid_" or name == "VortexCore" then return 12 end
+	if name == "VoidFace" or name == "HoodBack" or name == "HoodPeak"
+		or name == "EyeL" or name == "EyeR" or name == "CrownBase" or name == "CrownGem"
+		or string.sub(name, 1, 9) == "HoodTrim_"
+		or string.sub(name, 1, 11) == "CrownSpire_"
+		or string.sub(name, 1, 4) == "Mask"
+	then
+		return 1
+	end
+	return 0
+end
+
+local function isBossGlowPart(name: string): boolean
+	return string.sub(name, 1, 10) == "OrbitCyan_"
+		or string.sub(name, 1, 10) == "OrbitPink_"
+		or string.sub(name, 1, 8) == "RibGlow_"
+		or string.sub(name, 1, 12) == "PauldronGem_"
+		or name == "EyeL" or name == "EyeR"
+		or name == "ChestGem" or name == "CrownGem"
+		or name == "VortexCore"
+end
+
+local function registerBossModel(inst: Instance)
+	if not inst:IsA("Model") then return end
+	if inst.Name ~= BOSS_MODEL_NAME and inst:GetAttribute("BossState") == nil then return end
+	if bossRigPending[inst] then return end
+	for _, rig in bossRigs do
+		if rig.Model == inst then return end
+	end
+	bossRigPending[inst] = true
+	task.spawn(function()
+		local bossRoot = inst:WaitForChild("BossRoot", 10)
+		local cache = ensureBossTemplateCache()
+		bossRigPending[inst] = nil
+		if not inst.Parent or not bossRoot or not bossRoot:IsA("BasePart") or not cache then return end
+		for _, rig in bossRigs do
+			if rig.Model == inst then return end
+		end
+
+		local parts: {BasePart} = {}
+		local groups: {number} = {}
+		local offsets: {CFrame} = {}
+		local cframes: {CFrame} = {}
+		local glowParts: {BossGlowEntry} = {}
+
+		for _, d in inst:GetDescendants() do
+			if d:IsA("BasePart") and d ~= bossRoot then
+				local key = getRelativePartKey(inst, d)
+				local tplEntry = cache[key]
+				if tplEntry then
+					table.insert(parts, d)
+					table.insert(groups, classifyBossPartGroup(d.Name))
+					table.insert(offsets, tplEntry.Offset)
+					table.insert(cframes, bossRoot.CFrame * tplEntry.Offset)
+					if isBossGlowPart(d.Name) then
+						table.insert(glowParts, {Part = d, BaseColor = tplEntry.BaseColor})
+					end
+				end
+			end
+		end
+
+		if #parts == 0 then return end
+		table.insert(bossRigs, {
+			Model = inst,
+			RootPart = bossRoot,
+			Parts = parts,
+			Groups = groups,
+			Offsets = offsets,
+			CFrames = cframes,
+			AuraGlowParts = glowParts,
+			SmoothedRootCF = bossRoot.CFrame,
+			WasCulled = true,
+			OrbitAngle = 0,
+			VortexAngle = 0,
+			BobY = 0,
+			TorsoPitch = 0,
+			TorsoRoll = 0,
+			HeadPitch = 0,
+			ArmPitchL = math.rad(16),
+			ArmPitchR = math.rad(16),
+			ArmFlare = math.rad(12),
+			ElbowBendL = math.rad(22),
+			ElbowBendR = math.rad(22),
+			OrbitSpeed = 1.1,
+			AlertAlpha = 0,
+			LastColorAlpha = -1,
+			LastColorWasStrike = false,
+		})
+	end)
+end
+
+updateBossRigs = function(now: number, dt: number)
+	if #bossRigs == 0 then return end
+	local cam = workspace.CurrentCamera
+	local refPos = cam and cam.CFrame.Position or getPlayerPos()
+	local serverNow = workspace:GetServerTimeNow()
+
+	for i = #bossRigs, 1, -1 do
+		local rig = bossRigs[i]
+		if not rig.Model.Parent or not rig.RootPart.Parent or #rig.Parts == 0 then
+			table.remove(bossRigs, i)
+			continue
+		end
+
+		local targetRootCF = rig.RootPart.CFrame
+		local dist = refPos and (refPos - targetRootCF.Position).Magnitude or 0
+		if dist > BOSS_CULL_DIST then
+			rig.WasCulled = true
+			continue
+		end
+
+		if rig.WasCulled or dist > 40 then
+			rig.SmoothedRootCF = targetRootCF
+			rig.WasCulled = false
+		else
+			rig.SmoothedRootCF = rig.SmoothedRootCF:Lerp(targetRootCF, 1 - math.exp(-16 * dt))
+		end
+
+		local state = tostring(rig.Model:GetAttribute("BossState") or "PATROL")
+		local stateStart = tonumber(rig.Model:GetAttribute("BossStateStart")) or serverNow
+		local stateDur = tonumber(rig.Model:GetAttribute("BossStateDuration")) or 0
+		local elapsed = math.max(0, serverNow - stateStart)
+		local u = (stateDur > 0.01) and math.clamp(elapsed / stateDur, 0, 1) or 0
+
+		local tBobY = 0
+		local tTorsoPitch = 0
+		local tTorsoRoll = 0
+		local tHeadPitch = 0
+		local tArmPitchL = math.rad(16)
+		local tArmPitchR = math.rad(16)
+		local tArmFlare = math.rad(12)
+		local tElbowBendL = math.rad(22)
+		local tElbowBendR = math.rad(22)
+		local tOrbitSpeed = 1.1
+		local tAlert = 0
+		local blendRate = 11
+		local isStrike = false
+
+		if state == "CHASE" then
+			local swing = math.sin(now * 5.2)
+			tBobY = math.sin(now * 5.2) * 0.85 - 0.35
+			tTorsoPitch = math.rad(-14)
+			tTorsoRoll = math.sin(now * 2.6) * math.rad(4)
+			tHeadPitch = math.rad(10)
+			tArmPitchL = math.rad(28 + swing * 38)
+			tArmPitchR = math.rad(28 - swing * 38)
+			tArmFlare = math.rad(16)
+			tElbowBendL = math.rad(43 + math.sin(now * 5.2 + 0.6) * 9)
+			tElbowBendR = math.rad(43 - math.sin(now * 5.2 + 0.6) * 9)
+			tOrbitSpeed = 2.4
+			tAlert = 0.25
+		elseif state == "WINDUP" then
+			local e = 1 - (1 - u) * (1 - u) * (1 - u)
+			tBobY = 0.4 + 2.2 * e
+			tTorsoPitch = math.rad(14 * e)
+			tTorsoRoll = math.sin(now * 28) * math.rad(2.2 * e)
+			tHeadPitch = math.rad(-8 * e)
+			local lift = math.rad(35 + 115 * e)
+			tArmPitchL = lift
+			tArmPitchR = lift
+			tArmFlare = math.rad(18 + 16 * e)
+			tElbowBendL = math.rad(14 + 10 * (1 - e))
+			tElbowBendR = tElbowBendL
+			tOrbitSpeed = 3.5 + 8.5 * e
+			tAlert = math.clamp(0.55 + 0.45 * e + math.sin(now * 20) * 0.12, 0.45, 1.0)
+			blendRate = 14
+		elseif state == "STRIKE" then
+			local e = 1 - math.pow(2, -10 * u)
+			tBobY = 2.6 - 4.4 * e
+			tTorsoPitch = math.rad(14 - 42 * e)
+			tHeadPitch = math.rad(12 * e)
+			local slam = math.rad(150 - 115 * e)
+			tArmPitchL = slam
+			tArmPitchR = slam
+			tArmFlare = math.rad(34 - 24 * e)
+			tElbowBendL = math.rad(14 + 28 * e)
+			tElbowBendR = tElbowBendL
+			tOrbitSpeed = 10.0 - 4.0 * e
+			tAlert = 1.0
+			blendRate = 26
+			isStrike = true
+		elseif state == "RECOVER" then
+			local e = 1 - (1 - u) * (1 - u)
+			tBobY = -1.8 * (1 - e)
+			tTorsoPitch = math.rad(-28 * (1 - e))
+			tHeadPitch = math.rad(8 * (1 - e))
+			local lower = math.rad(35 * (1 - e) + 16 * e)
+			tArmPitchL = lower
+			tArmPitchR = lower
+			tArmFlare = math.rad(10 + 2 * e)
+			tElbowBendL = math.rad(42 - 20 * e)
+			tElbowBendR = tElbowBendL
+			tOrbitSpeed = 4.5 - 3.4 * e
+			tAlert = 1 - e
+			blendRate = 10
+		else -- PATROL
+			local swing = math.sin(now * 2.4)
+			tBobY = swing * 1.1
+			tTorsoPitch = math.rad(-5)
+			tTorsoRoll = math.sin(now * 1.2) * math.rad(2.2)
+			tArmPitchL = math.rad(16 + swing * 22)
+			tArmPitchR = math.rad(16 - swing * 22)
+			tArmFlare = math.rad(12)
+			tElbowBendL = math.rad(27 + math.sin(now * 2.4 + 0.5) * 7)
+			tElbowBendR = math.rad(27 - math.sin(now * 2.4 + 0.5) * 7)
+			tOrbitSpeed = 1.1
+			tAlert = 0
+		end
+
+		local damp = 1 - math.exp(-blendRate * dt)
+		rig.BobY += (tBobY - rig.BobY) * damp
+		rig.TorsoPitch += (tTorsoPitch - rig.TorsoPitch) * damp
+		rig.TorsoRoll += (tTorsoRoll - rig.TorsoRoll) * damp
+		rig.HeadPitch += (tHeadPitch - rig.HeadPitch) * damp
+		rig.ArmPitchL += (tArmPitchL - rig.ArmPitchL) * damp
+		rig.ArmPitchR += (tArmPitchR - rig.ArmPitchR) * damp
+		rig.ArmFlare += (tArmFlare - rig.ArmFlare) * damp
+		rig.ElbowBendL += (tElbowBendL - rig.ElbowBendL) * damp
+		rig.ElbowBendR += (tElbowBendR - rig.ElbowBendR) * damp
+		rig.OrbitSpeed += (tOrbitSpeed - rig.OrbitSpeed) * damp
+		rig.AlertAlpha += (tAlert - rig.AlertAlpha) * damp
+
+		rig.OrbitAngle = (rig.OrbitAngle + rig.OrbitSpeed * dt) % (math.pi * 2)
+		rig.VortexAngle = (rig.VortexAngle + (0.9 + rig.OrbitSpeed * 0.45) * dt) % (math.pi * 2)
+
+		local torsoCF = rig.SmoothedRootCF * CFrame.new(0, rig.BobY, 0) * CFrame.Angles(rig.TorsoPitch, 0, rig.TorsoRoll)
+		local headCF = torsoCF * CFrame.new(BOSS_NECK_PIVOT) * CFrame.Angles(rig.HeadPitch, 0, 0) * CFrame.new(-BOSS_NECK_PIVOT)
+		local shoulderLCF = torsoCF * CFrame.new(BOSS_SHOULDER_L) * CFrame.Angles(rig.ArmPitchL, 0, -rig.ArmFlare) * CFrame.new(-BOSS_SHOULDER_L)
+		local elbowLCF = shoulderLCF * CFrame.new(BOSS_ELBOW_L) * CFrame.Angles(rig.ElbowBendL, 0, 0) * CFrame.new(-BOSS_ELBOW_L)
+		local pauldronLCF = torsoCF * CFrame.new(BOSS_SHOULDER_L) * CFrame.Angles(rig.ArmPitchL * 0.35, 0, -rig.ArmFlare * 0.45) * CFrame.new(-BOSS_SHOULDER_L)
+		local shoulderRCF = torsoCF * CFrame.new(BOSS_SHOULDER_R) * CFrame.Angles(rig.ArmPitchR, 0, rig.ArmFlare) * CFrame.new(-BOSS_SHOULDER_R)
+		local elbowRCF = shoulderRCF * CFrame.new(BOSS_ELBOW_R) * CFrame.Angles(rig.ElbowBendR, 0, 0) * CFrame.new(-BOSS_ELBOW_R)
+		local pauldronRCF = torsoCF * CFrame.new(BOSS_SHOULDER_R) * CFrame.Angles(rig.ArmPitchR * 0.35, 0, rig.ArmFlare * 0.45) * CFrame.new(-BOSS_SHOULDER_R)
+		local orbitCyanCF = torsoCF * CFrame.new(BOSS_ORBIT_CYAN_CENTER) * CFrame.Angles(0, rig.OrbitAngle, 0) * CFrame.new(-BOSS_ORBIT_CYAN_CENTER)
+		local orbitPinkCF = torsoCF * CFrame.new(BOSS_ORBIT_PINK_CENTER) * CFrame.Angles(0, -rig.OrbitAngle * 1.25, 0) * CFrame.new(-BOSS_ORBIT_PINK_CENTER)
+		local planetsCF = torsoCF * CFrame.new(BOSS_PLANETS_CENTER) * CFrame.Angles(0, rig.OrbitAngle * 0.8, 0) * CFrame.new(-BOSS_PLANETS_CENTER)
+		local vortexOuterCF = torsoCF * CFrame.new(BOSS_VORTEX_CENTER) * CFrame.Angles(0, rig.VortexAngle, 0) * CFrame.new(-BOSS_VORTEX_CENTER)
+		local vortexMidCF = torsoCF * CFrame.new(BOSS_VORTEX_CENTER) * CFrame.Angles(0, -rig.VortexAngle * 1.6, 0) * CFrame.new(-BOSS_VORTEX_CENTER)
+
+		local cframes = rig.CFrames
+		local groups = rig.Groups
+		local offsets = rig.Offsets
+		for idx = 1, #rig.Parts do
+			local grp = groups[idx]
+			local baseCF = torsoCF
+			if grp == 1 then
+				baseCF = headCF
+			elseif grp == 2 then
+				baseCF = shoulderLCF
+			elseif grp == 3 then
+				baseCF = elbowLCF
+			elseif grp == 4 then
+				baseCF = pauldronLCF
+			elseif grp == 5 then
+				baseCF = shoulderRCF
+			elseif grp == 6 then
+				baseCF = elbowRCF
+			elseif grp == 7 then
+				baseCF = pauldronRCF
+			elseif grp == 8 then
+				baseCF = orbitCyanCF
+			elseif grp == 9 then
+				baseCF = orbitPinkCF
+			elseif grp == 10 then
+				baseCF = planetsCF
+			elseif grp == 11 then
+				baseCF = vortexOuterCF
+			elseif grp == 12 then
+				baseCF = vortexMidCF
+			end
+			cframes[idx] = baseCF * offsets[idx]
+		end
+
+		workspace:BulkMoveTo(rig.Parts, cframes, Enum.BulkMoveMode.FireCFrameChanged)
+
+		if isStrike ~= rig.LastColorWasStrike or math.abs(rig.AlertAlpha - rig.LastColorAlpha) >= 0.03 then
+			rig.LastColorAlpha = rig.AlertAlpha
+			rig.LastColorWasStrike = isStrike
+			local alertCol = isStrike and BOSS_STRIKE_FLASH or BOSS_ALERT_RED
+			local a = math.clamp(rig.AlertAlpha, 0, 1)
+			for _, gEntry in rig.AuraGlowParts do
+				if gEntry.Part.Parent then
+					gEntry.Part.Color = gEntry.BaseColor:Lerp(alertCol, a)
+				end
+			end
+		end
+	end
+end
+
+task.spawn(function()
+	local world = workspace:WaitForChild("World", 15)
+	local hazards = world and world:WaitForChild("RuntimeHazards", 15)
+	if not hazards then return end
+	for _, child in hazards:GetChildren() do
+		registerBossModel(child)
+	end
+	hazards.ChildAdded:Connect(registerBossModel)
+	hazards.ChildRemoved:Connect(function(child)
+		for i = #bossRigs, 1, -1 do
+			if bossRigs[i].Model == child then
+				table.remove(bossRigs, i)
+			end
+		end
+	end)
 end)
 
 -- === LOW-ANGLE & MOBILE (800x360) SHELTER SIGNAGE POLISH (90/8/2 Abyss Neon, Tag-first / zero World path hardcoding) ===
