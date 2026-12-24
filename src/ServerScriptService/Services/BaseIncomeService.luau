@@ -1,6 +1,6 @@
 --!native
 --!strict
--- High-Frequency Native Pedestal Cash Generator (12 Bases x 24 Slots = 288 Pedestals) + Green Collect Pads
+-- High-Frequency Native Pedestal Cash Generator (Dynamic Bases x Slots) + Green Collect Pads
 
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
@@ -105,17 +105,14 @@ local function tickAllPedestals()
 end
 
 function BaseIncomeService.Start()
-	-- Wire all 288 Green Collect Pads across all 12 bases
-	local world = workspace:WaitForChild("World")
-	local basesFolder = world:WaitForChild("Bases")
-	for idx = 1, 12 do
-		local base = basesFolder:FindFirstChild("Base_" .. idx)
-		local peds = base and base:FindFirstChild("Pedestals")
-		if base and peds then
-			for slot = 1, 24 do
-				local ped = peds:FindFirstChild("Pedestal_" .. slot)
-				local pad = ped and ped:FindFirstChild("CollectPad") :: BasePart?
-				if pad then
+	-- Wire all Green Collect Pads dynamically across all deployed bases
+	for _, base in BaseService.GetAllBaseModels() do
+		local peds = base:FindFirstChild("Pedestals") or base:FindFirstChild("Pedestals", true)
+		if peds then
+			for _, ped in peds:GetChildren() do
+				local slot = tonumber(ped:GetAttribute("SlotIndex")) or tonumber(string.match(ped.Name, "^Pedestal_(%d+)$"))
+				local pad = ped:FindFirstChild("CollectPad") :: BasePart?
+				if slot and pad then
 					pad.Touched:Connect(function(hit)
 						local char = hit.Parent
 						local player = char and Players:GetPlayerFromCharacter(char)
@@ -129,7 +126,7 @@ function BaseIncomeService.Start()
 						local now = workspace:GetServerTimeNow()
 						if (now - (userCooldowns[slot] or 0)) < 0.45 then return end
 						userCooldowns[slot] = now
-						collectSlot(player, base :: Model, slot, true)
+						collectSlot(player, base, slot, true)
 					end)
 				end
 			end

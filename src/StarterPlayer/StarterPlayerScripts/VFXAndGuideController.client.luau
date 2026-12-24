@@ -276,6 +276,85 @@ local function findNearestSafeShelterTarget(rootPos: Vector3, isActive: boolean,
 	return bestPos, bestRingY
 end
 
+local function findMyBase(): Model?
+	local bases = getBasesFolder()
+	if not bases then return nil end
+	if myBaseIndex > 0 then
+		local byName = bases:FindFirstChild("Base_" .. myBaseIndex)
+		if byName and byName:IsA("Model") then
+			return byName
+		end
+	end
+	for _, b in bases:GetChildren() do
+		if b:IsA("Model") then
+			if (myBaseIndex > 0 and tonumber(b:GetAttribute("BaseIndex")) == myBaseIndex)
+				or tonumber(b:GetAttribute("OwnerUserId")) == player.UserId
+			then
+				return b
+			end
+		end
+	end
+	return nil
+end
+
+local function findBaseTargetPos(base: Model, names: {string}, fallbackOffset: Vector3?): Vector3?
+	for _, name in names do
+		local inst = base:FindFirstChild(name) or base:FindFirstChild(name, true)
+		if inst then
+			if inst:IsA("BasePart") then
+				return inst.Position + (fallbackOffset or Vector3.zero)
+			elseif inst:IsA("Model") then
+				return inst:GetPivot().Position + (fallbackOffset or Vector3.zero)
+			end
+		end
+	end
+	return base:GetPivot().Position + (fallbackOffset or Vector3.new(0, 3.0, 0))
+end
+
+local function findPedestal1CollectPadPos(base: Model): Vector3?
+	local peds = base:FindFirstChild("Pedestals") or base:FindFirstChild("Pedestals", true)
+	local p1 = peds and peds:FindFirstChild("Pedestal_1")
+	if p1 then
+		local pad = p1:FindFirstChild("CollectPad") or p1:FindFirstChild("Plinth")
+		if pad and pad:IsA("BasePart") then
+			return pad.Position + Vector3.new(0, 1.0, 0)
+		end
+	end
+	return findBaseTargetPos(base, {"PedestalSlot_01", "Floor1"}, Vector3.new(0, 1.5, 0))
+end
+
+local function findStarterRelicTarget(myBase: Model, rootPos: Vector3?): Vector3
+	local world = workspace:FindFirstChild("World")
+	local relics = world and world:FindFirstChild("RuntimeRelics")
+	if relics then
+		local exactMatch: Vector3? = nil
+		local nearestPos: Vector3? = nil
+		local nearestDist = math.huge
+		local refPos = rootPos or myBase:GetPivot().Position
+		for _, m in relics:GetChildren() do
+			if not m:IsA("Model") or m:GetAttribute("IsStarter") ~= true then continue end
+			local p = m:GetPivot().Position
+			if myBaseIndex > 0 and tonumber(m:GetAttribute("StarterPadIndex")) == myBaseIndex then
+				exactMatch = p
+				break
+			end
+			local d = (p - refPos).Magnitude
+			if d < nearestDist then
+				nearestDist = d
+				nearestPos = p
+			end
+		end
+		if exactMatch then return exactMatch end
+		if nearestPos then return nearestPos end
+	end
+	local fl = (myBase:FindFirstChild("Floor1") or myBase:FindFirstChild("Floor1", true)) :: BasePart?
+	local piv = fl and fl.CFrame or myBase:GetPivot()
+	local flat = Vector3.new(piv.LookVector.X, 0, piv.LookVector.Z)
+	local outDir = (flat.Magnitude > 0.01) and flat.Unit or Vector3.new(0, 0, -1)
+	local est = piv.Position + outDir * 55
+	return Vector3.new(est.X, 2.5, math.min(-25, est.Z))
+end
+
 local function computeGuideTarget(root: BasePart?, hum: Humanoid?): (Vector3?, number, string?)
 	-- Priority 1: During wave telegraph/active inside corridor, guide to nearest reachable safe shelter / Safe Line
 	local st = tsunamiState
@@ -303,33 +382,30 @@ local function computeGuideTarget(root: BasePart?, hum: Humanoid?): (Vector3?, n
 		end
 	end
 
-	-- Priority 2: Carrying stolen relic -> crisp return line to own base
-	if root and myBaseIndex > 0 and root:GetAttribute("CarryingStolen") == true then
-		local baseX = -297 + (myBaseIndex - 1) * 54
-		return Vector3.new(baseX, 3.0, 62.5), 0.18, "base"
+	-- Priority 2: Carrying stolen relic -> live return line to own base DeRust / SpawnPad
+	local myBase = findMyBase()
+	if root and myBase and root:GetAttribute("CarryingStolen") == true then
+		local retPos = findBaseTargetPos(myBase, {"ScannerPad", "DeRustStation", "SpawnPad", "SpawnPad_Slot", "Floor1"}, Vector3.new(0, 2.0, 0))
+		return retPos, 0.18, "base"
 	end
 
-	-- Priority 3: 0-30s onboarding progression guide
-	if myBaseIndex <= 0 or currentStep >= 7 then
+	-- Priority 3: 0-30s onboarding progression guide (100% live instance world coords, rotation-safe!)
+	if not myBase or currentStep >= 7 then
 		return nil, 0, nil
 	end
-	local bases = getBasesFolder()
-	local base = bases and bases:FindFirstChild("Base_" .. myBaseIndex)
-	if not base then return nil, 0, nil end
-	local baseX = -297 + (myBaseIndex - 1) * 54
 
 	if currentStep == 1 then
-		-- Point straight to nearest Starter Relic (25 studs past Z=0 frontier!)
-		return Vector3.new(baseX, 2.5, -25), 0.18, "egg"
+		-- Point straight to nearest Starter Relic for this base
+		return findStarterRelicTarget(myBase, root and root.Position or nil), 0.18, "egg"
 	elseif currentStep == 2 then
-		-- Carrying relic -> point straight to own 3s Laser De-Rust Station!
-		return Vector3.new(baseX, 3.0, 62.5), 0.18, "base"
+		-- Carrying relic -> point straight to own 3s Laser De-Rust Station
+		return findBaseTargetPos(myBase, {"ScannerPad", "DeRustStation", "SpawnPad", "Floor1"}, Vector3.new(0, 2.0, 0)), 0.18, "base"
 	elseif currentStep == 3 or currentStep == 4 then
-		-- Point to Pedestal #1 Green Collect Pad!
-		return Vector3.new(baseX - 15, 1.5, 69.6), 0.18, "base"
+		-- Point to Pedestal #1 Green Collect Pad
+		return findPedestal1CollectPadPos(myBase), 0.18, "base"
 	elseif currentStep == 5 then
-		-- Point straight to player's Base Speed Treadmill (jog for FREE or tap E to buy Speed Lv.1!)
-		return Vector3.new(baseX - 9.2, 3.0, 62.5), 0.18, "base"
+		-- Point straight to player's Base Speed Treadmill
+		return findBaseTargetPos(myBase, {"BeltDeck", "SpeedTreadmill", "Floor1"}, Vector3.new(0, 1.5, 0)), 0.18, "base"
 	elseif currentStep == 6 then
 		-- Point into Zone 2 Sunset Candy Canyon across the Z = -380 ramp!
 		return Vector3.new(0, 9.5, -415), TsunamiConfig.GetFloorYAtZ(-415) + 0.18, "egg"
@@ -413,8 +489,10 @@ type BaseCacheEntry = {
 	ShieldWall: BasePart?,
 	OwnerPrompts: {ProximityPrompt},
 	PedestalPrompts: {ProximityPrompt},
+	BreachPrompts: {ProximityPrompt},
+	BreachWindowModel: Model?,
 }
-local baseCache: {[number]: BaseCacheEntry} = {}
+local baseCache: {[Model]: BaseCacheEntry} = {}
 
 local function registerPromptInEntry(entry: BaseCacheEntry, inst: Instance)
 	if not inst:IsA("ProximityPrompt") then return end
@@ -422,19 +500,25 @@ local function registerPromptInEntry(entry: BaseCacheEntry, inst: Instance)
 		table.insert(entry.OwnerPrompts, inst)
 	elseif inst.Name == "PedestalPrompt" then
 		table.insert(entry.PedestalPrompts, inst)
+	elseif inst.Name == "BreachWindowPrompt" then
+		table.insert(entry.BreachPrompts, inst)
 	end
 end
 
-local function ensureBaseCache(idx: number, base: Model): BaseCacheEntry
-	local existing = baseCache[idx]
-	if existing and existing.Base == base then
+local function ensureBaseCache(base: Model): BaseCacheEntry
+	local existing = baseCache[base]
+	if existing then
 		return existing
 	end
+	local bwInst = base:FindFirstChild("BreachWindow_2F") or base:FindFirstChild("BreachWindow_2F", true)
+	local swInst = base:FindFirstChild("ShieldWall") or base:FindFirstChild("ShieldWall", true)
 	local entry: BaseCacheEntry = {
 		Base = base,
-		ShieldWall = base:FindFirstChild("ShieldWall") :: BasePart?,
+		ShieldWall = (swInst and swInst:IsA("BasePart")) and swInst or nil,
 		OwnerPrompts = {},
 		PedestalPrompts = {},
+		BreachPrompts = {},
+		BreachWindowModel = (bwInst and bwInst:IsA("Model")) and bwInst or nil,
 	}
 	for _, desc in base:GetDescendants() do
 		registerPromptInEntry(entry, desc)
@@ -442,11 +526,13 @@ local function ensureBaseCache(idx: number, base: Model): BaseCacheEntry
 	base.DescendantAdded:Connect(function(desc)
 		if desc.Name == "ShieldWall" and desc:IsA("BasePart") then
 			entry.ShieldWall = desc
+		elseif desc.Name == "BreachWindow_2F" and desc:IsA("Model") then
+			entry.BreachWindowModel = desc
 		else
 			registerPromptInEntry(entry, desc)
 		end
 	end)
-	baseCache[idx] = entry
+	baseCache[base] = entry
 	return entry
 end
 
@@ -455,10 +541,9 @@ task.spawn(function()
 		task.wait(0.25)
 		local bases = getBasesFolder()
 		if not bases then continue end
-		for i = 1, 12 do
-			local base = bases:FindFirstChild("Base_" .. i)
-			if not base or not base:IsA("Model") then continue end
-			local entry = ensureBaseCache(i, base)
+		for _, base in bases:GetChildren() do
+			if not base:IsA("Model") then continue end
+			local entry = ensureBaseCache(base)
 			local ownerId = tonumber(base:GetAttribute("OwnerUserId")) or 0
 			local isMine = (ownerId == player.UserId)
 			local isProtected = base:GetAttribute("ShieldProtected") == true
@@ -479,6 +564,22 @@ task.spawn(function()
 						local ped = pr.Parent.Parent
 						local hasRelic = ped and ped:FindFirstChild("DisplayedRelic") ~= nil
 						pr.Enabled = (ownerId ~= 0) and (not isProtected) and hasRelic
+					end
+				end
+			end
+			local bwState = entry.BreachWindowModel and tostring(entry.BreachWindowModel:GetAttribute("BreachState") or "Intact") or "Intact"
+			for _, pr in entry.BreachPrompts do
+				if pr.Parent then
+					if ownerId == 0 or bwState ~= "Intact" then
+						pr.Enabled = false
+					elseif isMine then
+						pr.ActionText = "Quick Exit (2F)"
+						pr.ObjectText = "2F Pressure Window"
+						pr.Enabled = true
+					else
+						pr.ActionText = "Shatter Window"
+						pr.ObjectText = "2F Breach Escape"
+						pr.Enabled = not isProtected
 					end
 				end
 			end
@@ -1814,6 +1915,18 @@ VFXEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any, arg3
 		if myPos and (myPos - arg1).Magnitude < 32 then
 			addCameraTrauma(0.22)
 		end
+	elseif kind == "BreachWindowShatter" and typeof(arg1) == "Vector3" then
+		spawnBurstRing(arg1, 10.5, Color3.fromRGB(255, 198, 42), 0.34, Enum.EasingStyle.Exponential)
+		spawnParticlePop(arg1, Color3.fromRGB(255, 224, 110), Color3.fromRGB(190, 238, 255), 10, 22, 0.42)
+		spawnFloatingText(arg1 + Vector3.new(0, 2.5, 0), "BREACH!", Color3.fromRGB(255, 198, 42))
+		local myPos = getPlayerPos()
+		if myPos and (myPos - arg1).Magnitude < 45 then
+			addCameraTrauma(0.18)
+		end
+	elseif kind == "BreachWindowOwnerPass" and typeof(arg1) == "Vector3" then
+		spawnBurstRing(arg1, 7.5, Color3.fromRGB(0, 230, 255), 0.25, Enum.EasingStyle.Exponential)
+	elseif kind == "BreachWindowRestore" and typeof(arg1) == "Vector3" then
+		spawnBurstRing(arg1, 8.0, Color3.fromRGB(255, 204, 64), 0.32, Enum.EasingStyle.Quad)
 	end
 end)
 

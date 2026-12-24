@@ -25,15 +25,32 @@ local RaidAndGadgetService = {}
 
 local SHIELD_REARM_COOLDOWN = 20
 local SHIELD_TOGGLE_COOLDOWN = 3
+local BREACH_HOLD_SECONDS = 0.25
+local BREACH_SHATTER_DURATION = 15.0
+local BREACH_TRACK_DURATION = 4.0
+local BREACH_OWNER_PASS_DURATION = 3.0
 local VALID_GADGETS: {[string]: boolean} = {
 	StunBaton = true,
 	OpticalCloak = true,
 	QuantumGrapple = true,
 }
 
+type BreachWindowRec = {
+	BaseIndex: number,
+	Base: Model,
+	WindowModel: Model,
+	GlassPane: BasePart,
+	Prompt: ProximityPrompt,
+	OrigTransparency: number,
+	State: string, -- "Intact" | "Shattered" | "OwnerPass"
+	Token: number,
+}
+
 local cooldowns: {[number]: {[string]: number}} = {}
 local stealthTokenByUser: {[number]: number} = {}
 local stealthSavedByUser: {[number]: {{Part: BasePart, Trans: number}}} = {}
+local breachWindowsByBase: {[number]: BreachWindowRec} = {}
+local breachTrackTokenByUser: {[number]: number} = {}
 local shoveCasterCdUntil: {[number]: number} = {}
 local shoveTargetCdUntil: {[number]: {[number]: number}} = {}
 local shoveVictimImmuneUntil: {[number]: number} = {}
@@ -51,14 +68,39 @@ function RaidAndGadgetService.IsBaseProtected(baseIndex: number): (boolean, bool
 	return false, false, 0
 end
 
+local function restoreBreachWindow(rec: BreachWindowRec, fireVfx: boolean)
+	rec.Token += 1
+	rec.State = "Intact"
+	rec.WindowModel:SetAttribute("BreachState", "Intact")
+	rec.GlassPane.CollisionGroup = "Default"
+	rec.GlassPane.CanCollide = true
+	rec.GlassPane.Transparency = rec.OrigTransparency
+	rec.Prompt.Enabled = true
+	if fireVfx then
+		DataProfileService.FireVFX(nil, "BreachWindowRestore", rec.GlassPane.Position)
+	end
+end
+
+local function restoreShatteredBreachForBase(base: Model?)
+	if not base then return end
+	local idx = tonumber(base:GetAttribute("BaseIndex")) or tonumber(string.match(base.Name, "^Base_(%d+)$"))
+	local rec = idx and breachWindowsByBase[idx]
+	if rec and rec.State == "Shattered" then
+		restoreBreachWindow(rec, true)
+	end
+end
+
 local function setShieldWallState(base: Model?, locked: boolean)
-	local wall = base and base:FindFirstChild("ShieldWall") :: BasePart?
+	local wall = base and BaseService.GetBaseShieldWall(base)
 	if wall then
 		wall.CanCollide = locked
 		wall.Transparency = locked and 0.45 or 0.94
 	end
-	if locked and wall then
-		DataProfileService.FireVFX(nil, "ShieldLocked", wall.Position)
+	if locked then
+		restoreShatteredBreachForBase(base)
+		if wall then
+			DataProfileService.FireVFX(nil, "ShieldLocked", wall.Position)
+		end
 	end
 end
 
@@ -128,7 +170,7 @@ function RaidAndGadgetService.HandleQuickLockShield(player: Player)
 	local base = BaseService.GetPlayerBaseModel(player)
 	local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
 	if not base or not root then return end
-	local wall = base:FindFirstChild("ShieldWall") :: BasePart?
+	local wall = BaseService.GetBaseShieldWall(base)
 	if wall and (root.Position - wall.Position).Magnitude <= 85 then
 		RaidAndGadgetService.ToggleShield(player)
 	else
@@ -150,7 +192,7 @@ function RaidAndGadgetService.BreakNearestRivalShield(attacker: Player): boolean
 		if not rMeta or rMeta.BaseIndex == 0 then continue end
 		if now < rMeta.NewbieEndTime or now < rMeta.ShieldBreakImmunityUntil or now >= rMeta.ShieldEndTime then continue end
 		local base = BaseService.GetBaseModel(rMeta.BaseIndex)
-		local floor = base and base:FindFirstChild("Floor1") :: BasePart?
+		local floor = base and BaseService.GetBaseFloor(base)
 		if floor then
 			local d = (floor.Position - root.Position).Magnitude
 			if d < bestDist then
@@ -525,15 +567,216 @@ function RaidAndGadgetService.HandleEMPShove(player: Player)
 	DataProfileService.Notify(bestTarget, "SHOVED out by " .. player.DisplayName .. "!", "Warning", 1.6)
 end
 
+-- === 3E: 2F BREACH PRESSURE WINDOW (Server-Authoritative Interior Check & Shield Safety) ===
+local function isPlayerInsideFloor2ForBreach(base: Model, baseIdx: number, pane: BasePart, rootPos: Vector3): boolean
+	local floor = BaseService.GetBaseFloor(base)
+	if not floor then return false end
+	if (rootPos - pane.Position).Magnitude > 14.0 then return false end
+	if not BaseService.IsPointInsideBase(baseIdx, rootPos) then return false end
+
+	local fPlayer = floor.CFrame:PointToObjectSpace(rootPos)
+	local fPane = floor.CFrame:PointToObjectSpace(pane.Position)
+
+	-- Strictly inside 2F behind front glass plane (local -Z is front facade, interior is Z > fPane.Z)
+	if fPlayer.Z < (fPane.Z + 0.6) or fPlayer.Z > (fPane.Z + 14.0) or fPlayer.Z > (floor.Size.Z * 0.5 - 0.5) then
+		return false
+	end
+	-- Horizontally inside side walls and near window width
+	if math.abs(fPlayer.X) > (floor.Size.X * 0.5 - 0.8) or math.abs(fPlayer.X - fPane.X) > (pane.Size.X * 0.5 + 4.5) then
+		return false
+	end
+	-- Strictly within 2F vertical band (rejects 1F ground & 3F!)
+	local paneBottomLocalY = fPane.Y - pane.Size.Y * 0.5
+	local paneTopLocalY = fPane.Y + pane.Size.Y * 0.5
+	if fPlayer.Y < (paneBottomLocalY - 3.0) or fPlayer.Y > (paneTopLocalY + 3.5) then
+		return false
+	end
+	return true
+end
+
+local function applyBreachTrackingHighlight(thief: Player)
+	local uid = thief.UserId
+	local char = thief.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if not char or not root then return end
+
+	local token = (breachTrackTokenByUser[uid] or 0) + 1
+	breachTrackTokenByUser[uid] = token
+
+	local old = char:FindFirstChild("BreachTrackerHighlight")
+	if old then old:Destroy() end
+
+	local hl = Instance.new("Highlight")
+	hl.Name = "BreachTrackerHighlight"
+	hl.FillColor = Color3.fromRGB(255, 55, 65)
+	hl.FillTransparency = 0.45
+	hl.OutlineColor = Color3.fromRGB(255, 205, 45)
+	hl.OutlineTransparency = 0
+	hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+	hl.Parent = char
+
+	root:SetAttribute("BreachTrackedUntil", workspace:GetServerTimeNow() + BREACH_TRACK_DURATION)
+
+	task.delay(BREACH_TRACK_DURATION, function()
+		if breachTrackTokenByUser[uid] ~= token then return end
+		if hl.Parent then hl:Destroy() end
+		if root.Parent then
+			root:SetAttribute("BreachTrackedUntil", 0)
+		end
+	end)
+end
+
+local function setupBreachWindows()
+	table.clear(breachWindowsByBase)
+	for _, idx in BaseService.GetAllBaseIndices() do
+		local base = BaseService.GetBaseModel(idx)
+		if not base then continue end
+		local bw, pane = BaseService.GetBreachWindow(base)
+		if not bw or not pane then continue end
+
+		local floor = BaseService.GetBaseFloor(base)
+		local inwardWorld = floor
+			and Vector3.new(floor.Position.X - pane.Position.X, 0, floor.Position.Z - pane.Position.Z)
+			or -BaseService.GetBaseOutwardDir(base)
+		if inwardWorld.Magnitude > 0.01 then
+			inwardWorld = inwardWorld.Unit
+		else
+			inwardWorld = -BaseService.GetBaseOutwardDir(base)
+		end
+
+		local anchor = pane:FindFirstChild("BreachPromptAnchor") :: Attachment?
+		if not anchor then
+			anchor = Instance.new("Attachment")
+			anchor.Name = "BreachPromptAnchor"
+			anchor.Parent = pane
+		end
+		anchor.Position = pane.CFrame:VectorToObjectSpace(inwardWorld) * 2.5 + Vector3.new(0, -1.2, 0)
+
+		local prompt = anchor:FindFirstChild("BreachWindowPrompt") :: ProximityPrompt?
+		if not prompt then
+			prompt = Instance.new("ProximityPrompt")
+			prompt.Name = "BreachWindowPrompt"
+			prompt.Parent = anchor
+		end
+		prompt.ActionText = "Breach Window"
+		prompt.ObjectText = "2F Pressure Window"
+		prompt.HoldDuration = BREACH_HOLD_SECONDS
+		prompt.MaxActivationDistance = 10.0
+		prompt.RequiresLineOfSight = true
+		prompt.KeyboardKeyCode = Enum.KeyCode.E
+		prompt.ClickablePrompt = true
+		prompt.Enabled = true
+
+		bw:SetAttribute("BreachState", "Intact")
+		breachWindowsByBase[idx] = {
+			BaseIndex = idx,
+			Base = base,
+			WindowModel = bw,
+			GlassPane = pane,
+			Prompt = prompt,
+			OrigTransparency = pane.Transparency,
+			State = "Intact",
+			Token = 0,
+		}
+	end
+end
+
+local function handleBreachWindowPrompt(prompt: ProximityPrompt, player: Player)
+	local base = BaseService.FindOwningBase(prompt)
+	if not base then return end
+	local baseIdx = tonumber(base:GetAttribute("BaseIndex")) or tonumber(string.match(base.Name, "^Base_(%d+)$")) or 0
+	local rec = breachWindowsByBase[baseIdx]
+	if not rec or rec.Prompt ~= prompt then return end
+	if rec.State ~= "Intact" then return end
+
+	local char = player.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local meta = DataProfileService.GetMeta(player)
+	if not root or not hum or hum.Health <= 0 or not meta then return end
+	if workspace:GetServerTimeNow() < meta.StunnedUntil then return end
+
+	if not isPlayerInsideFloor2ForBreach(base, baseIdx, rec.GlassPane, root.Position) then
+		DataProfileService.Notify(player, "You must be inside 2F to use the Pressure Window!", "Warning", 2.0)
+		return
+	end
+
+	local ownerId = BaseService.GetBaseOwnerUserId(baseIdx)
+	if ownerId == 0 then return end
+
+	if player.UserId == ownerId then
+		-- Owner quick-exit: no alarm, no tracking highlight; collision group keeps rivals 100% blocked!
+		rec.Token += 1
+		local tok = rec.Token
+		rec.State = "OwnerPass"
+		rec.WindowModel:SetAttribute("BreachState", "OwnerPass")
+		rec.GlassPane.CollisionGroup = "BaseShield_" .. baseIdx
+		rec.GlassPane.CanCollide = true
+		rec.GlassPane.Transparency = 0.88
+		rec.Prompt.Enabled = false
+
+		MovementAuthorityService.GrantLaunchGrace(player, 1.5)
+		DataProfileService.FireVFX(player, "BreachWindowOwnerPass", rec.GlassPane.Position)
+		task.delay(BREACH_OWNER_PASS_DURATION, function()
+			if rec.Token == tok then
+				restoreBreachWindow(rec, false)
+			end
+		end)
+	else
+		-- Thief breach: blocked when base shield is locked
+		local protected = RaidAndGadgetService.IsBaseProtected(baseIdx)
+		if protected then
+			DataProfileService.Notify(player, "Blocked by Base Laser Shield!", "Warning", 2.5)
+			return
+		end
+
+		rec.Token += 1
+		local tok = rec.Token
+		rec.State = "Shattered"
+		rec.WindowModel:SetAttribute("BreachState", "Shattered")
+		rec.GlassPane.CollisionGroup = "Default"
+		rec.GlassPane.CanCollide = false
+		rec.GlassPane.Transparency = 1
+		rec.Prompt.Enabled = false
+
+		RaidAndGadgetService.CancelStealth(player)
+		applyBreachTrackingHighlight(player)
+		MovementAuthorityService.GrantLaunchGrace(player, 1.5)
+
+		local outDir = BaseService.GetBaseOutwardDir(base)
+		DataProfileService.FireVFX(nil, "BreachWindowShatter", rec.GlassPane.Position, outDir, player.UserId, baseIdx)
+
+		local owner = Players:GetPlayerByUserId(ownerId)
+		if owner then
+			DataProfileService.Notify(
+				owner,
+				string.format("BREACH ALARM! %s shattered your 2F window! Follow them out to intercept!", player.DisplayName),
+				"Warning",
+				5.0
+			)
+		end
+		DataProfileService.Notify(player, "2F WINDOW SHATTERED! Alarm triggered — tracked for 4s!", "Warning", 3.5)
+
+		task.delay(BREACH_SHATTER_DURATION, function()
+			if rec.Token == tok then
+				restoreBreachWindow(rec, true)
+			end
+		end)
+	end
+end
+
 function RaidAndGadgetService.Start()
 	CarryAndHatchService.SetRaidStealHandler(handleRaidSteal)
 	CarryAndHatchService.SetStolenCarryHandler(RaidAndGadgetService.CancelStealth)
+	setupBreachWindows()
 
 	ProximityPromptService.PromptTriggered:Connect(function(prompt: ProximityPrompt, player: Player)
 		if prompt.Name == "LockShieldPrompt" then
 			if BaseService.EnsureOwnBase(prompt, player, "You can only control YOUR own base shield!") then
 				RaidAndGadgetService.ToggleShield(player)
 			end
+		elseif prompt.Name == "BreachWindowPrompt" then
+			handleBreachWindowPrompt(prompt, player)
 		end
 	end)
 
@@ -582,6 +825,7 @@ function RaidAndGadgetService.Start()
 		cooldowns[uid] = nil
 		stealthTokenByUser[uid] = nil
 		stealthSavedByUser[uid] = nil
+		breachTrackTokenByUser[uid] = nil
 		shoveCasterCdUntil[uid] = nil
 		shoveTargetCdUntil[uid] = nil
 		shoveVictimImmuneUntil[uid] = nil
@@ -590,15 +834,15 @@ function RaidAndGadgetService.Start()
 		end
 	end)
 
-	-- 0.5s Shield visual & anti-intrusion enforcement loop
+	-- 0.5s Shield visual & local-space anti-intrusion enforcement loop (rotation-safe for 180-deg harbor!)
 	task.spawn(function()
 		while true do
 			task.wait(0.5)
-			for idx = 1, 12 do
+			for _, idx in BaseService.GetAllBaseIndices() do
 				local base = BaseService.GetBaseModel(idx)
 				if not base then continue end
 				local ownerId = BaseService.GetBaseOwnerUserId(idx)
-				local wall = base:FindFirstChild("ShieldWall") :: BasePart?
+				local wall = BaseService.GetBaseShieldWall(base)
 				local _, shieldLbl = BaseService.GetHeaderLabels(base)
 
 				if ownerId == 0 then
@@ -614,16 +858,23 @@ function RaidAndGadgetService.Start()
 				applyShieldVisuals(base, wall, shieldLbl, protected, isNewbie, rem)
 
 				if protected then
-					local floor = base:FindFirstChild("Floor1") :: BasePart?
+					-- Shield red line: immediately restore any shattered 2F breach window while shield is active
+					restoreShatteredBreachForBase(base)
+					local floor = BaseService.GetBaseFloor(base)
 					if floor then
+						local outDir = BaseService.GetBaseOutwardDir(base)
+						local baseY = floor.Position.Y + floor.Size.Y * 0.5
+						local pushOrigin = wall
+							and (Vector3.new(wall.Position.X, baseY, wall.Position.Z) + outDir * 6.5)
+							or (Vector3.new(floor.Position.X, baseY, floor.Position.Z) + outDir * (floor.Size.Z * 0.5 + 6.5))
+						local pushPos = pushOrigin + Vector3.new(0, 3.5, 0)
 						for _, p in Players:GetPlayers() do
 							if p.UserId == ownerId then continue end
 							local root = p.Character and p.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
 							if root and BaseService.IsPointInsideBase(idx, root.Position) then
-								local pushPos = Vector3.new(floor.Position.X, 4, 49)
 								MovementAuthorityService.AllowTeleport(p, pushPos)
-								root.CFrame = CFrame.new(pushPos)
-								root.AssemblyLinearVelocity = Vector3.new(0, 12, -32)
+								root.CFrame = CFrame.lookAt(pushPos, pushPos + outDir * 10)
+								root.AssemblyLinearVelocity = outDir * 32 + Vector3.new(0, 12, 0)
 								DataProfileService.Notify(p, "Blocked by Laser Shield!", "Warning", 2)
 							end
 						end

@@ -282,11 +282,9 @@ function ProgressionService.Start()
 	table.clear(treadmills)
 	local world = workspace:WaitForChild("World")
 
-	local bases = world:WaitForChild("Bases")
-	for i = 1, 12 do
-		local b = bases:FindFirstChild("Base_" .. i)
-		local tm = b and b:FindFirstChild("SpeedTreadmill")
-		if b and b:IsA("Model") and tm and tm:IsA("Model") then
+	for _, b in BaseService.GetAllBaseModels() do
+		local tm = b:FindFirstChild("SpeedTreadmill") or b:FindFirstChild("SpeedTreadmill", true)
+		if tm and tm:IsA("Model") then
 			registerTreadmill(tm, b)
 		end
 	end

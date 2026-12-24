@@ -21,6 +21,11 @@ local launchGraceUntil: {[number]: number} = {}
 local overdriveUntil: {[number]: number} = {}
 local overdriveCooldownUntil: {[number]: number} = {}
 local protoSpeedOverride: {[number]: number} = {}
+local safeRescueProvider: ((Player) -> Vector3?)? = nil
+
+function MovementAuthorityService.SetSafeRescueProvider(fn: (Player) -> Vector3?)
+	safeRescueProvider = fn
+end
 
 function MovementAuthorityService.SetPrototypeSpeedOverride(player: Player, speedLevel: number?)
 	if not RunService:IsStudio() then
@@ -244,11 +249,28 @@ function MovementAuthorityService.Start()
 			end
 
 			-- 4. Keep players safely out of void (Y < -45) and enforce corridor Z >= WorldMinZ (-1600)
+			-- Safe Sector (Z >= -180) stays within Z >= 0 and supports future +Z 10-base 180-degree harbor expansion.
 			local minZ = GameConfig.WorldMinZ or -1600
 			if cur.Y < -45 then
-				local clampedZ = math.clamp(cur.Z, minZ, 40)
-				local clampedX = (clampedZ < -180) and math.clamp(cur.X, -100, 100) or math.clamp(cur.X, -290, 290)
-				local safePos = Vector3.new(clampedX, TsunamiConfig.GetFloorYAtZ(clampedZ) + 4, clampedZ)
+				local safePos: Vector3
+				if cur.Z < -180 then
+					local clampedZ = math.clamp(cur.Z, minZ, -180)
+					safePos = Vector3.new(math.clamp(cur.X, -100, 100), TsunamiConfig.GetFloorYAtZ(clampedZ) + 4, clampedZ)
+				else
+					local rescuePos = safeRescueProvider and safeRescueProvider(player) or nil
+					if rescuePos then
+						safePos = rescuePos
+					else
+						local world = workspace:FindFirstChild("World")
+						local safeAve = world and world:FindFirstChild("SafeAvenue")
+						local fallback = safeAve and safeAve:FindFirstChild("FallbackSpawn") :: BasePart?
+						if fallback then
+							safePos = fallback.Position + Vector3.new(0, 4, 0)
+						else
+							safePos = Vector3.new(math.clamp(cur.X, -220, 220), 4, math.clamp(cur.Z, 0, 220))
+						end
+					end
+				end
 				root.CFrame = CFrame.new(safePos)
 				root.AssemblyLinearVelocity = Vector3.zero
 				cur = safePos

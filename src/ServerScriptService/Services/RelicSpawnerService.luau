@@ -2,6 +2,7 @@
 -- Zone-Weighted Relic Spawner, Starter Relic Manager, Meteor Drops & 3D Relic/Mutation Visual Factory
 
 local RS = game:GetService("ReplicatedStorage")
+local CollectionService = game:GetService("CollectionService")
 local HttpService = game:GetService("HttpService")
 local Debris = game:GetService("Debris")
 
@@ -618,6 +619,83 @@ function RelicSpawnerService.SpawnMeteorDrops(onStrike: ((Vector3) -> ())?): (nu
 end
 
 local STARTER_POOL = {"r_cyber_egg", "r_sky_bunny", "r_gold_duck", "r_aqua_sword", "r_mint_ufo", "r_rift_spark"}
+type StarterAnchor = {Index: number, Pos: Vector3}
+local starterAnchors: {StarterAnchor} = {}
+
+local function refreshStarterAnchors(): {StarterAnchor}
+	local list: {StarterAnchor} = {}
+	-- Tier 1: Explicit CollectionService-tagged anchors ("StarterRelicAnchor")
+	for _, inst in CollectionService:GetTagged("StarterRelicAnchor") do
+		if inst:IsA("BasePart") then
+			local idx = tonumber(inst:GetAttribute("StarterPadIndex")) or (#list + 1)
+			table.insert(list, {Index = math.floor(idx), Pos = Vector3.new(inst.Position.X, 0.5, inst.Position.Z)})
+		end
+	end
+
+	-- Tier 2: Existing scene StarterEggPad_<N> parts (auto-supports 12-pad current layout & 10-pad harbor)
+	if #list == 0 then
+		local world = workspace:FindFirstChild("World")
+		if world then
+			for _, desc in world:GetDescendants() do
+				if desc:IsA("BasePart") then
+					local idx = tonumber(string.match(desc.Name, "^StarterEggPad_(%d+)$"))
+					if idx then
+						table.insert(list, {Index = math.floor(idx), Pos = Vector3.new(desc.Position.X, 0.5, desc.Position.Z)})
+					end
+				end
+			end
+		end
+	end
+
+	-- Tier 3: Dynamically derive starter anchor positions from actual deployed bases along outward LookVector
+	if #list == 0 then
+		local world = workspace:FindFirstChild("World")
+		local basesFolder = world and world:FindFirstChild("Bases")
+		if basesFolder then
+			for _, b in basesFolder:GetChildren() do
+				if not b:IsA("Model") then continue end
+				local idx = tonumber(b:GetAttribute("BaseIndex")) or tonumber(string.match(b.Name, "^Base_(%d+)$"))
+				if not idx then continue end
+				local fl = (b:FindFirstChild("Floor1") or b:FindFirstChild("Floor1", true)) :: BasePart?
+				local piv = fl and fl.CFrame or b:GetPivot()
+				local rawLook = piv.LookVector
+				local flat = Vector3.new(rawLook.X, 0, rawLook.Z)
+				local outDir = (flat.Magnitude > 0.01) and flat.Unit or Vector3.new(0, 0, -1)
+				local anchorXZ = piv.Position + outDir * 60
+				local z = math.min(-25, anchorXZ.Z)
+				table.insert(list, {Index = math.floor(idx), Pos = Vector3.new(math.clamp(anchorXZ.X, -290, 290), 0.5, math.clamp(z, -68, -16))})
+			end
+		end
+	end
+
+	-- Safe final fallback for 10-base harbor if scene has no pads or bases yet
+	if #list == 0 then
+		local count = 10
+		for i = 1, count do
+			local x = -225 + (i - 1) * (450 / (count - 1))
+			table.insert(list, {Index = i, Pos = Vector3.new(x, 0.5, -25)})
+		end
+	end
+
+	table.sort(list, function(a, b)
+		if a.Index ~= b.Index then return a.Index < b.Index end
+		return a.Pos.X < b.Pos.X
+	end)
+	starterAnchors = list
+	return starterAnchors
+end
+
+local function getStarterAnchor(padIndex: number): StarterAnchor?
+	if #starterAnchors == 0 then
+		refreshStarterAnchors()
+	end
+	for _, a in starterAnchors do
+		if a.Index == padIndex then
+			return a
+		end
+	end
+	return nil
+end
 
 local function hasStarterPadRelic(padIndex: number): boolean
 	for _, child in runtimeRelics:GetChildren() do
@@ -629,17 +707,19 @@ local function hasStarterPadRelic(padIndex: number): boolean
 end
 
 local function pickStarterPoint(padIndex: number): Vector3
-	local px = -297 + (padIndex - 1) * 54
+	local anchor = getStarterAnchor(padIndex)
+	local centerX = anchor and anchor.Pos.X or 0
+	local centerZ = anchor and anchor.Pos.Z or -25
 	local existingStarters = collectRelicPositions(function(child)
 		return child:GetAttribute("IsStarter") == true
 	end)
 	for _ = 1, 18 do
-		local pt = Vector3.new(px + spawnRng:NextNumber(-15, 15), 0.5, spawnRng:NextNumber(-68, -16))
+		local pt = Vector3.new(centerX + spawnRng:NextNumber(-15, 15), 0.5, math.clamp(centerZ + spawnRng:NextNumber(-20, 12), -68, -16))
 		if isAwayFromPoints(pt, existingStarters, 16) and isClearGroundPoint(pt, 0.0) then
 			return pt
 		end
 	end
-	return Vector3.new(px, 0.5, -25)
+	return Vector3.new(centerX, 0.5, math.clamp(centerZ, -68, -16))
 end
 
 local function spawnStarterRelicAtPad(padIndex: number)
@@ -656,7 +736,7 @@ local function spawnStarterRelicAtPad(padIndex: number)
 end
 
 function RelicSpawnerService.ScheduleStarterPadRestock(padIndex: number, delaySec: number?)
-	if padIndex < 1 or padIndex > 12 then return end
+	if not getStarterAnchor(padIndex) then return end
 	local token = (starterRestockTokens[padIndex] or 0) + 1
 	starterRestockTokens[padIndex] = token
 	task.delay(delaySec or STARTER_PAD_RESTOCK_SECONDS, function()
@@ -667,8 +747,9 @@ function RelicSpawnerService.ScheduleStarterPadRestock(padIndex: number, delaySe
 end
 
 function RelicSpawnerService.EnsureStarterRelics()
-	for i = 1, 12 do
-		spawnStarterRelicAtPad(i)
+	local anchors = refreshStarterAnchors()
+	for _, a in anchors do
+		spawnStarterRelicAtPad(a.Index)
 	end
 end
 

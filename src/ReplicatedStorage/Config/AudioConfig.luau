@@ -174,6 +174,14 @@ AudioConfig.Cues = {
 		PitchJitter = 0.06,
 		Cooldown = 0.14,
 	},
+	WindowBreach = {
+		Asset = "rbxassetid://73168198865721", -- verified ImpactHit asset tuned crisp for 2F glass shatter
+		Volume = 0.56,
+		PlaybackSpeed = 1.48,
+		Looping = false,
+		PitchJitter = 0.06,
+		Cooldown = 0.20,
+	},
 } :: {[string]: AudioCueSpec}
 
 AudioConfig.VFXToCue = {
@@ -208,6 +216,9 @@ AudioConfig.VFXToCue = {
 	BountyLaserStrike = "BountyLaser",
 	EMPShove = "EMPShove",
 	ShelterOverloadBreak = "TsunamiSplash",
+	BreachWindowShatter = "WindowBreach",
+	BreachWindowOwnerPass = "SwishAction",
+	BreachWindowRestore = "RewardChime",
 } :: {[string]: string}
 
 return AudioConfig
