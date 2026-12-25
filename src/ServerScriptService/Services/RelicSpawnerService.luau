@@ -101,13 +101,22 @@ end
 function RelicSpawnerService.RollRelicForZone(zone: string, luckMultiplier: number, guaranteedHighMut: boolean?): (RelicConfig.RelicDef, {string})
 	local totalLuck = math.max(1, luckMultiplier) * RelicSpawnerService.GetServerLuckMultiplier()
 	local rarity = pickWeightedRarity(zone, totalLuck)
-	local pool = RelicConfig.ByRarity[rarity]
-	if not pool or #pool == 0 then
-		pool = RelicConfig.ByRarity.Common
+	local def: RelicConfig.RelicDef? = nil
+	local exclusiveByRarity = RelicConfig.ZoneExclusiveRelics and RelicConfig.ZoneExclusiveRelics[zone]
+	local exclusiveIds = exclusiveByRarity and exclusiveByRarity[rarity]
+	if exclusiveIds and #exclusiveIds > 0 and math.random() < 0.80 then
+		local pickedId = exclusiveIds[math.random(1, #exclusiveIds)]
+		def = RelicConfig.ById[pickedId]
 	end
-	local def = pool[math.random(1, #pool)]
+	if not def then
+		local pool = RelicConfig.ByRarity[rarity]
+		if not pool or #pool == 0 then
+			pool = RelicConfig.ByRarity.Common
+		end
+		def = pool[math.random(1, #pool)]
+	end
 	local muts = MutationConfig.RollMutations(zone, totalLuck, guaranteedHighMut, RelicSpawnerService.IsMeteorBoostActive())
-	return def, muts
+	return def :: RelicConfig.RelicDef, muts
 end
 
 local function addMutationParticles(parent: BasePart, name: string, colorA: Color3, colorB: Color3, sizeStart: number, sizeEnd: number, rate: number, speedMin: number, speedMax: number, lifeMin: number, lifeMax: number)
@@ -429,6 +438,16 @@ local ZONE_DISPLAY_LABELS: {[string]: string} = {
 	Zone4 = "Prism Temple",
 	Zone5 = "Ultra Rift",
 	Zone6 = "Singularity",
+	Zone7 = "Magma Foundry",
+	Zone8 = "Cryo Glacier",
+	Zone9 = "Toxic Biolab",
+	Zone10 = "Synth Megacity",
+	Zone11 = "Solar Citadel",
+	Zone12 = "Deep Trench",
+	Zone13 = "Storm Spire",
+	Zone14 = "Crimson Citadel",
+	Zone15 = "Astral Nebula",
+	Zone16 = "Omega Nexus",
 }
 
 local function isAwayFromPoints(pt: Vector3, avoid: {Vector3}, minDist: number): boolean
@@ -589,13 +608,16 @@ end
 
 function RelicSpawnerService.SpawnMeteorDrops(onStrike: ((Vector3) -> ())?): (number, {string})
 	ensureFolders()
-	local deepZone = (math.random() < 0.5) and "Zone5" or "Zone6"
-	local targetZones = {"Zone2", "Zone3", "Zone4", deepZone}
+	local midPool = {"Zone7", "Zone8", "Zone9", "Zone10", "Zone11"}
+	local deepPool = {"Zone12", "Zone13", "Zone14", "Zone15", "Zone16"}
+	local midZone = midPool[math.random(1, #midPool)]
+	local deepZone = deepPool[math.random(1, #deepPool)]
+	local targetZones = {"Zone3", "Zone6", midZone, deepZone}
 	local labels: {string} = {}
 	for i, z in targetZones do
 		table.insert(labels, ZONE_DISPLAY_LABELS[z] or z)
 		local pos = randomPointForZone(z, true)
-		local poolZone = (z == "Zone5" or z == "Zone6") and "Meteor" or "MeteorMid"
+		local poolZone = (z == "Zone3") and "MeteorMid" or "Meteor"
 		local def, muts = RelicSpawnerService.RollRelicForZone(poolZone, 1.8, true)
 		local delaySec = (i - 1) * 0.7
 		task.delay(delaySec, function()
@@ -848,7 +870,7 @@ function RelicSpawnerService.Start()
 	runtimeRelics = world:WaitForChild("RuntimeRelics") :: Folder
 	relicTemplates = RS:WaitForChild("AssetModels"):WaitForChild("Relics") :: Folder
 
-	-- Initial 68-egg formal staircase stock (12 safe starter pads + 56 wave-dealt corridor eggs)
+	-- Initial 16-zone formal staircase stock
 	RelicSpawnerService.RestockAllZonesForNewDay()
 end
 

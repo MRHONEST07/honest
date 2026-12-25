@@ -1,6 +1,6 @@
 --!native
 --!strict
--- Hybrid PvE Patrol Guards (5 Patrol Guards across Zones 1-5 + 1 Zone 6 Boss) & 3 Unified Overlap Hazard Classes (Pulse / Sweeper / Rotator)
+-- Hybrid PvE Patrol Guards & Unique Biome Monsters (Zones 1-15 + Zone 6 & Zone 16 Bosses) & Unified Overlap Hazards
 -- Empty-handed players see pure time-function Lerp + pingpong patrols; carrying thieves trigger leashed pursuit!
 -- 20Hz server tick; static/dynamic local-space overlap checks; chase/turnaround flash telegraph; 25% Cash Insurance on drop.
 
@@ -66,13 +66,22 @@ local BOSS_WAYPOINTS: {Vector3} = {
 	Vector3.new(-24, 42.0, -1432),
 }
 
+-- Multi-waypoint patrol loop across Zone 16 Omega Summit (all clear of Shelter_Z16_A at (-56, 124.9, -3880) Radius=8)
+local APEX_BOSS_WAYPOINTS: {Vector3} = {
+	Vector3.new(0, 124.0, -3915),
+	Vector3.new(58, 124.0, -3855),
+	Vector3.new(58, 124.0, -3955),
+	Vector3.new(-24, 124.0, -3960),
+	Vector3.new(-18, 124.0, -3842),
+}
+
 type BossStateName = "PATROL" | "CHASE" | "WINDUP" | "STRIKE" | "RECOVER"
 type HazardDamage = {Lethal: boolean, PushForce: number, SlowDuration: number, CanDropRelic: boolean, Reason: string}
 type PlayerSnapshot = {Player: Player, Pos: Vector3, FeetOffset: number, HeadOffset: number, Cloaked: boolean, NewbieProtected: boolean, Carrying: boolean}
 type FlashPart = {Part: BasePart, BaseColor: Color3}
 type ShelterCircle = {CenterX: number, CenterZ: number, Radius: number, RadiusSq: number}
-type GuardSpec = {Name: string, Rookie: boolean, A: Vector3, B: Vector3, Speed: number, ChaseSpeed: number, DetectRadius: number, MinX: number, MaxX: number, MinZ: number, MaxZ: number, Phase: number, HoverY: number, Radius: number, VertTol: number, Label: string}
-type GuardAgent = {Model: Model, PointA: Vector3, PointB: Vector3, DirAB: Vector3, LegTime: number, Phase: number, HoverY: number, HoverOffset: number, BodyRadius: number, SphereRadius: number, SkinMargin: number, ShelterCircles: {ShelterCircle}, FlankSign: number, CurrentPos: Vector3, ChaseSpeed: number, DetectRadiusSq: number, MinX: number, MaxX: number, MinZ: number, MaxZ: number, ContactRadiusSq: number, VerticalTolerance: number, UseWaddle: boolean, IsZone1Rookie: boolean, ZoneLabel: string, FlashParts: {FlashPart}, WarnState: number, IsChasing: boolean, PursuitTargetUserId: number?, BurstUntil: number, AlertGui: BillboardGui?, AlertLabel: TextLabel?, HideGuiWhenIdle: boolean, IdleLabel: string, IdleColor: Color3}
+type GuardSpec = {Name: string, Rookie: boolean, TemplateName: string?, AbilityKind: string?, AbilityCooldown: number?, MotionStyle: string?, A: Vector3, B: Vector3, Speed: number, ChaseSpeed: number, DetectRadius: number, MinX: number, MaxX: number, MinZ: number, MaxZ: number, Phase: number, HoverY: number, Radius: number, VertTol: number, Label: string}
+type GuardAgent = {Model: Model, PointA: Vector3, PointB: Vector3, DirAB: Vector3, LegTime: number, Phase: number, HoverY: number, HoverOffset: number, BodyRadius: number, SphereRadius: number, SkinMargin: number, ShelterCircles: {ShelterCircle}, FlankSign: number, CurrentPos: Vector3, ChaseSpeed: number, DetectRadiusSq: number, MinX: number, MaxX: number, MinZ: number, MaxZ: number, ContactRadiusSq: number, VerticalTolerance: number, UseWaddle: boolean, IsZone1Rookie: boolean, ZoneLabel: string, FlashParts: {FlashPart}, WarnState: number, IsChasing: boolean, PursuitTargetUserId: number?, BurstUntil: number, AlertGui: BillboardGui?, AlertLabel: TextLabel?, HideGuiWhenIdle: boolean, IdleLabel: string, IdleColor: Color3, AbilityKind: string?, AbilityCooldown: number, NextAbilityAt: number, MotionStyle: string, CloakUntil: number, ChargeUntil: number, ChargeDir: Vector3, ChargeSpeed: number}
 type BossEntity = {
 	Name: string,
 	Model: Model,
@@ -90,6 +99,17 @@ type BossEntity = {
 	MaxX: number,
 	MinZ: number,
 	MaxZ: number,
+	ZoneMinX: number,
+	ZoneMaxX: number,
+	ZoneMinZ: number,
+	ZoneMaxZ: number,
+	ZoneMinY: number,
+	ZoneMaxY: number,
+	WindupDuration: number,
+	StrikeDuration: number,
+	RecoverDuration: number,
+	MoveDirectModel: boolean,
+	IsApexBoss: boolean,
 	Waypoints: {Vector3},
 	WaypointIndex: number,
 	StuckTime: number,
@@ -106,6 +126,8 @@ type BossEntity = {
 	WarningRing: Part?,
 	WarningFill: Part?,
 }
+type TimedPoolHazard = {Part: BasePart, Center: Vector3, RadiusSq: number, ExpiresAt: number, Damage: HazardDamage}
+type TimedStrikeTelegraph = {Ring: Part, Fill: Part, Center: Vector3, Radius: number, RadiusSq: number, StartAt: number, TriggerAt: number, Reason: string, Color: Color3}
 type PulseStyle = {Cycle: number, WarnAt: number, ActiveAt: number, OffColor: Color3, OffTrans: number, WarnColor: Color3, WarnTrans: number, ActiveColor: Color3, ActiveTrans: number}
 type PulseHazard = {Part: BasePart, Half: Vector3, IsCylinder: boolean, HalfX: number, RadiusSq: number, CycleOffset: number, Style: PulseStyle?, LastPhase: number, Damage: HazardDamage, VisualBars: {BasePart}?}
 type SweeperHazard = {Part: BasePart, Half: Vector3, BaseX: number, BaseY: number, BaseZ: number, Phase: number, YAmp: number, YFreq: number, ZAmp: number, ZFreq: number, Damage: HazardDamage}
@@ -127,7 +149,21 @@ local GUARD_SPECS: {GuardSpec} = {
 	{Name = "SkywayGuard_1",   Rookie = false, A = Vector3.new(90, 20.2, -780),  B = Vector3.new(-90, 20.2, -780),Speed = 22.0, ChaseSpeed = 28.0, DetectRadius = 115, MinX = -100, MaxX = 100, MinZ = -858,  MaxZ = -650,  Phase = 0.45, HoverY = 20.2, Radius = 6.5, VertTol = 12, Label = "Aqua Skyway Guard"},
 	{Name = "TempleGuard_1",   Rookie = false, A = Vector3.new(-90, 28.2, -935), B = Vector3.new(90, 28.2, -935), Speed = 24.0, ChaseSpeed = 30.0, DetectRadius = 120, MinX = -100, MaxX = 100, MinZ = -1098, MaxZ = -890,  Phase = 0.70, HoverY = 28.2, Radius = 6.8, VertTol = 12, Label = "Prism Temple Guard"},
 	{Name = "VoidGuard_1",     Rookie = false, A = Vector3.new(90, 36.2, -1225), B = Vector3.new(-90, 36.2, -1225),Speed = 26.0, ChaseSpeed = 32.0, DetectRadius = 125, MinX = -100, MaxX = 100, MinZ = -1338, MaxZ = -1130, Phase = 0.15, HoverY = 36.2, Radius = 7.0, VertTol = 12, Label = "Ultra Rift Guard"},
+
+	-- Zones 7-15: 9 Brand-New Unique Biome NPC Monsters (zero copies, escalating speed + unique signature combat abilities!)
+	{Name = "MagmaStalker_Z7",      Rookie = false, TemplateName = "Monster_Z7_MagmaStalker",      AbilityKind = "LungePounce",    AbilityCooldown = 4.5, MotionStyle = "Stalker",    A = Vector3.new(-88, 53.0, -1730), B = Vector3.new(30, 53.0, -1730),  Speed = 27.5, ChaseSpeed = 34.0, DetectRadius = 128, MinX = -100, MaxX = 100, MinZ = -1838, MaxZ = -1630, Phase = 0.05, HoverY = 53.0,  Radius = 7.0, VertTol = 12, Label = "Magma Stalker"},
+	{Name = "FrostWraith_Z8",       Rookie = false, TemplateName = "Monster_Z8_FrostWraith",       AbilityKind = "CryoNova",       AbilityCooldown = 5.0, MotionStyle = "Wraith",     A = Vector3.new(88, 62.0, -1965),  B = Vector3.new(-30, 62.0, -1965), Speed = 29.0, ChaseSpeed = 36.0, DetectRadius = 132, MinX = -100, MaxX = 100, MinZ = -2078, MaxZ = -1870, Phase = 0.25, HoverY = 62.0,  Radius = 7.2, VertTol = 12, Label = "Frost Wraith"},
+	{Name = "VenomArachnid_Z9",     Rookie = false, TemplateName = "Monster_Z9_VenomArachnid",     AbilityKind = "AcidSpit",       AbilityCooldown = 4.8, MotionStyle = "Scuttle",    A = Vector3.new(-88, 69.0, -2205), B = Vector3.new(30, 69.0, -2205),  Speed = 30.5, ChaseSpeed = 38.0, DetectRadius = 136, MinX = -100, MaxX = 100, MinZ = -2318, MaxZ = -2110, Phase = 0.40, HoverY = 69.0,  Radius = 7.6, VertTol = 12, Label = "Venom Arachnid"},
+	{Name = "PhantomMantis_Z10",    Rookie = false, TemplateName = "Monster_Z10_PhantomMantis",    AbilityKind = "PhaseBlink",     AbilityCooldown = 5.2, MotionStyle = "Assassin",   A = Vector3.new(88, 78.0, -2445),  B = Vector3.new(-26, 78.0, -2445), Speed = 32.0, ChaseSpeed = 40.0, DetectRadius = 140, MinX = -100, MaxX = 100, MinZ = -2558, MaxZ = -2350, Phase = 0.60, HoverY = 78.0,  Radius = 7.4, VertTol = 12, Label = "Phantom Mantis"},
+	{Name = "SolarScarab_Z11",      Rookie = false, TemplateName = "Monster_Z11_SolarScarab",      AbilityKind = "SolarStrike",    AbilityCooldown = 5.0, MotionStyle = "Hover",      A = Vector3.new(-88, 86.0, -2685), B = Vector3.new(30, 86.0, -2685),  Speed = 33.5, ChaseSpeed = 42.0, DetectRadius = 144, MinX = -100, MaxX = 100, MinZ = -2798, MaxZ = -2590, Phase = 0.15, HoverY = 86.0,  Radius = 7.8, VertTol = 12, Label = "Solar Scarab"},
+	{Name = "AbyssalKraken_Z12",    Rookie = false, TemplateName = "Monster_Z12_AbyssalKraken",    AbilityKind = "VortexPull",     AbilityCooldown = 5.2, MotionStyle = "Float",      A = Vector3.new(88, 95.0, -2925),  B = Vector3.new(-28, 95.0, -2925), Speed = 35.0, ChaseSpeed = 43.5, DetectRadius = 148, MinX = -100, MaxX = 100, MinZ = -3038, MaxZ = -2830, Phase = 0.35, HoverY = 95.0,  Radius = 8.2, VertTol = 14, Label = "Abyssal Kraken"},
+	{Name = "VoltSerpent_Z13",      Rookie = false, TemplateName = "Monster_Z13_VoltSerpent",      AbilityKind = "ChainLightning", AbilityCooldown = 4.6, MotionStyle = "Serpent",    A = Vector3.new(-88, 102.0, -3165),B = Vector3.new(28, 102.0, -3165), Speed = 37.0, ChaseSpeed = 45.5, DetectRadius = 152, MinX = -100, MaxX = 100, MinZ = -3278, MaxZ = -3070, Phase = 0.55, HoverY = 102.0, Radius = 7.8, VertTol = 14, Label = "Volt Serpent"},
+	{Name = "CrimsonJuggernaut_Z14",Rookie = false, TemplateName = "Monster_Z14_CrimsonJuggernaut",AbilityKind = "BullCharge",     AbilityCooldown = 5.0, MotionStyle = "Stomp",      A = Vector3.new(88, 111.0, -3405), B = Vector3.new(-26, 111.0, -3405),Speed = 38.0, ChaseSpeed = 46.5, DetectRadius = 156, MinX = -100, MaxX = 100, MinZ = -3518, MaxZ = -3310, Phase = 0.75, HoverY = 111.0, Radius = 8.4, VertTol = 14, Label = "Crimson Juggernaut"},
+	{Name = "NebulaSeraph_Z15",     Rookie = false, TemplateName = "Monster_Z15_NebulaSeraph",     AbilityKind = "StarBarrage",    AbilityCooldown = 4.8, MotionStyle = "Seraph",     A = Vector3.new(-88, 120.0, -3645),B = Vector3.new(26, 120.0, -3645), Speed = 40.0, ChaseSpeed = 48.5, DetectRadius = 160, MinX = -100, MaxX = 100, MinZ = -3758, MaxZ = -3550, Phase = 0.90, HoverY = 120.0, Radius = 8.5, VertTol = 14, Label = "Nebula Seraph"},
 }
+
+local timedPools: {TimedPoolHazard} = {}
+local timedStrikes: {TimedStrikeTelegraph} = {}
 
 local hitCooldown: {[number]: number} = {}
 local lastAlertNotify: {[number]: number} = {}
@@ -352,7 +388,7 @@ local function moveBossWithCollision(b: BossEntity, aimX: number, aimZ: number, 
 			continue
 		end
 
-		-- Tangent flank steering around Shelter_Z6_A circular dome (sticky sign prevents oscillation)
+		-- Tangent flank steering around circular dome (sticky sign prevents oscillation)
 		local rx, rz = prevX - c.CenterX, prevZ - c.CenterZ
 		local rLen = math.sqrt(rx * rx + rz * rz)
 		if rLen < 0.001 then
@@ -457,7 +493,7 @@ local function killPlayerByBoss(player: Player, origin: Vector3, bossName: strin
 	if not hum or hum.Health <= 0 or not char:FindFirstChild("HumanoidRootPart") then return end
 	hitCooldown[player.UserId] = workspace:GetServerTimeNow()
 	handleRelicDrop(player, origin, "Eliminated by " .. bossName)
-	DataProfileService.Notify(player, "CRUSHED by " .. bossName .. "! Escape the red impact ring or shelter in Dome 6!", "Warning", 3.5)
+	DataProfileService.Notify(player, "CRUSHED by " .. bossName .. "! Escape the red impact ring or shelter in Dome!", "Warning", 3.5)
 	hum.Health = 0
 end
 
@@ -561,8 +597,56 @@ local function updateBossWarningParts(b: BossEntity, alpha: number)
 	end
 end
 
+local function spawnTimedStrikeTelegraph(center: Vector3, radius: number, windupSec: number, color: Color3, reason: string)
+	local now = workspace:GetServerTimeNow()
+	local ring = Instance.new("Part")
+	ring.Name = "MonsterStrikeRing"
+	ring.Shape = Enum.PartType.Cylinder
+	ring.Anchored = true; ring.CanCollide = false; ring.CanQuery = false; ring.CanTouch = false; ring.CastShadow = false
+	ring.Material = Enum.Material.Neon
+	ring.Color = color
+	ring.Transparency = 0.55
+	ring.Size = Vector3.new(0.22, radius * 2, radius * 2)
+	ring.CFrame = CFrame.new(center.X, center.Y + 0.25, center.Z) * CFrame.Angles(0, 0, math.rad(90))
+	ring.Parent = hazardsFolder
+
+	local fill = Instance.new("Part")
+	fill.Name = "MonsterStrikeFill"
+	fill.Shape = Enum.PartType.Cylinder
+	fill.Anchored = true; fill.CanCollide = false; fill.CanQuery = false; fill.CanTouch = false; fill.CastShadow = false
+	fill.Material = Enum.Material.SmoothPlastic
+	fill.Color = color
+	fill.Transparency = 0.62
+	fill.Size = Vector3.new(0.28, 3, 3)
+	fill.CFrame = CFrame.new(center.X, center.Y + 0.30, center.Z) * CFrame.Angles(0, 0, math.rad(90))
+	fill.Parent = hazardsFolder
+
+	table.insert(timedStrikes, {
+		Ring = ring, Fill = fill, Center = center, Radius = radius, RadiusSq = radius * radius,
+		StartAt = now, TriggerAt = now + windupSec, Reason = reason, Color = color,
+	})
+end
+
+local function spawnTimedAcidPool(center: Vector3, radius: number, duration: number, reason: string)
+	local now = workspace:GetServerTimeNow()
+	local pool = Instance.new("Part")
+	pool.Name = "VenomAcidPool"
+	pool.Shape = Enum.PartType.Cylinder
+	pool.Anchored = true; pool.CanCollide = false; pool.CanQuery = false; pool.CanTouch = false; pool.CastShadow = false
+	pool.Material = Enum.Material.Neon
+	pool.Color = Color3.fromRGB(108, 255, 48)
+	pool.Transparency = 0.35
+	pool.Size = Vector3.new(0.32, radius * 2, radius * 2)
+	pool.CFrame = CFrame.new(center.X, center.Y + 0.22, center.Z) * CFrame.Angles(0, 0, math.rad(90))
+	pool.Parent = hazardsFolder
+	table.insert(timedPools, {
+		Part = pool, Center = center, RadiusSq = radius * radius, ExpiresAt = now + duration,
+		Damage = {Lethal = false, PushForce = 56, SlowDuration = 2.4, CanDropRelic = true, Reason = reason},
+	})
+end
+
 local function executeBossStrikeHit(b: BossEntity)
-	local flashColor = Color3.fromRGB(255, 218, 72)
+	local flashColor = b.IsApexBoss and Color3.fromRGB(0, 255, 215) or Color3.fromRGB(255, 218, 72)
 	if b.WarningRing and b.WarningRing.Parent then
 		b.WarningRing.Color = flashColor
 		b.WarningRing.Transparency = 0.12
@@ -577,6 +661,16 @@ local function executeBossStrikeHit(b: BossEntity)
 	local center = b.StrikePos
 	local radiusSq = b.AttackRadius * b.AttackRadius
 	DataProfileService.FireVFX(nil, "BossShockwave", center, b.AttackRadius)
+
+	-- Zone 16 Apex Boss bonus phase: Twin Temporal Rift Strikes flanking the primary Chrono Nova!
+	if b.IsApexBoss then
+		for _, off in ipairs({Vector3.new(-22, 0, 14), Vector3.new(22, 0, -14)}) do
+			local rx = math.clamp(center.X + off.X, b.MinX, b.MaxX)
+			local rz = math.clamp(center.Z + off.Z, b.MinZ, b.MaxZ)
+			local rPos = Vector3.new(rx, TsunamiConfig.GetFloorYAtZ(rz), rz)
+			spawnTimedStrikeTelegraph(rPos, 14.5, 0.90, Color3.fromRGB(0, 255, 215), b.Name .. " Temporal Rift")
+		end
+	end
 
 	for _, player in Players:GetPlayers() do
 		local char = player.Character
@@ -635,7 +729,9 @@ local function spawnEnemies()
 	local rookieTpl = templates:FindFirstChild("Guard_StarterRookie") or guardTpl
 
 	for _, sp in GUARD_SPECS do
-		local m = (sp.Rookie and rookieTpl or guardTpl):Clone() :: Model
+		local customTpl = sp.TemplateName and templates:FindFirstChild(sp.TemplateName) or nil
+		local chosenTpl = customTpl or (sp.Rookie and rookieTpl or guardTpl)
+		local m = chosenTpl:Clone() :: Model
 		m.Name = sp.Name
 		m:SetAttribute("TurnWarning", false)
 		m:SetAttribute("Chasing", false)
@@ -670,6 +766,16 @@ local function spawnEnemies()
 				idleLabel = rLbl.Text
 				idleColor = rLbl.TextColor3
 			end
+		elseif sp.TemplateName then
+			local existingTag = m:FindFirstChild("ChaseAlertTag", true) :: BillboardGui?
+			local existingLbl = existingTag and existingTag:FindFirstChild("StatusText", true) :: TextLabel?
+			if existingTag and existingLbl then
+				alertGui = existingTag
+				alertLabel = existingLbl
+				hideWhenIdle = false
+				idleLabel = existingLbl.Text
+				idleColor = existingLbl.TextColor3
+			end
 		end
 		if not alertGui then
 			alertGui, alertLabel = createHoverChaseTag(m)
@@ -693,6 +799,8 @@ local function spawnEnemies()
 			FlashParts = flashParts, WarnState = 0, IsChasing = false,
 			PursuitTargetUserId = nil, BurstUntil = 0,
 			AlertGui = alertGui, AlertLabel = alertLabel, HideGuiWhenIdle = hideWhenIdle, IdleLabel = idleLabel, IdleColor = idleColor,
+			AbilityKind = sp.AbilityKind, AbilityCooldown = sp.AbilityCooldown or 5.0, NextAbilityAt = 0,
+			MotionStyle = sp.MotionStyle or "Hover", CloakUntil = 0, ChargeUntil = 0, ChargeDir = Vector3.new(0, 0, -1), ChargeSpeed = 68,
 		})
 	end
 
@@ -766,6 +874,17 @@ local function spawnEnemies()
 			MaxX = BOSS_MAX_X,
 			MinZ = BOSS_MIN_Z,
 			MaxZ = BOSS_MAX_Z,
+			ZoneMinX = BOSS_ZONE_MIN_X,
+			ZoneMaxX = BOSS_ZONE_MAX_X,
+			ZoneMinZ = BOSS_ZONE_MIN_Z,
+			ZoneMaxZ = BOSS_ZONE_MAX_Z,
+			ZoneMinY = BOSS_ZONE_MIN_Y,
+			ZoneMaxY = BOSS_ZONE_MAX_Y,
+			WindupDuration = BOSS_WINDUP_DURATION,
+			StrikeDuration = BOSS_STRIKE_DURATION,
+			RecoverDuration = BOSS_RECOVER_DURATION,
+			MoveDirectModel = false,
+			IsApexBoss = false,
 			Waypoints = BOSS_WAYPOINTS,
 			WaypointIndex = 2,
 			StuckTime = 0,
@@ -773,6 +892,70 @@ local function spawnEnemies()
 			ChaseSpeed = BOSS_CHASE_SPEED,
 			AttackTriggerRadius = BOSS_ATTACK_TRIGGER_RADIUS,
 			AttackRadius = BOSS_ATTACK_RADIUS,
+			State = "PATROL",
+			StateStart = now,
+			StateEnd = 0,
+			TargetUserId = nil,
+			StrikePos = initPos,
+			StrikeHitApplied = false,
+			WarningRing = nil,
+			WarningFill = nil,
+		})
+	end
+
+	-- Zone 16 Apex World Boss: Chronos Leviathan (completely unique dragon-titan boss!)
+	local apexTpl = templates:FindFirstChild("Boss_Z16_ChronosLeviathan")
+	if apexTpl then
+		local apexBoss = apexTpl:Clone() :: Model
+		apexBoss.Name = "ChronosLeviathanBoss"
+		apexBoss.ModelStreamingMode = Enum.ModelStreamingMode.Atomic
+		for _, d in apexBoss:GetDescendants() do
+			if d:IsA("BasePart") then
+				d.Anchored = true; d.CanCollide = false; d.CanQuery = false; d.CanTouch = false
+			end
+		end
+		local torso = (apexBoss:FindFirstChild("Torso") or apexBoss.PrimaryPart or apexBoss:FindFirstChildWhichIsA("BasePart")) :: BasePart?
+		local apexMinY = torso and measureModelMinYRelativeTo(apexBoss, torso.CFrame) or -9.5
+		local apexHoverOffset = math.max(0, -apexMinY) + 1.8
+		local wp1 = APEX_BOSS_WAYPOINTS[1]
+		local initPos = Vector3.new(wp1.X, wp1.Y + apexHoverOffset, wp1.Z)
+		if torso then
+			apexBoss.PrimaryPart = torso
+			apexBoss:PivotTo(CFrame.new(initPos))
+		end
+		apexBoss:SetAttribute("IsApexBoss", true)
+		apexBoss:SetAttribute("BossState", "PATROL")
+		apexBoss.Parent = hazardsFolder
+
+		local apexBodyR = 6.5
+		local apexSphereR = 2.8
+		local apexSkin = math.max(0.8, apexBodyR - apexSphereR + GUARD_WALL_SKIN_PAD)
+		local apexShelters = buildShelterCircles(-92, 92, -3995, -3805, apexBodyR + GUARD_SHELTER_MARGIN)
+		table.insert(bosses, {
+			Name = "Chronos Leviathan",
+			Model = apexBoss,
+			RootPart = (torso :: BasePart),
+			HomePos = Vector3.new(0, 124.0, -3915),
+			CurrentPos = initPos,
+			LookDir = Vector3.new(0, 0, -1),
+			HoverOffset = apexHoverOffset,
+			BodyRadius = apexBodyR,
+			SphereRadius = apexSphereR,
+			SkinMargin = apexSkin,
+			ShelterCircles = apexShelters,
+			FlankSign = 0,
+			MinX = -90, MaxX = 90, MinZ = -3990, MaxZ = -3810,
+			ZoneMinX = -108, ZoneMaxX = 108, ZoneMinZ = -4018, ZoneMaxZ = -3785, ZoneMinY = 120.0, ZoneMaxY = 160.0,
+			WindupDuration = 1.05, StrikeDuration = 0.35, RecoverDuration = 1.0,
+			MoveDirectModel = true,
+			IsApexBoss = true,
+			Waypoints = APEX_BOSS_WAYPOINTS,
+			WaypointIndex = 2,
+			StuckTime = 0,
+			PatrolSpeed = 24.0,
+			ChaseSpeed = 44.0,
+			AttackTriggerRadius = 28.0,
+			AttackRadius = 26.0,
 			State = "PATROL",
 			StateStart = now,
 			StateEnd = 0,
@@ -853,6 +1036,69 @@ local function collectHazards(world: Instance)
 			table.insert(rotatorHazards, {Part = p, Half = p.Size * 0.5, CenterPos = typeof(c) == "Vector3" and c or p.Position, SpinSpeed = tonumber(p:GetAttribute("SpinSpeed")) or 1.35, Phase = 0, Damage = DMG_SPINNER})
 		end
 	end)
+
+	-- Generic data-driven hazard collection for Zones 7-16 (Layout/BiomeHazards)
+	for _, zDef in GameConfig.Zones do
+		local lay = layoutOf(zDef.Folder)
+		local bh = lay and lay:FindFirstChild("BiomeHazards")
+		eachPart(bh, function(p)
+			local kind = tostring(p:GetAttribute("HazardKind") or "")
+			local isLethal = (p:GetAttribute("Lethal") ~= false)
+			local reason = tostring(p:GetAttribute("Reason") or (zDef.Name .. " Hazard"))
+			local dmg: HazardDamage = isLethal
+				and {Lethal = true, PushForce = 0, SlowDuration = 0, CanDropRelic = false, Reason = reason}
+				or {Lethal = false, PushForce = 56, SlowDuration = 2.0, CanDropRelic = true, Reason = reason}
+			if kind == "Geyser" or kind == "Pulse" then
+				local offCol = p:GetAttribute("OffColor")
+				local warnCol = p:GetAttribute("WarnColor")
+				local actCol = p:GetAttribute("ActiveColor")
+				local style: PulseStyle = {
+					Cycle = tonumber(p:GetAttribute("Cycle")) or 3.6,
+					WarnAt = tonumber(p:GetAttribute("WarnAt")) or 1.2,
+					ActiveAt = tonumber(p:GetAttribute("ActiveAt")) or 2.0,
+					OffColor = typeof(offCol) == "Color3" and offCol or Color3.fromRGB(80, 40, 120),
+					OffTrans = 0.92,
+					WarnColor = typeof(warnCol) == "Color3" and warnCol or Color3.fromRGB(255, 220, 50),
+					WarnTrans = 0.45,
+					ActiveColor = typeof(actCol) == "Color3" and actCol or Color3.fromRGB(255, 50, 90),
+					ActiveTrans = 0.12,
+				}
+				local isCyl = (kind == "Geyser")
+				local r = isCyl and (math.min(p.Size.Y, p.Size.Z) * 0.5 + 1.0) or 0
+				table.insert(pulseHazards, {
+					Part = p, Half = p.Size * 0.5, IsCylinder = isCyl, HalfX = isCyl and (p.Size.X * 0.5) or 0,
+					RadiusSq = r * r, CycleOffset = tonumber(p:GetAttribute("CycleOffset")) or 0,
+					Style = style, LastPhase = -1, Damage = dmg,
+				})
+			elseif kind == "Sweeper" then
+				table.insert(sweeperHazards, {
+					Part = p, Half = p.Size * 0.5,
+					BaseX = tonumber(p:GetAttribute("BaseX")) or p.Position.X,
+					BaseY = tonumber(p:GetAttribute("BaseY")) or p.Position.Y,
+					BaseZ = tonumber(p:GetAttribute("BaseZ")) or p.Position.Z,
+					Phase = tonumber(p:GetAttribute("PhaseOffset")) or 0,
+					YAmp = tonumber(p:GetAttribute("YAmp")) or 1.2,
+					YFreq = tonumber(p:GetAttribute("YFreq")) or 2.8,
+					ZAmp = tonumber(p:GetAttribute("ZAmp")) or 26,
+					ZFreq = tonumber(p:GetAttribute("ZFreq")) or 2.0,
+					Damage = dmg,
+				})
+			elseif kind == "Rotator" then
+				local cp = p:GetAttribute("CenterPos")
+				table.insert(rotatorHazards, {
+					Part = p, Half = p.Size * 0.5,
+					CenterPos = typeof(cp) == "Vector3" and cp or p.Position,
+					SpinSpeed = tonumber(p:GetAttribute("SpinSpeed")) or 1.1,
+					Phase = tonumber(p:GetAttribute("Phase")) or 0,
+					Damage = dmg,
+				})
+			end
+		end)
+	end
+end
+
+local function isSnapSafeHaven(snap: PlayerSnapshot): boolean
+	return WorldCycleService.IsPositionShielded(snap.Pos)
 end
 
 local function stepHazards(now: number, snaps: {PlayerSnapshot})
@@ -902,10 +1148,48 @@ local function stepHazards(now: number, snaps: {PlayerSnapshot})
 			if isOverlappingHazard(snap, h.Part, h.Half, false, 0, 0) then applyHazardDamage(snap, h.CenterPos, h.Damage) end
 		end
 	end
-end
 
-local function isSnapSafeHaven(snap: PlayerSnapshot): boolean
-	return WorldCycleService.IsPositionShielded(snap.Pos)
+	-- Step temporary monster acid pools (Venom Arachnid)
+	for i = #timedPools, 1, -1 do
+		local tp = timedPools[i]
+		if now >= tp.ExpiresAt or not tp.Part.Parent then
+			if tp.Part.Parent then tp.Part:Destroy() end
+			table.remove(timedPools, i)
+		else
+			for _, snap in snaps do
+				if isSnapSafeHaven(snap) then continue end
+				local dx, dz = snap.Pos.X - tp.Center.X, snap.Pos.Z - tp.Center.Z
+				if (dx * dx + dz * dz) <= tp.RadiusSq and math.abs(snap.Pos.Y - tp.Center.Y) <= 7.5 then
+					applyHazardDamage(snap, tp.Center, tp.Damage)
+				end
+			end
+		end
+	end
+
+	-- Step temporary telegraphed AoE strikes (Solar Scarab, Volt Serpent, Nebula Seraph, Chronos Leviathan)
+	for i = #timedStrikes, 1, -1 do
+		local ts = timedStrikes[i]
+		local dur = math.max(0.1, ts.TriggerAt - ts.StartAt)
+		local alpha = math.clamp((now - ts.StartAt) / dur, 0, 1)
+		if ts.Fill.Parent then
+			local dia = 3 + (ts.Radius * 2 - 3) * alpha
+			ts.Fill.Size = Vector3.new(0.28, dia, dia)
+			ts.Fill.Transparency = 0.62 - alpha * 0.40
+		end
+		if now >= ts.TriggerAt then
+			DataProfileService.FireVFX(nil, "BossShockwave", ts.Center, ts.Radius)
+			for _, snap in snaps do
+				if isSnapSafeHaven(snap) then continue end
+				local dx, dz = snap.Pos.X - ts.Center.X, snap.Pos.Z - ts.Center.Z
+				if (dx * dx + dz * dz) <= ts.RadiusSq and math.abs(snap.Pos.Y - ts.Center.Y) <= 12 then
+					killPlayerByNpc(snap.Player, ts.Center, ts.Reason)
+				end
+			end
+			if ts.Ring.Parent then ts.Ring:Destroy() end
+			if ts.Fill.Parent then ts.Fill:Destroy() end
+			table.remove(timedStrikes, i)
+		end
+	end
 end
 
 local function isSnapInGuardBounds(g: GuardAgent, snap: PlayerSnapshot): boolean
@@ -999,12 +1283,12 @@ local function setBossState(b: BossEntity, newState: BossStateName, now: number,
 	end
 end
 
-local function isSnapValidBossTarget(snap: PlayerSnapshot): boolean
+local function isSnapValidBossTarget(b: BossEntity, snap: PlayerSnapshot): boolean
 	if snap.Cloaked or isSnapSafeHaven(snap) then return false end
 	local p = snap.Pos
-	return p.X >= BOSS_ZONE_MIN_X and p.X <= BOSS_ZONE_MAX_X
-		and p.Z >= BOSS_ZONE_MIN_Z and p.Z <= BOSS_ZONE_MAX_Z
-		and p.Y >= BOSS_ZONE_MIN_Y and p.Y <= BOSS_ZONE_MAX_Y
+	return p.X >= b.ZoneMinX and p.X <= b.ZoneMaxX
+		and p.Z >= b.ZoneMinZ and p.Z <= b.ZoneMaxZ
+		and p.Y >= b.ZoneMinY and p.Y <= b.ZoneMaxY
 end
 
 local function acquireBossTarget(b: BossEntity, snaps: {PlayerSnapshot}, snapByUserId: {[number]: PlayerSnapshot}): PlayerSnapshot?
@@ -1012,7 +1296,7 @@ local function acquireBossTarget(b: BossEntity, snaps: {PlayerSnapshot}, snapByU
 	local lockedDist = math.huge
 	if b.TargetUserId then
 		local cand = snapByUserId[b.TargetUserId]
-		if cand and isSnapValidBossTarget(cand) then
+		if cand and isSnapValidBossTarget(b, cand) then
 			lockedSnap = cand
 			local dx, dz = cand.Pos.X - b.CurrentPos.X, cand.Pos.Z - b.CurrentPos.Z
 			lockedDist = math.sqrt(dx * dx + dz * dz)
@@ -1022,7 +1306,7 @@ local function acquireBossTarget(b: BossEntity, snaps: {PlayerSnapshot}, snapByU
 	local bestSnap: PlayerSnapshot? = nil
 	local bestDist = math.huge
 	for _, snap in snaps do
-		if not isSnapValidBossTarget(snap) then continue end
+		if not isSnapValidBossTarget(b, snap) then continue end
 		local dx, dz = snap.Pos.X - b.CurrentPos.X, snap.Pos.Z - b.CurrentPos.Z
 		local d = math.sqrt(dx * dx + dz * dz)
 		if d < bestDist then
@@ -1106,9 +1390,9 @@ local function stepBosses(now: number, dt: number, snaps: {PlayerSnapshot}, snap
 					faceBossTowardXZ(b, strikePos.X, strikePos.Z)
 					b.FlankSign = 0
 					b.StrikeHitApplied = false
-					setBossState(b, "WINDUP", now, BOSS_WINDUP_DURATION, strikePos)
+					setBossState(b, "WINDUP", now, b.WindupDuration, strikePos)
 					spawnBossWarningParts(b, strikePos, b.AttackRadius)
-					DataProfileService.FireVFX(nil, "BossTelegraph", strikePos, b.AttackRadius, BOSS_WINDUP_DURATION)
+					DataProfileService.FireVFX(nil, "BossTelegraph", strikePos, b.AttackRadius, b.WindupDuration)
 				else
 					local nx, nz, nhy = moveBossWithCollision(b, tPos.X, tPos.Z, b.ChaseSpeed * dt)
 					b.CurrentPos = Vector3.new(nx, nhy, nz)
@@ -1117,11 +1401,11 @@ local function stepBosses(now: number, dt: number, snaps: {PlayerSnapshot}, snap
 			end
 		elseif b.State == "WINDUP" then
 			faceBossTowardXZ(b, b.StrikePos.X, b.StrikePos.Z)
-			local alpha = math.clamp((now - b.StateStart) / BOSS_WINDUP_DURATION, 0, 1)
+			local alpha = math.clamp((now - b.StateStart) / b.WindupDuration, 0, 1)
 			updateBossWarningParts(b, alpha)
 			if now >= b.StateEnd then
 				b.StrikeHitApplied = false
-				setBossState(b, "STRIKE", now, BOSS_STRIKE_DURATION, nil)
+				setBossState(b, "STRIKE", now, b.StrikeDuration, nil)
 			end
 		elseif b.State == "STRIKE" then
 			faceBossTowardXZ(b, b.StrikePos.X, b.StrikePos.Z)
@@ -1131,7 +1415,7 @@ local function stepBosses(now: number, dt: number, snaps: {PlayerSnapshot}, snap
 			end
 			if now >= b.StateEnd then
 				clearBossWarningParts(b)
-				setBossState(b, "RECOVER", now, BOSS_RECOVER_DURATION, nil)
+				setBossState(b, "RECOVER", now, b.RecoverDuration, nil)
 			end
 		elseif b.State == "RECOVER" then
 			faceBossTowardXZ(b, b.StrikePos.X, b.StrikePos.Z)
@@ -1149,7 +1433,90 @@ local function stepBosses(now: number, dt: number, snaps: {PlayerSnapshot}, snap
 			end
 		end
 
-		b.RootPart.CFrame = CFrame.lookAt(b.CurrentPos, b.CurrentPos + b.LookDir)
+		if b.MoveDirectModel then
+			local bob = (b.State == "WINDUP") and (2.2 + math.sin(now * 24) * 0.35) or (math.sin(now * 2.6) * 1.4)
+			local tilt = (b.State == "STRIKE") and math.rad(-18) or ((b.State == "WINDUP") and math.rad(14) or 0)
+			local p = Vector3.new(b.CurrentPos.X, b.CurrentPos.Y + bob, b.CurrentPos.Z)
+			b.Model:PivotTo(CFrame.lookAt(p, p + b.LookDir) * CFrame.Angles(tilt, 0, 0))
+		else
+			b.RootPart.CFrame = CFrame.lookAt(b.CurrentPos, b.CurrentPos + b.LookDir)
+		end
+	end
+end
+
+local function triggerUniqueMonsterAbility(g: GuardAgent, targetSnap: PlayerSnapshot, now: number, snaps: {PlayerSnapshot})
+	local kind = g.AbilityKind
+	if not kind or now < g.NextAbilityAt then return end
+	local tPos = targetSnap.Pos
+	local dx, dz = tPos.X - g.CurrentPos.X, tPos.Z - g.CurrentPos.Z
+	local dist = math.sqrt(dx * dx + dz * dz)
+	if dist > 68 then return end
+
+	g.NextAbilityAt = now + g.AbilityCooldown
+	if kind == "LungePounce" then
+		g.BurstUntil = math.max(g.BurstUntil, now + 1.35)
+		DataProfileService.FireVFX(nil, "GuardAlert", g.CurrentPos)
+	elseif kind == "CryoNova" then
+		DataProfileService.FireVFX(nil, "BossShockwave", Vector3.new(g.CurrentPos.X, TsunamiConfig.GetFloorYAtZ(g.CurrentPos.Z), g.CurrentPos.Z), 20)
+		for _, snap in snaps do
+			if isSnapSafeHaven(snap) then continue end
+			local sdx, sdz = snap.Pos.X - g.CurrentPos.X, snap.Pos.Z - g.CurrentPos.Z
+			if (sdx * sdx + sdz * sdz) <= 20 * 20 and math.abs(snap.Pos.Y - g.CurrentPos.Y) <= 12 then
+				hitPlayerNonLethal(snap.Player, g.CurrentPos, 46, 2.4, false, "Frost Wraith Cryo Nova")
+			end
+		end
+	elseif kind == "AcidSpit" then
+		local px = math.clamp(tPos.X, g.MinX, g.MaxX)
+		local pz = math.clamp(tPos.Z, g.MinZ, g.MaxZ)
+		spawnTimedAcidPool(Vector3.new(px, TsunamiConfig.GetFloorYAtZ(pz), pz), 9.5, 5.5, "Venom Arachnid Acid Pool")
+	elseif kind == "PhaseBlink" then
+		g.CloakUntil = now + 1.15
+		if dist > 14 then
+			local blinkDist = math.min(26, dist - 8)
+			local bx, bz, by = moveGuardWithCollision(g, tPos.X, tPos.Z, blinkDist)
+			g.CurrentPos = Vector3.new(bx, by, bz)
+			g.HoverY = by
+			DataProfileService.FireVFX(nil, "GuardAlert", g.CurrentPos)
+		end
+	elseif kind == "SolarStrike" then
+		local sx = math.clamp(tPos.X, g.MinX, g.MaxX)
+		local sz = math.clamp(tPos.Z, g.MinZ, g.MaxZ)
+		spawnTimedStrikeTelegraph(Vector3.new(sx, TsunamiConfig.GetFloorYAtZ(sz), sz), 14.0, 1.10, Color3.fromRGB(255, 220, 52), "Solar Scarab Sunburst")
+	elseif kind == "VortexPull" then
+		DataProfileService.FireVFX(nil, "BossShockwave", Vector3.new(g.CurrentPos.X, TsunamiConfig.GetFloorYAtZ(g.CurrentPos.Z), g.CurrentPos.Z), 24)
+		for _, snap in snaps do
+			if isSnapSafeHaven(snap) then continue end
+			local sdx, sdz = g.CurrentPos.X - snap.Pos.X, g.CurrentPos.Z - snap.Pos.Z
+			local sd = math.sqrt(sdx * sdx + sdz * sdz)
+			if sd > 2 and sd <= 36 and math.abs(snap.Pos.Y - g.CurrentPos.Y) <= 12 then
+				local root = snap.Player.Character and snap.Player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+				if root then
+					MovementAuthorityService.GrantLaunchGrace(snap.Player, 1.2)
+					root.AssemblyLinearVelocity = Vector3.new((sdx / sd) * 38, 12, (sdz / sd) * 38)
+				end
+			end
+		end
+		spawnTimedStrikeTelegraph(Vector3.new(g.CurrentPos.X, TsunamiConfig.GetFloorYAtZ(g.CurrentPos.Z), g.CurrentPos.Z), 15.0, 0.95, Color3.fromRGB(0, 255, 205), "Abyssal Kraken Slam")
+	elseif kind == "ChainLightning" then
+		local sx = math.clamp(tPos.X, g.MinX, g.MaxX)
+		local sz = math.clamp(tPos.Z, g.MinZ, g.MaxZ)
+		spawnTimedStrikeTelegraph(Vector3.new(sx, TsunamiConfig.GetFloorYAtZ(sz), sz), 12.0, 0.95, Color3.fromRGB(175, 240, 255), "Volt Serpent Lightning")
+		local sx2 = math.clamp(tPos.X + math.random(-14, 14), g.MinX, g.MaxX)
+		local sz2 = math.clamp(tPos.Z + math.random(-14, 14), g.MinZ, g.MaxZ)
+		spawnTimedStrikeTelegraph(Vector3.new(sx2, TsunamiConfig.GetFloorYAtZ(sz2), sz2), 12.0, 1.35, Color3.fromRGB(255, 244, 96), "Volt Serpent Chain Arc")
+	elseif kind == "BullCharge" then
+		if dist > 4 then
+			g.ChargeDir = Vector3.new(dx / dist, 0, dz / dist)
+			g.ChargeUntil = now + 1.15
+			DataProfileService.FireVFX(nil, "GuardAlert", g.CurrentPos)
+		end
+	elseif kind == "StarBarrage" then
+		for k = 1, 3 do
+			local ang = (k - 1) * (math.pi * 2 / 3) + now
+			local ox = math.clamp(tPos.X + math.cos(ang) * 14, g.MinX, g.MaxX)
+			local oz = math.clamp(tPos.Z + math.sin(ang) * 14, g.MinZ, g.MaxZ)
+			spawnTimedStrikeTelegraph(Vector3.new(ox, TsunamiConfig.GetFloorYAtZ(oz), oz), 12.5, 0.95, Color3.fromRGB(165, 92, 255), "Nebula Seraph Starfall")
+		end
 	end
 end
 
@@ -1197,28 +1564,40 @@ local function stepGuardsAndBosses(now: number, dt: number, snaps: {PlayerSnapsh
 		local pos: Vector3
 		local lookDir: Vector3
 		if targetSnap then
-			local aimX, aimZ = targetSnap.Pos.X, targetSnap.Pos.Z
-			local dxRaw, dzRaw = aimX - g.CurrentPos.X, aimZ - g.CurrentPos.Z
-			local rawDist = math.sqrt(dxRaw * dxRaw + dzRaw * dzRaw)
-			if rawDist > 10 then
-				local ang = i * 1.7
-				aimX += math.cos(ang) * 4.5
-				aimZ += math.sin(ang) * 4.5
+			if g.AbilityKind then
+				triggerUniqueMonsterAbility(g, targetSnap, now, snaps)
 			end
-			local dx, dz = aimX - g.CurrentPos.X, aimZ - g.CurrentPos.Z
-			local dist = math.sqrt(dx * dx + dz * dz)
-			if dist > 0.2 then
-				local spd = (now < g.BurstUntil) and (g.ChaseSpeed * 1.35) or g.ChaseSpeed
-				local stepDist = math.min(dist, spd * TICK_INTERVAL)
-				local nx, nz, nhy = moveGuardWithCollision(g, aimX, aimZ, stepDist)
-				local mdx, mdz = nx - g.CurrentPos.X, nz - g.CurrentPos.Z
-				local mLen = math.sqrt(mdx * mdx + mdz * mdz)
+			if now < g.ChargeUntil then
+				local stepDist = g.ChargeSpeed * TICK_INTERVAL
+				local nx, nz, nhy = moveGuardWithCollision(g, g.CurrentPos.X + g.ChargeDir.X * stepDist * 2, g.CurrentPos.Z + g.ChargeDir.Z * stepDist * 2, stepDist)
 				g.HoverY = nhy
 				pos = Vector3.new(nx, nhy, nz)
-				lookDir = (mLen > 0.05) and Vector3.new(mdx / mLen, 0, mdz / mLen) or Vector3.new(dx / dist, 0, dz / dist)
+				lookDir = g.ChargeDir
 			else
-				pos = g.CurrentPos
-				lookDir = patrolDir
+				local aimX, aimZ = targetSnap.Pos.X, targetSnap.Pos.Z
+				local dxRaw, dzRaw = aimX - g.CurrentPos.X, aimZ - g.CurrentPos.Z
+				local rawDist = math.sqrt(dxRaw * dxRaw + dzRaw * dzRaw)
+				if rawDist > 10 then
+					local ang = i * 1.7
+					aimX += math.cos(ang) * 4.5
+					aimZ += math.sin(ang) * 4.5
+				end
+				local dx, dz = aimX - g.CurrentPos.X, aimZ - g.CurrentPos.Z
+				local dist = math.sqrt(dx * dx + dz * dz)
+				if dist > 0.2 then
+					local burstMult = (g.AbilityKind == "LungePounce") and 1.65 or 1.35
+					local spd = (now < g.BurstUntil) and (g.ChaseSpeed * burstMult) or g.ChaseSpeed
+					local stepDist = math.min(dist, spd * TICK_INTERVAL)
+					local nx, nz, nhy = moveGuardWithCollision(g, aimX, aimZ, stepDist)
+					local mdx, mdz = nx - g.CurrentPos.X, nz - g.CurrentPos.Z
+					local mLen = math.sqrt(mdx * mdx + mdz * mdz)
+					g.HoverY = nhy
+					pos = Vector3.new(nx, nhy, nz)
+					lookDir = (mLen > 0.05) and Vector3.new(mdx / mLen, 0, mdz / mLen) or Vector3.new(dx / dist, 0, dz / dist)
+				else
+					pos = g.CurrentPos
+					lookDir = patrolDir
+				end
 			end
 		else
 			if g.IsChasing then
@@ -1257,9 +1636,41 @@ local function stepGuardsAndBosses(now: number, dt: number, snaps: {PlayerSnapsh
 		end
 		g.CurrentPos = pos
 
-		local y = g.HoverY + (g.UseWaddle and (math.abs(math.sin(now * 5.5 + i)) * 0.45) or (math.sin(now * 3.5 + i) * GUARD_HOVER_BOB_AMP))
+		local bobY = g.UseWaddle and (math.abs(math.sin(now * 5.5 + i)) * 0.45) or (math.sin(now * 3.5 + i) * GUARD_HOVER_BOB_AMP)
+		local extraRot = CFrame.identity
+		if g.UseWaddle then
+			extraRot = CFrame.Angles(0, 0, math.sin(now * 5.5 + i) * math.rad(7))
+		elseif g.MotionStyle == "Stalker" then
+			bobY = math.abs(math.sin(now * 7.5 + i)) * 0.65
+			extraRot = CFrame.Angles(math.sin(now * 7.5 + i) * math.rad(8), 0, 0)
+		elseif g.MotionStyle == "Wraith" or g.MotionStyle == "Float" then
+			bobY = math.sin(now * 2.6 + i) * 1.15
+			extraRot = CFrame.Angles(math.rad(-6), 0, math.sin(now * 2.2 + i) * math.rad(10))
+		elseif g.MotionStyle == "Scuttle" then
+			bobY = math.abs(math.sin(now * 9.0 + i)) * 0.35
+			extraRot = CFrame.Angles(0, math.sin(now * 9.0 + i) * math.rad(8), math.cos(now * 9.0 + i) * math.rad(5))
+		elseif g.MotionStyle == "Serpent" then
+			bobY = math.sin(now * 4.8 + i) * 1.05
+			extraRot = CFrame.Angles(0, math.sin(now * 4.8 + i) * math.rad(14), math.cos(now * 4.8 + i) * math.rad(12))
+		elseif g.MotionStyle == "Stomp" then
+			bobY = math.abs(math.sin(now * 4.4 + i)) * 0.55
+			extraRot = CFrame.Angles((now < g.ChargeUntil) and math.rad(-14) or 0, 0, math.sin(now * 4.4 + i) * math.rad(5))
+		elseif g.MotionStyle == "Seraph" then
+			bobY = math.sin(now * 2.2 + i) * 1.45
+			extraRot = CFrame.Angles(0, math.sin(now * 1.5 + i) * math.rad(10), math.cos(now * 2.2 + i) * math.rad(6))
+		end
+		local y = g.HoverY + bobY
 		local cf = CFrame.lookAt(Vector3.new(pos.X, y, pos.Z), Vector3.new(pos.X + lookDir.X, y, pos.Z + lookDir.Z))
-		g.Model:PivotTo(g.UseWaddle and (cf * CFrame.Angles(0, 0, math.sin(now * 5.5 + i) * math.rad(7))) or cf)
+		g.Model:PivotTo(cf * extraRot)
+
+		if g.AbilityKind == "PhaseBlink" then
+			local wantTrans = (now < g.CloakUntil) and 0.72 or 0
+			for _, fp in g.FlashParts do
+				if fp.Part.Parent and fp.Part.Transparency ~= wantTrans then
+					fp.Part.Transparency = wantTrans
+				end
+			end
+		end
 
 		local shouldFlash = chasing or (remFrac * g.LegTime <= TURN_WARN_WINDOW)
 		local targetWarn = shouldFlash and ((math.floor(now * 10) % 2 == 0) and 1 or 2) or 0
@@ -1476,7 +1887,7 @@ local function stepTsunamiWave(now: number, snaps: {PlayerSnapshot})
 	end
 end
 
--- Zones 1-5 patrol guards (5) + Zone 6 Boss (1) + active overlap hazards
+-- Zones 1-15 patrol guards & unique biome monsters (14) + Zone 6 & 16 Bosses (2) + active overlap hazards
 function PvEGuardService.GetSummary(): {[string]: number}
 	return {
 		GuardCount = #guards,
