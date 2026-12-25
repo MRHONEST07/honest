@@ -746,6 +746,11 @@ local function clearWashConstraints()
 	currentWashAtt = nil
 end
 
+local cachedOmegaCore: Model? = nil
+local cachedOmegaInner: BasePart? = nil
+local cachedOmegaOuter: BasePart? = nil
+local cachedOmegaBaseCF: CFrame? = nil
+
 local function updateHoloEgg(now: number)
 	if not cachedHoloEgg or not cachedHoloEgg.Parent then
 		local world = workspace:FindFirstChild("World")
@@ -756,21 +761,42 @@ local function updateHoloEgg(now: number)
 			cachedHoloInner = egg:FindFirstChild("InnerRing") :: BasePart?
 			cachedHoloOuter = egg:FindFirstChild("OuterRing") :: BasePart?
 			cachedHoloBaseCF = egg.PrimaryPart.CFrame
-		else
-			return
 		end
 	end
-	local egg = cachedHoloEgg
-	local baseCF = cachedHoloBaseCF
-	if not egg or not baseCF or not egg.PrimaryPart then return end
-	local bobY = math.sin(now * 1.4) * 3.5
-	local centerCF = CFrame.new(baseCF.Position + Vector3.new(0, bobY, 0))
-	egg.PrimaryPart.CFrame = centerCF * CFrame.Angles(0, now * 0.65, 0)
-	if cachedHoloInner and cachedHoloInner.Parent then
-		cachedHoloInner.CFrame = centerCF * CFrame.Angles(math.rad(28), now * 1.35, 0)
+	if cachedHoloEgg and cachedHoloBaseCF and cachedHoloEgg.PrimaryPart then
+		local bobY = math.sin(now * 1.4) * 3.5
+		local centerCF = CFrame.new(cachedHoloBaseCF.Position + Vector3.new(0, bobY, 0))
+		cachedHoloEgg.PrimaryPart.CFrame = centerCF * CFrame.Angles(0, now * 0.65, 0)
+		if cachedHoloInner and cachedHoloInner.Parent then
+			cachedHoloInner.CFrame = centerCF * CFrame.Angles(math.rad(28), now * 1.35, 0)
+		end
+		if cachedHoloOuter and cachedHoloOuter.Parent then
+			cachedHoloOuter.CFrame = centerCF * CFrame.Angles(math.rad(-24), -now * 0.95, math.rad(18))
+		end
 	end
-	if cachedHoloOuter and cachedHoloOuter.Parent then
-		cachedHoloOuter.CFrame = centerCF * CFrame.Angles(math.rad(-24), -now * 0.95, math.rad(18))
+
+	-- Animate Zone 16 Grand Summit Omega Core
+	if not cachedOmegaCore or not cachedOmegaCore.Parent then
+		local world = workspace:FindFirstChild("World")
+		local z16 = world and world:FindFirstChild("Zone16_OmegaApex")
+		local oc = z16 and z16:FindFirstChild("Zone16OmegaCore")
+		if oc and oc:IsA("Model") and oc.PrimaryPart then
+			cachedOmegaCore = oc
+			cachedOmegaInner = oc:FindFirstChild("InnerRing") :: BasePart?
+			cachedOmegaOuter = oc:FindFirstChild("OuterRing") :: BasePart?
+			cachedOmegaBaseCF = oc.PrimaryPart.CFrame
+		end
+	end
+	if cachedOmegaCore and cachedOmegaBaseCF and cachedOmegaCore.PrimaryPart then
+		local bobY = math.sin(now * 1.6) * 4.0
+		local centerCF = CFrame.new(cachedOmegaBaseCF.Position + Vector3.new(0, bobY, 0))
+		cachedOmegaCore.PrimaryPart.CFrame = centerCF * CFrame.Angles(0, now * 0.85, 0)
+		if cachedOmegaInner and cachedOmegaInner.Parent then
+			cachedOmegaInner.CFrame = centerCF * CFrame.Angles(math.rad(28), now * 1.6, math.rad(90))
+		end
+		if cachedOmegaOuter and cachedOmegaOuter.Parent then
+			cachedOmegaOuter.CFrame = centerCF * CFrame.Angles(math.rad(-24), -now * 1.15, math.rad(90))
+		end
 	end
 end
 

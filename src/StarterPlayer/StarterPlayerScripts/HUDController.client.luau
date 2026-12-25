@@ -214,7 +214,7 @@ tsunamiStroke.Thickness = 2.6
 tsunamiStroke.Parent = tsunamiPill
 Instance.new("UICorner", tsunamiPill).CornerRadius = UDim.new(0, 16)
 local tsunamiTitleLbl = UIKit.MakeLabel(tsunamiPill, "NEXT: EMP SWEEP IN 18.0s", UDim2.fromScale(0.94, 0.54), UDim2.fromScale(0.03, 0.06), C.CYAN, {MaxTextSize = 22})
-local tsunamiSubLbl = UIKit.MakeLabel(tsunamiPill, "48 stud/s  |  Sectors 1-6 Corridor", UDim2.fromScale(0.94, 0.36), UDim2.fromScale(0.03, 0.58), C.WHITE, {Bold = false, MaxTextSize = 15})
+local tsunamiSubLbl = UIKit.MakeLabel(tsunamiPill, "48 stud/s  |  Sectors 1-16 Corridor", UDim2.fromScale(0.94, 0.36), UDim2.fromScale(0.03, 0.58), C.WHITE, {Bold = false, MaxTextSize = 15})
 
 local shelterStatusPill = Instance.new("Frame")
 shelterStatusPill.Name = "ShelterStatusPill"
@@ -269,8 +269,15 @@ if RunService:IsStudio() then
 		ActionRequest:FireServer("ProtoSetSpeed", speedCycle[speedIdx])
 	end)
 
-	local bZ6 = UIKit.MakeButton(tuner, "Z6 SUMMIT", UDim2.fromScale(0.32, 0.22), UDim2.fromScale(0.64, 0.47), C.EMERALD, C.PURE_WHITE, C.OUTLINE, 10)
-	bZ6.MouseButton1Click:Connect(function() ActionRequest:FireServer("ProtoTpZone6") end)
+	local tpZones = {6, 11, 16}
+	local tpLabels = {"TP: Z6", "TP: Z11", "TP: Z16"}
+	local tpIdx = 0
+	local bZ6 = UIKit.MakeButton(tuner, "TP: Z6/11/16", UDim2.fromScale(0.32, 0.22), UDim2.fromScale(0.64, 0.47), C.EMERALD, C.PURE_WHITE, C.OUTLINE, 10)
+	bZ6.MouseButton1Click:Connect(function()
+		tpIdx = (tpIdx % #tpZones) + 1
+		bZ6.Text = tpLabels[tpIdx]
+		ActionRequest:FireServer("ProtoTpZone6", tpZones[tpIdx])
+	end)
 
 	local bHeat = UIKit.MakeButton(tuner, "BOUNTY +$ / DRONES", UDim2.fromScale(0.92, 0.20), UDim2.fromScale(0.04, 0.74), Color3.fromRGB(235, 58, 92), C.PURE_WHITE, C.OUTLINE, 10)
 	bHeat.MouseButton1Click:Connect(function() ActionRequest:FireServer("ProtoBumpBounty") end)
