@@ -451,7 +451,7 @@ function DataProfileService.LoadPlayer(player: Player): PlayerProfile?
 		BaseIndex = 0,
 		FriendCount = 0,
 		ShieldEndTime = 0,
-		NewbieEndTime = prof.FirstDeRustDone and 0 or (nowServer + GameConfig.NewbieShieldSeconds),
+		NewbieEndTime = 0, -- Activated authoritatively in BaseService.AssignBase for FTUE players
 		ShieldManualOff = false,
 		ShieldBreakImmunityUntil = 0,
 		ShieldCooldownUntil = 0,

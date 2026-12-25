@@ -29,6 +29,15 @@ local BREACH_HOLD_SECONDS = 0.25
 local BREACH_SHATTER_DURATION = 15.0
 local BREACH_TRACK_DURATION = 4.0
 local BREACH_OWNER_PASS_DURATION = 3.0
+local BASE_ALERT_DURATION = 9.0
+local NEWBIE_WARN_SECONDS = 30
+local ALERT_GLOBAL_COOLDOWN = 1.5
+local ALERT_KEY_COOLDOWN = 4.0
+local HIGH_VALUE_STEAL_RARITIES: {[string]: boolean} = {
+	Legendary = true,
+	Mythic = true,
+	Secret = true,
+}
 local VALID_GADGETS: {[string]: boolean} = {
 	StunBaton = true,
 	OpticalCloak = true,
@@ -54,6 +63,31 @@ local breachTrackTokenByUser: {[number]: number} = {}
 local shoveCasterCdUntil: {[number]: number} = {}
 local shoveTargetCdUntil: {[number]: {[number]: number}} = {}
 local shoveVictimImmuneUntil: {[number]: number} = {}
+local newbieActiveByUser: {[number]: boolean} = {}
+local newbieWarned30sByUser: {[number]: boolean} = {}
+local lastGlobalAlertAt = 0
+local lastAlertByKey: {[string]: number} = {}
+
+local function broadcastHarborAlert(alertKind: string, actor: Player, baseIndex: number, rarity: string?, relicName: string?)
+	local now = os.clock()
+	local key = string.format("%s_%d_%d", alertKind, actor.UserId, baseIndex)
+	if (now - (lastAlertByKey[key] or 0)) < ALERT_KEY_COOLDOWN then
+		return
+	end
+	if rarity ~= "Secret" and (now - lastGlobalAlertAt) < ALERT_GLOBAL_COOLDOWN then
+		return
+	end
+	lastAlertByKey[key] = now
+	lastGlobalAlertAt = now
+	DataProfileService.FireVFX(nil, "HarborAlertBanner", {
+		Kind = alertKind,
+		Actor = actor.DisplayName,
+		BaseIndex = baseIndex,
+		Rarity = rarity,
+		RelicName = relicName,
+		Duration = 3.8,
+	})
+end
 
 -- === SHIELD & BASE RAID ===
 function RaidAndGadgetService.IsBaseProtected(baseIndex: number): (boolean, boolean, number)
@@ -95,6 +129,13 @@ local function setShieldWallState(base: Model?, locked: boolean)
 	if wall then
 		wall.CanCollide = locked
 		wall.Transparency = locked and 0.45 or 0.94
+	end
+	if base then
+		base:SetAttribute("ShieldProtected", locked)
+		local baseIdx = tonumber(base:GetAttribute("BaseIndex")) or tonumber(string.match(base.Name, "^Base_(%d+)$"))
+		if baseIdx then
+			BaseService.SyncHarborVisualState(baseIdx, locked)
+		end
 	end
 	if locked then
 		restoreShatteredBreachForBase(base)
@@ -212,6 +253,7 @@ function RaidAndGadgetService.BreakNearestRivalShield(attacker: Player): boolean
 		tMeta.ShieldEndTime = 0
 		tMeta.ShieldCooldownUntil = now + SHIELD_REARM_COOLDOWN
 		tMeta.ShieldBreakImmunityUntil = now + 900
+		setShieldWallState(BaseService.GetBaseModel(tMeta.BaseIndex), false)
 		DataProfileService.Notify(attacker, "SHIELD BROKEN! " .. bestTarget.DisplayName .. "'s base is wide open!", "Success", 4.5)
 		DataProfileService.Notify(bestTarget, "WARNING! " .. attacker.DisplayName .. " pulsed your shield! (15m pulse immunity granted!)", "Warning", 5)
 		DataProfileService.SyncClient(bestTarget)
@@ -227,7 +269,7 @@ local function handleRaidSteal(thief: Player, baseIndex: number, slotIndex: numb
 	local protected, isNewbie, rem = RaidAndGadgetService.IsBaseProtected(baseIndex)
 	if protected then
 		if isNewbie then
-			DataProfileService.Notify(thief, "Blocked! This player is protected by the 5-Minute Newbie Shield!", "Warning", 3)
+			DataProfileService.Notify(thief, "Blocked! This player is protected by the 3-Minute Newbie Shield!", "Warning", 3)
 		else
 			DataProfileService.Notify(thief, string.format("Base Shield is LOCKED (%ds left)!", math.ceil(rem)), "Warning", 2.5)
 		end
@@ -276,8 +318,13 @@ local function handleRaidSteal(thief: Player, baseIndex: number, slotIndex: numb
 	end
 
 	DataProfileService.Notify(thief, "HEIST! Stole " .. relicName .. "! Gadgets LOCKED - sprint back to YOUR base to secure it!", "Success", 4.5)
+	BaseService.TriggerBaseAlert(baseIndex, BASE_ALERT_DURATION)
+	local rarity = def and def.Rarity or "Common"
+	if HIGH_VALUE_STEAL_RARITIES[rarity] then
+		broadcastHarborAlert("HighValueSteal", thief, baseIndex, rarity, relicName)
+	end
 	BountyService.AddBounty(thief, BountyConfig.RaidStealAmount, "Base Heist")
-	Analytics.LogCustom(thief, "BaseRaidSteal", 1, "Rarity - " .. (def and def.Rarity or "Common"))
+	Analytics.LogCustom(thief, "BaseRaidSteal", 1, "Rarity - " .. rarity)
 	DataProfileService.AdvanceOnboarding(thief, 7)
 	return true
 end
@@ -745,6 +792,8 @@ local function handleBreachWindowPrompt(prompt: ProximityPrompt, player: Player)
 
 		local outDir = BaseService.GetBaseOutwardDir(base)
 		DataProfileService.FireVFX(nil, "BreachWindowShatter", rec.GlassPane.Position, outDir, player.UserId, baseIdx)
+		BaseService.TriggerBaseAlert(baseIdx, BASE_ALERT_DURATION)
+		broadcastHarborAlert("BreachWindow", player, baseIdx, nil, nil)
 
 		local owner = Players:GetPlayerByUserId(ownerId)
 		if owner then
@@ -829,6 +878,14 @@ function RaidAndGadgetService.Start()
 		shoveCasterCdUntil[uid] = nil
 		shoveTargetCdUntil[uid] = nil
 		shoveVictimImmuneUntil[uid] = nil
+		newbieActiveByUser[uid] = nil
+		newbieWarned30sByUser[uid] = nil
+		local needle = "_" .. tostring(uid) .. "_"
+		for key in lastAlertByKey do
+			if string.find(key, needle, 1, true) then
+				lastAlertByKey[key] = nil
+			end
+		end
 		for _, map in shoveTargetCdUntil do
 			map[uid] = nil
 		end
@@ -838,6 +895,7 @@ function RaidAndGadgetService.Start()
 	task.spawn(function()
 		while true do
 			task.wait(0.5)
+			local now = workspace:GetServerTimeNow()
 			for _, idx in BaseService.GetAllBaseIndices() do
 				local base = BaseService.GetBaseModel(idx)
 				if not base then continue end
@@ -850,12 +908,49 @@ function RaidAndGadgetService.Start()
 						wall.CanCollide = false
 						wall.Transparency = 0.94
 					end
+					base:SetAttribute("ShieldProtected", false)
+					BaseService.SyncHarborVisualState(idx, false)
 					continue
+				end
+
+				local ownerMeta = DataProfileService.GetMetaByUserId(ownerId)
+				if ownerMeta and ownerMeta.NewbieEndTime > 0 then
+					local nRem = ownerMeta.NewbieEndTime - now
+					if nRem > 0 then
+						newbieActiveByUser[ownerId] = true
+						if base:GetAttribute("NewbieEndTime") ~= ownerMeta.NewbieEndTime then
+							base:SetAttribute("NewbieEndTime", ownerMeta.NewbieEndTime)
+						end
+						if nRem <= NEWBIE_WARN_SECONDS and not newbieWarned30sByUser[ownerId] then
+							newbieWarned30sByUser[ownerId] = true
+							local owner = Players:GetPlayerByUserId(ownerId)
+							if owner then
+								DataProfileService.Notify(owner, "NEWBIE SHIELD ENDS IN 30s! Use your 1F Lock Shield button [L] to stay protected!", "Warning", 5.5)
+								DataProfileService.SyncClient(owner)
+							end
+						end
+					else
+						ownerMeta.NewbieEndTime = 0
+						if ownerMeta.ShieldManualOff and now >= ownerMeta.ShieldEndTime then
+							ownerMeta.ShieldManualOff = false
+						end
+						base:SetAttribute("NewbieEndTime", 0)
+						if newbieActiveByUser[ownerId] then
+							newbieActiveByUser[ownerId] = nil
+							newbieWarned30sByUser[ownerId] = nil
+							local owner = Players:GetPlayerByUserId(ownerId)
+							if owner then
+								DataProfileService.Notify(owner, "NEWBIE SHIELD EXPIRED! Press [L] or use the 1F Lock Shield button to protect your base!", "Warning", 4.5)
+								DataProfileService.SyncClient(owner)
+							end
+						end
+					end
 				end
 
 				local protected, isNewbie, rem = RaidAndGadgetService.IsBaseProtected(idx)
 				base:SetAttribute("ShieldProtected", protected)
 				applyShieldVisuals(base, wall, shieldLbl, protected, isNewbie, rem)
+				BaseService.SyncHarborVisualState(idx, protected)
 
 				if protected then
 					-- Shield red line: immediately restore any shattered 2F breach window while shield is active

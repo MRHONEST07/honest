@@ -22,6 +22,7 @@ local playerGui = player:WaitForChild("PlayerGui")
 local Remotes = RS:WaitForChild("Remotes")
 local StateSync = Remotes:WaitForChild("StateSync") :: RemoteEvent
 local Notify = Remotes:WaitForChild("Notify") :: RemoteEvent
+local VFXEvent = Remotes:WaitForChild("VFXEvent") :: RemoteEvent
 local MarketSync = Remotes:WaitForChild("MarketSync") :: RemoteEvent
 local GlobalEventSync = Remotes:WaitForChild("GlobalEventSync") :: RemoteEvent
 local DayNightSync = Remotes:WaitForChild("DayNightSync") :: RemoteEvent
@@ -43,7 +44,7 @@ local state: any = {
 	OnboardingStep = 1, Upgrades = {}, Pedestals = {}, Inventory = {}, Index = {}, IndexCount = 0,
 	OwnedPasses = {}, LuckBoostRemaining = 0, DailyStreak = 0, CanClaimDaily = true,
 	SessionPlaySeconds = 0, FreeSpins = 1, BaseIndex = 0, FriendCount = 0,
-	ShieldRemaining = 0, NewbieRemaining = 300, PolicyRestrictedRandom = false, IsStudio = false,
+	ShieldRemaining = 0, NewbieRemaining = 180, PolicyRestrictedRandom = false, IsStudio = false,
 }
 local marketState: any = {HotList = {}, RefreshAt = 0, RefreshRemaining = 900}
 local eventState: any = {ServerLuck = 1, GoldBoostEndsAt = 0}
@@ -59,6 +60,12 @@ local activePanelName: string? = nil
 local activeUpgradeCategory = "Mobility"
 local gadgetCooldownUntil: {[string]: number} = {}
 local isCarryingStolen = false
+local newbieEndsAtClient = 0
+local shieldEndsAtClient = 0
+local lastShieldHudTick = 0
+local harborAlertToken = 0
+local lastHarborAlertAt = 0
+local lastHarborAlertBySig: {[string]: number} = {}
 
 local oldGui = playerGui:FindFirstChild("AbyssStealHUD")
 if oldGui then oldGui:Destroy() end
@@ -163,8 +170,9 @@ rightPill.BackgroundColor3 = C.DARK_BG
 rightPill.BackgroundTransparency = 0.04
 rightPill.Parent = topLeftGroup
 UIKit.StyleCard(rightPill, C.OUTLINE, 14)
+local rightPillStroke = rightPill:FindFirstChildOfClass("UIStroke")
 
-local shieldStatusLbl = UIKit.MakeLabel(rightPill, "NEWBIE SHIELD: 5:00", UDim2.fromScale(0.66, 0.78), UDim2.fromScale(0.04, 0.11), C.CYAN, {AlignLeft = true, MaxTextSize = 16})
+local shieldStatusLbl = UIKit.MakeLabel(rightPill, "NEWBIE SHIELD: 3:00", UDim2.fromScale(0.66, 0.78), UDim2.fromScale(0.04, 0.11), C.CYAN, {AlignLeft = true, MaxTextSize = 16})
 local homeBtn = UIKit.MakeButton(rightPill, "BASE", UDim2.fromScale(0.25, 0.78), UDim2.fromScale(0.72, 0.11), C.CYAN, C.PURE_WHITE, C.OUTLINE)
 homeBtn.MouseButton1Click:Connect(function()
 	clientBus:Fire("PlaySFX", "UIClick")
@@ -629,6 +637,127 @@ local function pushToast(msg: string, kind: string?, duration: number?)
 	end)
 end
 
+-- Global Harbor Alert Banner (High-value steals & 2F breach windows)
+local HARBOR_ALERT_SHOW_POS = UDim2.fromScale(0.5, 0.168)
+local HARBOR_ALERT_HIDE_POS = UDim2.fromScale(0.5, 0.130)
+local TOAST_BASE_POS = UDim2.fromScale(0.5, 0.172)
+local TOAST_SHIFTED_POS = UDim2.fromScale(0.5, 0.252)
+
+local harborAlertBanner = Instance.new("Frame")
+harborAlertBanner.Name = "HarborAlertBanner"
+harborAlertBanner.AnchorPoint = Vector2.new(0.5, 0)
+harborAlertBanner.Size = UDim2.fromScale(0.46, 0.072)
+harborAlertBanner.Position = HARBOR_ALERT_HIDE_POS
+harborAlertBanner.BackgroundColor3 = Color3.fromRGB(14, 18, 30)
+harborAlertBanner.BackgroundTransparency = 0.06
+harborAlertBanner.Visible = false
+harborAlertBanner.ZIndex = 26
+harborAlertBanner.Parent = hudRoot
+local harborAlertConstraint = Instance.new("UISizeConstraint")
+harborAlertConstraint.MinSize = Vector2.new(310, 40)
+harborAlertConstraint.MaxSize = Vector2.new(580, 56)
+harborAlertConstraint.Parent = harborAlertBanner
+local harborAlertCorner = Instance.new("UICorner")
+harborAlertCorner.CornerRadius = UDim.new(0, 14)
+harborAlertCorner.Parent = harborAlertBanner
+local harborAlertStroke = Instance.new("UIStroke")
+harborAlertStroke.Color = C.CRIMSON
+harborAlertStroke.Thickness = 2.8
+harborAlertStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+harborAlertStroke.Parent = harborAlertBanner
+local harborAlertBar = Instance.new("Frame")
+harborAlertBar.Size = UDim2.fromScale(0.015, 0.72)
+harborAlertBar.Position = UDim2.fromScale(0.016, 0.14)
+harborAlertBar.BackgroundColor3 = C.CRIMSON
+harborAlertBar.BorderSizePixel = 0
+harborAlertBar.ZIndex = 27
+harborAlertBar.Parent = harborAlertBanner
+local harborAlertBarCorner = Instance.new("UICorner")
+harborAlertBarCorner.CornerRadius = UDim.new(0, 4)
+harborAlertBarCorner.Parent = harborAlertBar
+local harborAlertLbl = UIKit.MakeLabel(
+	harborAlertBanner,
+	"",
+	UDim2.fromScale(0.93, 0.84),
+	UDim2.fromScale(0.045, 0.08),
+	C.PURE_WHITE,
+	{Wrapped = true, ZIndex = 27, MinTextSize = 10, MaxTextSize = 21}
+)
+
+local function showHarborAlertBanner(payload: any)
+	if typeof(payload) ~= "table" then return end
+	local kind = tostring(payload.Kind or "")
+	local actor = tostring(payload.Actor or "Raider")
+	local baseIdx = math.floor(tonumber(payload.BaseIndex) or 0)
+	local rarity = tostring(payload.Rarity or "Legendary")
+
+	local text = ""
+	local accent = C.CRIMSON
+	local sfxCue = "WindowBreach"
+	if kind == "BreachWindow" then
+		text = string.format("🚨 %s SHATTERED BASE #%d 2F WINDOW!", actor, baseIdx)
+		accent = Color3.fromRGB(255, 58, 78)
+		sfxCue = "WindowBreach"
+	elseif kind == "HighValueSteal" then
+		text = string.format("💎 %s STOLE A %s FROM BASE #%d!", actor, string.upper(rarity), baseIdx)
+		accent = GameConfig.RarityColors[rarity] or C.GOLD
+		sfxCue = "BountyAlert"
+	else
+		return
+	end
+
+	local now = os.clock()
+	local sig = kind .. ":" .. actor .. ":" .. tostring(baseIdx)
+	if (now - (lastHarborAlertBySig[sig] or 0)) < 3.5 then
+		return
+	end
+	if rarity ~= "Secret" and (now - lastHarborAlertAt) < 1.2 then
+		return
+	end
+	lastHarborAlertBySig[sig] = now
+	lastHarborAlertAt = now
+
+	harborAlertToken += 1
+	local tok = harborAlertToken
+
+	harborAlertLbl.Text = text
+	harborAlertLbl.TextColor3 = C.PURE_WHITE
+	harborAlertStroke.Color = accent
+	harborAlertBar.BackgroundColor3 = accent
+	harborAlertBanner.Position = HARBOR_ALERT_HIDE_POS
+	harborAlertBanner.Visible = true
+	toastStack.Position = TOAST_SHIFTED_POS
+
+	TweenService:Create(
+		harborAlertBanner,
+		TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
+		{Position = HARBOR_ALERT_SHOW_POS}
+	):Play()
+	clientBus:Fire("PlaySFX", sfxCue)
+
+	local dur = math.clamp(tonumber(payload.Duration) or 3.8, 3.5, 4.0)
+	task.delay(dur, function()
+		if harborAlertToken ~= tok then return end
+		local outTween = TweenService:Create(
+			harborAlertBanner,
+			TweenInfo.new(0.20, Enum.EasingStyle.Quint, Enum.EasingDirection.In),
+			{Position = HARBOR_ALERT_HIDE_POS}
+		)
+		outTween:Play()
+		task.wait(0.22)
+		if harborAlertToken == tok then
+			harborAlertBanner.Visible = false
+			toastStack.Position = TOAST_BASE_POS
+		end
+	end)
+end
+
+VFXEvent.OnClientEvent:Connect(function(kind: string, arg1: any)
+	if kind == "HarborAlertBanner" and typeof(arg1) == "table" then
+		showHarborAlertBanner(arg1)
+	end
+end)
+
 Notify.OnClientEvent:Connect(function(payload: any)
 	if typeof(payload) == "table" and payload.Text then
 		pushToast(payload.Text, payload.Kind, payload.Duration)
@@ -704,22 +833,38 @@ local STEP_HINTS = {
 	[6] = "VENTURE NORTH into Sector 2 or Raid Rivals!",
 }
 
+local function updateShieldPillDisplay(now: number)
+	local nRem = math.max(0, newbieEndsAtClient - now)
+	local sRem = math.max(0, shieldEndsAtClient - now)
+	if nRem > 0 then
+		if nRem <= 30 then
+			local flash = (math.floor(now * 4) % 2) == 0
+			shieldStatusLbl.Text = "NEWBIE ENDING: " .. FormatUtil.Time(nRem)
+			shieldStatusLbl.TextColor3 = flash and C.CRIMSON or C.GOLD
+			if rightPillStroke then rightPillStroke.Color = flash and C.CRIMSON or C.GOLD end
+		else
+			shieldStatusLbl.Text = "NEWBIE: " .. FormatUtil.Time(nRem)
+			shieldStatusLbl.TextColor3 = C.CYAN
+			if rightPillStroke then rightPillStroke.Color = C.CYAN end
+		end
+	elseif sRem > 0 then
+		shieldStatusLbl.Text = "SHIELD: " .. math.ceil(sRem) .. "s"
+		shieldStatusLbl.TextColor3 = C.EMERALD
+		if rightPillStroke then rightPillStroke.Color = C.OUTLINE end
+	else
+		shieldStatusLbl.Text = "BASE UNLOCKED!"
+		shieldStatusLbl.TextColor3 = C.CRIMSON
+		if rightPillStroke then rightPillStroke.Color = C.OUTLINE end
+	end
+end
+
 local function refreshHUD()
 	cashLbl.Text = FormatUtil.Cash(state.Coins or 0)
 	incomeLbl.Text = "+" .. FormatUtil.Cash(state.IncomePerSec or 0) .. "/s"
 	local spdLv = (state.Upgrades and state.Upgrades.Speed) or 0
 	friendLbl.Text = string.format("SPD %d | R%d", spdLv, state.RebirthLevel or 0)
 
-	if (state.NewbieRemaining or 0) > 0 then
-		shieldStatusLbl.Text = "NEWBIE: " .. FormatUtil.Time(state.NewbieRemaining)
-		shieldStatusLbl.TextColor3 = C.CYAN
-	elseif (state.ShieldRemaining or 0) > 0 then
-		shieldStatusLbl.Text = "SHIELD: " .. math.ceil(state.ShieldRemaining) .. "s"
-		shieldStatusLbl.TextColor3 = C.EMERALD
-	else
-		shieldStatusLbl.Text = "BASE UNLOCKED!"
-		shieldStatusLbl.TextColor3 = C.CRIMSON
-	end
+	updateShieldPillDisplay(os.clock())
 
 	for _, g in HOTBAR_GADGETS do
 		local card = gadgetCards[g.Id]
@@ -743,6 +888,9 @@ end
 StateSync.OnClientEvent:Connect(function(newState: any)
 	if typeof(newState) == "table" then
 		state = newState
+		local now = os.clock()
+		newbieEndsAtClient = now + (tonumber(state.NewbieRemaining) or 0)
+		shieldEndsAtClient = now + (tonumber(state.ShieldRemaining) or 0)
 		refreshHUD()
 	end
 end)
@@ -820,6 +968,10 @@ end)
 
 RunService.RenderStepped:Connect(function()
 	local now = os.clock()
+	if (now - lastShieldHudTick) >= 0.25 then
+		lastShieldHudTick = now
+		updateShieldPillDisplay(now)
+	end
 	for _, g in HOTBAR_GADGETS do
 		local card = gadgetCards[g.Id]
 		local lv = (state.Upgrades and state.Upgrades[g.Id]) or 0
