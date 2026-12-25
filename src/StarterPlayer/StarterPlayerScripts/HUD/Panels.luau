@@ -20,7 +20,12 @@ function Panels.RenderBlackMarket(ctx: any)
 
 	local hotCard = UIKit.MakeRowCard(ctx.ModalBody, nextOrder, 92, C.GOLD)
 	local rem = marketState.RefreshAt and math.max(0, marketState.RefreshAt - os.time()) or (marketState.RefreshRemaining or 0)
-	UIKit.MakeLabel(hotCard, string.format("15-MIN HOT DEMAND (Refreshes in %s)", FormatUtil.Time(rem)), UDim2.new(0.96, 0, 0.34, 0), UDim2.new(0.02, 0, 0.06, 0), C.GOLD, {AlignLeft = true, ZIndex = 13})
+	local smugglerSellMult = tonumber(ctx.SmugglerSellMult) or tonumber(marketState.SmugglerSellMult) or 1.0
+	local hotHeader = string.format("15-MIN HOT DEMAND (Refreshes in %s)", FormatUtil.Time(rem))
+	if smugglerSellMult > 1.01 then
+		hotHeader ..= string.format("  |  ★ SMUGGLER OVERLOAD: %.1fx SELL!", smugglerSellMult)
+	end
+	UIKit.MakeLabel(hotCard, hotHeader, UDim2.new(0.96, 0, 0.34, 0), UDim2.new(0.02, 0, 0.06, 0), C.GOLD, {AlignLeft = true, ZIndex = 13})
 
 	local hotTexts = {}
 	for _, h in (marketState.HotList or {}) do
@@ -52,11 +57,12 @@ function Panels.RenderBlackMarket(ctx: any)
 				end
 			end
 		end
-		local sellPrice = math.floor(baseVal * hotMult + 0.5)
+		local multShown = hotMult * smugglerSellMult
+		local sellPrice = math.floor(baseVal * multShown + 0.5)
 
 		local row = UIKit.MakeRowCard(ctx.ModalBody, nextOrder, 68, rCol)
 		UIKit.MakeLabel(row, string.format("%s (%s) %s %s", def.Name, def.Rarity, FormatUtil.FormatMutations(item.Mutations), item.Locked and "[LOCKED]" or ""), UDim2.new(0.52, 0, 0.46, 0), UDim2.new(0.02, 0, 0.08, 0), rCol, {AlignLeft = true, ZIndex = 13})
-		UIKit.MakeLabel(row, string.format("Series: %s  |  Instant Payout: %s (%.1fx)", def.Series, FormatUtil.Cash(sellPrice), hotMult), UDim2.new(0.52, 0, 0.38, 0), UDim2.new(0.02, 0, 0.56, 0), C.WHITE, {AlignLeft = true, Bold = false, ZIndex = 13})
+		UIKit.MakeLabel(row, string.format("Series: %s  |  Instant Payout: %s (%.1fx)", def.Series, FormatUtil.Cash(sellPrice), multShown), UDim2.new(0.52, 0, 0.38, 0), UDim2.new(0.02, 0, 0.56, 0), C.WHITE, {AlignLeft = true, Bold = false, ZIndex = 13})
 
 		local lockBtn = UIKit.MakeButton(row, item.Locked and "UNLOCK" or "LOCK", UDim2.new(0.18, 0, 0.66, 0), UDim2.new(0.56, 0, 0.17, 0), item.Locked and C.GOLD or C.MUTED, item.Locked and C.PURE_WHITE or C.WHITE, nil, 13)
 		lockBtn.MouseButton1Click:Connect(function()
@@ -168,27 +174,270 @@ function Panels.RenderUpgrades(ctx: any)
 	end
 end
 
+local INDEX_FILTER_DEFS = {
+	{Id = "All", Label = "ALL"},
+	{Id = "Common", Label = "COM"},
+	{Id = "Rare", Label = "RARE"},
+	{Id = "Epic", Label = "EPIC"},
+	{Id = "Legendary", Label = "LEG"},
+	{Id = "Mythic", Label = "MYTH"},
+	{Id = "Secret", Label = "SEC"},
+}
+
+local function formatShortVariantTag(variant: string): string
+	if variant == "Standard" then
+		return "STD"
+	end
+	local shortMap: {[string]: string} = {
+		Neon = "NEON",
+		Giant = "GIANT",
+		DarkMatter = "DM",
+		Glitch = "GLITCH",
+		Cosmic = "COSMIC",
+	}
+	local tags: {string} = {}
+	for mut in string.gmatch(variant, "[^+]+") do
+		table.insert(tags, shortMap[mut] or string.upper(mut))
+	end
+	return table.concat(tags, "+")
+end
+
 function Panels.RenderIndex(ctx: any)
 	local state = ctx.State
-	local idxCount = state.IndexCount or 0
-	local incBonus, luckBonus = FormatUtil.GetIndexBonuses(idxCount)
-	ctx.ModalTitleLbl.Text = string.format("RELIC INDEX (%d DISCOVERED)  |  +%d%% CASH  |  +%d%% LUCK", idxCount, math.floor(incBonus * 100), math.floor(luckBonus * 100))
+	local unlockedRelics = state.UnlockedRelics or {}
+	local milestones = state.CollectionMilestones or {}
+	local activeFilter = tostring(ctx.ActiveIndexFilter or "All")
+
+	local progress = FormatUtil.GetCollectionProgress(unlockedRelics, milestones)
+	ctx.ModalTitleLbl.Text = string.format(
+		"COLLECTION INDEX · %d%% (%d/%d) · +%.2fx CASH",
+		progress.Percent,
+		progress.UnlockedCombos,
+		progress.TargetEntries,
+		progress.IncomeBonus
+	)
 	local nextOrder = UIKit.ClearModalBody(ctx.ModalBody)
 
-	local msCard = UIKit.MakeRowCard(ctx.ModalBody, nextOrder, 72, C.CYAN)
-	local parts = {}
-	for _, ms in GameConfig.IndexMilestones do
-		local done = idxCount >= ms.Count
-		table.insert(parts, string.format("%s%d (+%d%% Cash/+%d%% Luck)", done and "[OK] " or "", ms.Count, math.floor(ms.IncomeBonus * 100), math.floor(ms.LuckBonus * 100)))
-	end
-	UIKit.MakeLabel(msCard, table.concat(parts, "  |  "), UDim2.new(0.96, 0, 0.84, 0), UDim2.new(0.02, 0, 0.08, 0), C.WHITE, {Bold = false, Wrapped = true, ZIndex = 13})
+	-- Progress & Milestones Header Card (Galaxy A06 clean dark-matte contrast)
+	local msCard = UIKit.MakeRowCard(ctx.ModalBody, nextOrder, 106, progress.Percent >= 100 and C.GOLD or C.CYAN)
+	UIKit.MakeLabel(
+		msCard,
+		string.format("%d/%d SPECIES · %d COMBOS · PERMANENT (SAFE ON RAID & REBIRTH)", progress.UnlockedSpecies, progress.TotalSpecies, progress.UnlockedCombos),
+		UDim2.new(0.68, 0, 0.24, 0),
+		UDim2.new(0.02, 0, 0.06, 0),
+		C.WHITE,
+		{AlignLeft = true, Wrapped = true, ZIndex = 13, MinTextSize = 7, MaxTextSize = 15}
+	)
+	UIKit.MakeLabel(
+		msCard,
+		string.format("+%.2fx CASH | +%d%% LUCK", progress.IncomeBonus, math.floor(progress.LuckBonus * 100 + 0.5)),
+		UDim2.new(0.28, 0, 0.24, 0),
+		UDim2.new(0.70, 0, 0.06, 0),
+		C.EMERALD,
+		{ZIndex = 13, MinTextSize = 7, MaxTextSize = 15}
+	)
 
+	local barTrack = Instance.new("Frame")
+	barTrack.Size = UDim2.new(0.96, 0, 0, 14)
+	barTrack.Position = UDim2.new(0.02, 0, 0.36, 0)
+	barTrack.BackgroundColor3 = Color3.fromRGB(28, 34, 52)
+	barTrack.BorderSizePixel = 0
+	barTrack.ZIndex = 13
+	barTrack.Parent = msCard
+	Instance.new("UICorner", barTrack).CornerRadius = UDim.new(1, 0)
+
+	local barFill = Instance.new("Frame")
+	barFill.Size = UDim2.fromScale(math.clamp(progress.Percent / 100, 0, 1), 1)
+	barFill.BackgroundColor3 = progress.Percent >= 100 and C.GOLD or C.CYAN
+	barFill.BorderSizePixel = 0
+	barFill.ZIndex = 14
+	barFill.Parent = barTrack
+	Instance.new("UICorner", barFill).CornerRadius = UDim.new(1, 0)
+
+	local msRow = Instance.new("Frame")
+	msRow.Size = UDim2.new(0.96, 0, 0, 36)
+	msRow.Position = UDim2.new(0.02, 0, 0.58, 0)
+	msRow.BackgroundTransparency = 1
+	msRow.ZIndex = 13
+	msRow.Parent = msCard
+	local msLayout = Instance.new("UIListLayout")
+	msLayout.FillDirection = Enum.FillDirection.Horizontal
+	msLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	msLayout.Padding = UDim.new(0.015, 0)
+	msLayout.Parent = msRow
+
+	for _, ms in GameConfig.CollectionIndex.Milestones do
+		local done = milestones[ms.Id] == true or progress.Percent >= ms.Percent
+		local badge = Instance.new("Frame")
+		badge.Size = UDim2.new(0.238, 0, 1, 0)
+		badge.BackgroundColor3 = done and (ms.Percent >= 100 and Color3.fromRGB(64, 50, 16) or Color3.fromRGB(16, 48, 34)) or Color3.fromRGB(28, 33, 46)
+		badge.ZIndex = 14
+		badge.Parent = msRow
+		UIKit.StyleCard(badge, done and (ms.Percent >= 100 and C.GOLD or C.EMERALD) or Color3.fromRGB(58, 66, 86), 8)
+		local prefix = done and "✓ " or ""
+		UIKit.MakeLabel(
+			badge,
+			string.format("%s%d%% +%.2fx", prefix, ms.Percent, ms.IncomeBonus),
+			UDim2.fromScale(0.92, 0.84),
+			UDim2.fromScale(0.04, 0.08),
+			done and (ms.Percent >= 100 and C.GOLD or C.EMERALD) or Color3.fromRGB(152, 164, 188),
+			{ZIndex = 15, MinTextSize = 7, MaxTextSize = 14}
+		)
+	end
+
+	-- Rarity Filter Bar
+	local filterBar = Instance.new("Frame")
+	filterBar.LayoutOrder = nextOrder()
+	filterBar.Size = UDim2.new(0.98, 0, 0, 32)
+	filterBar.BackgroundTransparency = 1
+	filterBar.ZIndex = 12
+	filterBar.Parent = ctx.ModalBody
+	local fLayout = Instance.new("UIListLayout")
+	fLayout.FillDirection = Enum.FillDirection.Horizontal
+	fLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	fLayout.Padding = UDim.new(0.012, 0)
+	fLayout.Parent = filterBar
+
+	for _, fDef in INDEX_FILTER_DEFS do
+		local isSel = (activeFilter == fDef.Id)
+		local fbCol = (fDef.Id == "All") and C.CYAN or (GameConfig.RarityColors[fDef.Id] or C.CYAN)
+		local fb = UIKit.MakeButton(
+			filterBar,
+			fDef.Label,
+			UDim2.new(0.132, 0, 1, 0),
+			UDim2.new(),
+			isSel and fbCol or Color3.fromRGB(32, 38, 56),
+			isSel and Color3.fromRGB(12, 16, 28) or Color3.fromRGB(200, 212, 232),
+			isSel and fbCol or Color3.fromRGB(62, 72, 98),
+			13
+		)
+		fb.MouseButton1Click:Connect(function()
+			if ctx.SetIndexFilter then
+				ctx.SetIndexFilter(fDef.Id)
+			end
+			ctx.RenderActiveModal()
+		end)
+	end
+
+	-- Group unlocked combos by species RelicId
+	local variantsByRelic: {[string]: {string}} = {}
+	for comboKey, unlocked in unlockedRelics do
+		if unlocked == true and typeof(comboKey) == "string" then
+			local rId, variant = FormatUtil.ParseRelicComboKey(comboKey)
+			local list = variantsByRelic[rId]
+			if not list then
+				list = {}
+				variantsByRelic[rId] = list
+			end
+			table.insert(list, variant)
+		end
+	end
+	for _, list in variantsByRelic do
+		table.sort(list, function(a, b)
+			if a == "Standard" then return true end
+			if b == "Standard" then return false end
+			return a < b
+		end)
+	end
+
+	-- 2-Column Relic Card Grid (mobile Galaxy A06 readable)
+	local gridHost = Instance.new("Frame")
+	gridHost.LayoutOrder = nextOrder()
+	gridHost.Size = UDim2.new(0.98, 0, 0, 0)
+	gridHost.AutomaticSize = Enum.AutomaticSize.Y
+	gridHost.BackgroundTransparency = 1
+	gridHost.ZIndex = 12
+	gridHost.Parent = ctx.ModalBody
+
+	local grid = Instance.new("UIGridLayout")
+	grid.SortOrder = Enum.SortOrder.LayoutOrder
+	grid.FillDirection = Enum.FillDirection.Horizontal
+	grid.FillDirectionMaxCells = 2
+	grid.CellSize = UDim2.new(0.49, 0, 0, 68)
+	grid.CellPadding = UDim2.new(0.02, 0, 0, 6)
+	grid.Parent = gridHost
+
+	local cardOrder = 0
 	for _, def in RelicConfig.Relics do
-		local discovered = state.Index and state.Index[def.Id] == true
+		if activeFilter ~= "All" and def.Rarity ~= activeFilter then
+			continue
+		end
+		cardOrder += 1
+		local variants = variantsByRelic[def.Id]
+		local discovered = (variants ~= nil and #variants > 0) or (state.Index and state.Index[def.Id] == true)
 		local rCol = GameConfig.RarityColors[def.Rarity] or C.CYAN
-		local row = UIKit.MakeRowCard(ctx.ModalBody, nextOrder, 48, discovered and rCol or Color3.fromRGB(45, 50, 68))
-		UIKit.MakeLabel(row, string.format("%s  [%s | %s]", discovered and def.Name or "??? (Undiscovered)", def.Rarity, def.Series), UDim2.new(0.68, 0, 0.72, 0), UDim2.new(0.02, 0, 0.14, 0), discovered and rCol or Color3.fromRGB(130, 140, 165), {AlignLeft = true, ZIndex = 13})
-		UIKit.MakeLabel(row, discovered and ("Base: " .. FormatUtil.Cash(def.BaseIncome) .. "/s") or "LOCKED", UDim2.new(0.26, 0, 0.72, 0), UDim2.new(0.72, 0, 0.14, 0), discovered and C.EMERALD or Color3.fromRGB(110, 118, 140), {ZIndex = 13})
+
+		local card = Instance.new("Frame")
+		card.LayoutOrder = cardOrder
+		card.BackgroundColor3 = discovered and Color3.fromRGB(22, 27, 42) or Color3.fromRGB(28, 33, 46)
+		card.ZIndex = 12
+		card.Parent = gridHost
+		UIKit.StyleCard(card, discovered and rCol or Color3.fromRGB(52, 58, 76), 10)
+
+		-- Emblem / Silhouette box
+		local emblem = Instance.new("Frame")
+		emblem.Size = UDim2.new(0, 44, 0, 44)
+		emblem.AnchorPoint = Vector2.new(0, 0.5)
+		emblem.Position = UDim2.new(0, 8, 0.5, 0)
+		emblem.BackgroundColor3 = discovered and def.Color or Color3.fromRGB(16, 19, 28)
+		emblem.ZIndex = 13
+		emblem.Parent = card
+		UIKit.StyleCard(emblem, discovered and rCol or Color3.fromRGB(62, 68, 86), 10)
+		UIKit.MakeLabel(
+			emblem,
+			discovered and string.sub(def.Rarity, 1, 1) or "?",
+			UDim2.fromScale(0.9, 0.9),
+			UDim2.fromScale(0.05, 0.05),
+			discovered and Color3.fromRGB(14, 18, 30) or Color3.fromRGB(86, 94, 118),
+			{ZIndex = 14, MinTextSize = 10, MaxTextSize = 24}
+		)
+
+		local titleText = discovered and def.Name or "???"
+		local subText = discovered
+			and string.format("%s · %s · %s/s", def.Rarity, def.Series, FormatUtil.Cash(def.BaseIncome))
+			or string.format("%s · %s", def.Rarity, def.Series)
+		local varText = ""
+		if discovered then
+			if variants and #variants > 0 then
+				local shortTags: {string} = {}
+				for i = 1, math.min(3, #variants) do
+					table.insert(shortTags, formatShortVariantTag(variants[i]))
+				end
+				if #variants > 3 then
+					table.insert(shortTags, "+" .. tostring(#variants - 3))
+				end
+				varText = table.concat(shortTags, " · ")
+			else
+				varText = "STD"
+			end
+		else
+			varText = "UNCOLLECTED · LOCKED"
+		end
+
+		UIKit.MakeLabel(
+			card,
+			titleText,
+			UDim2.new(1, -64, 0, 20),
+			UDim2.new(0, 58, 0, 7),
+			discovered and rCol or Color3.fromRGB(122, 132, 156),
+			{AlignLeft = true, ZIndex = 13, MinTextSize = 8, MaxTextSize = 16}
+		)
+		UIKit.MakeLabel(
+			card,
+			subText,
+			UDim2.new(1, -64, 0, 17),
+			UDim2.new(0, 58, 0, 27),
+			discovered and Color3.fromRGB(205, 218, 240) or Color3.fromRGB(98, 108, 132),
+			{AlignLeft = true, Bold = false, ZIndex = 13, MinTextSize = 7, MaxTextSize = 13}
+		)
+		UIKit.MakeLabel(
+			card,
+			varText,
+			UDim2.new(1, -64, 0, 17),
+			UDim2.new(0, 58, 0, 44),
+			discovered and C.EMERALD or Color3.fromRGB(84, 92, 114),
+			{AlignLeft = true, ZIndex = 13, MinTextSize = 7, MaxTextSize = 12}
+		)
 	end
 end
 

@@ -20,8 +20,18 @@ local lastLaunchPadAt: {[number]: number} = {}
 local launchGraceUntil: {[number]: number} = {}
 local overdriveUntil: {[number]: number} = {}
 local overdriveCooldownUntil: {[number]: number} = {}
+local stolenBlockNoticeAt: {[number]: number} = {}
 local protoSpeedOverride: {[number]: number} = {}
 local safeRescueProvider: ((Player) -> Vector3?)? = nil
+
+local function notifyStolenMovementLock(player: Player, msg: string)
+	local now = workspace:GetServerTimeNow()
+	if (now - (stolenBlockNoticeAt[player.UserId] or 0)) < 1.8 then
+		return
+	end
+	stolenBlockNoticeAt[player.UserId] = now
+	DataProfileService.Notify(player, msg, "Warning", 2.2)
+end
 
 function MovementAuthorityService.SetSafeRescueProvider(fn: (Player) -> Vector3?)
 	safeRescueProvider = fn
@@ -75,16 +85,17 @@ function MovementAuthorityService.ComputeAuthorizedSpeed(player: Player): number
 	local effectivePenalty = rawPenalty * math.max(0, 1 - exoLv * 0.20)
 	local speed = baseSpeed * (1 - effectivePenalty)
 
-	-- Unmitigated heist slow when carrying stolen rival loot so chases stay fair
-	if stolenCarryProvider and stolenCarryProvider(player) then
-		speed *= 0.88
+	-- Unmitigated heist slow when carrying stolen rival loot so chases stay fair (and suppress Overdrive boost)
+	local carryingStolen = stolenCarryProvider ~= nil and stolenCarryProvider(player)
+	if carryingStolen then
+		speed *= 0.72
 	end
 
 	if now < meta.SlowedUntil then
 		speed *= 0.55
 	end
 
-	if now < (overdriveUntil[player.UserId] or 0) then
+	if not carryingStolen and now < (overdriveUntil[player.UserId] or 0) then
 		speed *= 1.35
 	end
 
@@ -129,6 +140,10 @@ local function wireOverdriveGates()
 	if not prompt or not trigger:IsA("BasePart") then return end
 
 	prompt.Triggered:Connect(function(player: Player)
+		if stolenCarryProvider and stolenCarryProvider(player) then
+			notifyStolenMovementLock(player, "MOVEMENT BOOST LOCKED while carrying stolen loot!")
+			return
+		end
 		local now = workspace:GetServerTimeNow()
 		local cd = overdriveCooldownUntil[player.UserId] or 0
 		if now < cd then
@@ -159,6 +174,10 @@ local function wireJumpPads()
 						local char = hit.Parent
 						local player = char and Players:GetPlayerFromCharacter(char)
 						if not player then return end
+						if stolenCarryProvider and stolenCarryProvider(player) then
+							notifyStolenMovementLock(player, "MOVEMENT BOOST LOCKED while carrying stolen loot!")
+							return
+						end
 						local now = workspace:GetServerTimeNow()
 						if (now - (lastLaunchPadAt[player.UserId] or 0)) < 0.7 then return end
 						lastLaunchPadAt[player.UserId] = now
@@ -185,6 +204,11 @@ end
 function MovementAuthorityService.SetJetpack(player: Player, isJetpacking: boolean)
 	local meta = DataProfileService.GetMeta(player)
 	if not meta then return end
+	if isJetpacking and stolenCarryProvider and stolenCarryProvider(player) then
+		meta.IsJetpacking = false
+		notifyStolenMovementLock(player, "JETPACK LOCKED while carrying stolen loot!")
+		return
+	end
 	local prof = DataProfileService.GetProfile(player)
 	local jpLv = prof and (prof.Upgrades.Jetpack or 0) or 0
 	meta.IsJetpacking = isJetpacking and (jpLv >= 1)
@@ -201,6 +225,7 @@ function MovementAuthorityService.Start()
 		launchGraceUntil[player.UserId] = nil
 		overdriveUntil[player.UserId] = nil
 		overdriveCooldownUntil[player.UserId] = nil
+		stolenBlockNoticeAt[player.UserId] = nil
 		protoSpeedOverride[player.UserId] = nil
 	end)
 
@@ -218,12 +243,16 @@ function MovementAuthorityService.Start()
 			-- 1. Enforce authoritative WalkSpeed
 			MovementAuthorityService.ApplyAuthorizedStats(player)
 
-			-- 2. Authoritative Jetpack thrust & fuel regen
+			-- 2. Authoritative Jetpack thrust & fuel regen (blocked while carrying stolen loot)
+			local carryingStolen = stolenCarryProvider ~= nil and stolenCarryProvider(player)
+			if carryingStolen and meta.IsJetpacking then
+				meta.IsJetpacking = false
+			end
 			local jpLv = prof.Upgrades.Jetpack or 0
 			local maxFuel = jpLv * 1.4
 			local fuel = jetpackFuel[player.UserId]
 			if fuel == nil then fuel = maxFuel end
-			if meta.IsJetpacking and jpLv >= 1 and fuel > 0 and now >= meta.StunnedUntil then
+			if not carryingStolen and meta.IsJetpacking and jpLv >= 1 and fuel > 0 and now >= meta.StunnedUntil then
 				fuel = math.max(0, fuel - dt)
 				local curVel = root.AssemblyLinearVelocity
 				if curVel.Y < 26 then

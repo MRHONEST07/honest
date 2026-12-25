@@ -42,12 +42,14 @@ local state: any = {
 	Coins = 0, IncomePerSec = 0, RebirthLevel = 0,
 	SpeedTrainXP = 0, SpeedTrainRequired = 10,
 	OnboardingStep = 1, Upgrades = {}, Pedestals = {}, Inventory = {}, Index = {}, IndexCount = 0,
+	UnlockedRelics = {}, CollectionMilestones = {}, CollectionPercent = 0, CollectionIncomeBonus = 0, CollectionSpeciesCount = 0,
 	OwnedPasses = {}, LuckBoostRemaining = 0, DailyStreak = 0, CanClaimDaily = true,
 	SessionPlaySeconds = 0, FreeSpins = 1, BaseIndex = 0, FriendCount = 0,
 	ShieldRemaining = 0, NewbieRemaining = 180, PolicyRestrictedRandom = false, IsStudio = false,
 }
-local marketState: any = {HotList = {}, RefreshAt = 0, RefreshRemaining = 900}
-local eventState: any = {ServerLuck = 1, GoldBoostEndsAt = 0}
+local marketState: any = {HotList = {}, RefreshAt = 0, RefreshRemaining = 900, SmugglerSellMult = 1}
+local eventState: any = {ServerLuck = 1, GoldBoostEndsAt = 0, Smuggler = nil}
+local smugglerState: any = nil
 local dayNightState: any = {IsNight = false, DayNumber = 1, Remaining = 180}
 local tsunamiState: any = nil
 local shelterStates: {[string]: any} = {}
@@ -58,6 +60,7 @@ local lastTsunamiHudUpdate = 0
 local preferredInputMode = "Keyboard"
 local activePanelName: string? = nil
 local activeUpgradeCategory = "Mobility"
+local activeIndexFilter = "All"
 local gadgetCooldownUntil: {[string]: number} = {}
 local isCarryingStolen = false
 local newbieEndsAtClient = 0
@@ -66,6 +69,8 @@ local lastShieldHudTick = 0
 local harborAlertToken = 0
 local lastHarborAlertAt = 0
 local lastHarborAlertBySig: {[string]: number} = {}
+local collectionToastToken = 0
+local smugglerPillVisible = false
 
 local oldGui = playerGui:FindFirstChild("AbyssStealHUD")
 if oldGui then oldGui:Destroy() end
@@ -272,10 +277,59 @@ if RunService:IsStudio() then
 	local bZ6 = UIKit.MakeButton(tuner, "Z6 SUMMIT", UDim2.fromScale(0.32, 0.22), UDim2.fromScale(0.64, 0.47), C.EMERALD, C.PURE_WHITE, C.OUTLINE, 10)
 	bZ6.MouseButton1Click:Connect(function() ActionRequest:FireServer("ProtoTpZone6") end)
 
-	local bHeat = UIKit.MakeButton(tuner, "BOUNTY +$ / DRONES", UDim2.fromScale(0.92, 0.20), UDim2.fromScale(0.04, 0.74), Color3.fromRGB(235, 58, 92), C.PURE_WHITE, C.OUTLINE, 10)
+	local bHeat = UIKit.MakeButton(tuner, "BOUNTY +$", UDim2.fromScale(0.45, 0.20), UDim2.fromScale(0.04, 0.74), Color3.fromRGB(235, 58, 92), C.PURE_WHITE, C.OUTLINE, 10)
 	bHeat.MouseButton1Click:Connect(function() ActionRequest:FireServer("ProtoBumpBounty") end)
+
+	local bSmug = UIKit.MakeButton(tuner, "SMUGGLER 5s", UDim2.fromScale(0.45, 0.20), UDim2.fromScale(0.51, 0.74), C.GOLD, C.PURE_WHITE, C.OUTLINE, 10)
+	bSmug.MouseButton1Click:Connect(function() ActionRequest:FireServer("ProtoTriggerSmuggler", 5) end)
 	protoTunerBar = tuner
 end
+
+-- Compact Top-Center Smuggler Overload Countdown Pill (below TopCenterGroup, shifts banners/toasts down when visible)
+local smugglerPill = Instance.new("Frame")
+smugglerPill.Name = "SmugglerEventPill"
+smugglerPill.AnchorPoint = Vector2.new(0.5, 0)
+smugglerPill.Position = UDim2.fromScale(0.5, 0.166)
+smugglerPill.Size = UDim2.fromScale(0.36, 0.046)
+smugglerPill.BackgroundColor3 = Color3.fromRGB(16, 20, 34)
+smugglerPill.BackgroundTransparency = 0.06
+smugglerPill.Visible = false
+smugglerPill.ZIndex = 18
+smugglerPill.Parent = hudRoot
+local smugglerConstraint = Instance.new("UISizeConstraint")
+smugglerConstraint.MinSize = Vector2.new(270, 26)
+smugglerConstraint.MaxSize = Vector2.new(440, 34)
+smugglerConstraint.Parent = smugglerPill
+Instance.new("UICorner", smugglerPill).CornerRadius = UDim.new(0, 10)
+local smugglerStroke = Instance.new("UIStroke")
+smugglerStroke.Color = C.GOLD
+smugglerStroke.Thickness = 2.0
+smugglerStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+smugglerStroke.Parent = smugglerPill
+local smugglerLbl = UIKit.MakeLabel(
+	smugglerPill,
+	"★ SMUGGLER OVERLOAD",
+	UDim2.fromScale(0.94, 0.72),
+	UDim2.fromScale(0.03, 0.06),
+	C.GOLD,
+	{ZIndex = 19, MinTextSize = 7, MaxTextSize = 15}
+)
+local smugglerBarBg = Instance.new("Frame")
+smugglerBarBg.Size = UDim2.fromScale(0.94, 0.14)
+smugglerBarBg.Position = UDim2.fromScale(0.03, 0.80)
+smugglerBarBg.BackgroundColor3 = Color3.fromRGB(36, 42, 62)
+smugglerBarBg.BorderSizePixel = 0
+smugglerBarBg.ZIndex = 19
+smugglerBarBg.Parent = smugglerPill
+Instance.new("UICorner", smugglerBarBg).CornerRadius = UDim.new(1, 0)
+local smugglerProgressFill = Instance.new("Frame")
+smugglerProgressFill.Name = "SmugglerProgressFill"
+smugglerProgressFill.Size = UDim2.fromScale(1, 1)
+smugglerProgressFill.BackgroundColor3 = C.GOLD
+smugglerProgressFill.BorderSizePixel = 0
+smugglerProgressFill.ZIndex = 20
+smugglerProgressFill.Parent = smugglerBarBg
+Instance.new("UICorner", smugglerProgressFill).CornerRadius = UDim.new(1, 0)
 
 -- Top-right Original Electronic Black Market Bounty Price Tag (NO stars, NO 1-5 pips!)
 local bountyCard = Instance.new("Frame")
@@ -457,8 +511,11 @@ local function renderActiveModal()
 		ModalTitleLbl = modalTitleLbl,
 		State = state,
 		MarketState = marketState,
+		SmugglerSellMult = (smugglerState and smugglerState.Phase == "Active" and (tonumber(smugglerState.MarketMult) or 1)) or tonumber(marketState.SmugglerSellMult) or 1,
 		ActiveUpgradeCategory = activeUpgradeCategory,
 		SetUpgradeCategory = function(cat: string) activeUpgradeCategory = cat end,
+		ActiveIndexFilter = activeIndexFilter,
+		SetIndexFilter = function(flt: string) activeIndexFilter = flt end,
 		RenderActiveModal = renderActiveModal,
 		ShopAction = ShopAction,
 		ActionRequest = ActionRequest,
@@ -477,6 +534,7 @@ local function openPanel(panelId: string)
 	renderActiveModal()
 end
 
+local indexNavBtn: TextButton? = nil
 for idx, item in NAV_ITEMS do
 	local btn = UIKit.MakeButton(leftRail, item.Label, UDim2.fromScale(1, 1), UDim2.new(), item.Color, C.PURE_WHITE, C.OUTLINE)
 	btn.LayoutOrder = idx
@@ -484,6 +542,9 @@ for idx, item in NAV_ITEMS do
 	btn.MouseButton1Click:Connect(function()
 		openPanel(item.Id)
 	end)
+	if item.Id == "Index" then
+		indexNavBtn = btn
+	end
 end
 
 -- ============================================================
@@ -558,12 +619,30 @@ local shoveKeyLbl = UIKit.MakeLabel(shoveBtn, "[F]", UDim2.fromScale(0.86, 0.28)
 local shoveTitleLbl = UIKit.MakeLabel(shoveBtn, "SHOVE", UDim2.fromScale(0.90, 0.36), UDim2.fromScale(0.05, 0.32), C.PURE_WHITE, {MaxTextSize = 18})
 local shoveSubLbl = UIKit.MakeLabel(shoveBtn, "READY", UDim2.fromScale(0.90, 0.26), UDim2.fromScale(0.05, 0.68), C.EMERALD, {Bold = false, MaxTextSize = 13})
 
+local function findNearestStolenThiefDist(myPos: Vector3): number
+	local best = math.huge
+	for _, other in Players:GetPlayers() do
+		if other == player then continue end
+		local oRoot = other.Character and other.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if oRoot and oRoot:GetAttribute("CarryingStolen") == true then
+			local d = (oRoot.Position - myPos).Magnitude
+			if d < best then
+				best = d
+			end
+		end
+	end
+	return best
+end
+
 local function tryTriggerEMPShove()
-	local st = tsunamiState
-	if not st or (st.Phase ~= "Telegraph" and st.Phase ~= "Active") then return end
+	if isCarryingStolen then return end
 	local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
 	if not root then return end
-	if not TsunamiConfig.FindNearestDomeWithin(root.Position, TsunamiConfig.Shove.UseRadius) then return end
+	local st = tsunamiState
+	local inWave = st ~= nil and (st.Phase == "Telegraph" or st.Phase == "Active")
+	local nearDome = inWave and (TsunamiConfig.FindNearestDomeWithin(root.Position, TsunamiConfig.Shove.UseRadius) ~= nil)
+	local thiefDist = findNearestStolenThiefDist(root.Position)
+	if not nearDome and thiefDist > 12.5 then return end
 	if os.clock() < shoveCooldownUntil then return end
 	shoveCooldownDuration = TsunamiConfig.Shove.CasterCooldown
 	shoveCooldownUntil = os.clock() + shoveCooldownDuration
@@ -637,11 +716,25 @@ local function pushToast(msg: string, kind: string?, duration: number?)
 	end)
 end
 
--- Global Harbor Alert Banner (High-value steals & 2F breach windows)
+-- Global Harbor Alert Banner (High-value steals, owner raid alerts & 2F breach windows)
 local HARBOR_ALERT_SHOW_POS = UDim2.fromScale(0.5, 0.168)
 local HARBOR_ALERT_HIDE_POS = UDim2.fromScale(0.5, 0.130)
 local TOAST_BASE_POS = UDim2.fromScale(0.5, 0.172)
 local TOAST_SHIFTED_POS = UDim2.fromScale(0.5, 0.252)
+local SMUGGLER_Y_SHIFT = 0.052
+
+local function getBannerShowPos(): UDim2
+	return UDim2.fromScale(0.5, 0.168 + (smugglerPillVisible and SMUGGLER_Y_SHIFT or 0))
+end
+
+local function getBannerHidePos(): UDim2
+	return UDim2.fromScale(0.5, 0.130 + (smugglerPillVisible and SMUGGLER_Y_SHIFT or 0))
+end
+
+local function getToastTargetPos(bannerShowing: boolean): UDim2
+	local baseY = bannerShowing and 0.252 or 0.172
+	return UDim2.fromScale(0.5, baseY + (smugglerPillVisible and SMUGGLER_Y_SHIFT or 0))
+end
 
 local harborAlertBanner = Instance.new("Frame")
 harborAlertBanner.Name = "HarborAlertBanner"
@@ -694,7 +787,12 @@ local function showHarborAlertBanner(payload: any)
 	local text = ""
 	local accent = C.CRIMSON
 	local sfxCue = "WindowBreach"
-	if kind == "BreachWindow" then
+	if kind == "OwnerRaidAlert" then
+		local rName = tostring(payload.RelicName or "Relic")
+		text = string.format("🚨 VAULT RAID! %s STOLE %s! HIT [1]/[F] TO INTERCEPT!", actor, rName)
+		accent = Color3.fromRGB(255, 42, 68)
+		sfxCue = "ImpactHit"
+	elseif kind == "BreachWindow" then
 		text = string.format("🚨 %s SHATTERED BASE #%d 2F WINDOW!", actor, baseIdx)
 		accent = Color3.fromRGB(255, 58, 78)
 		sfxCue = "WindowBreach"
@@ -711,7 +809,7 @@ local function showHarborAlertBanner(payload: any)
 	if (now - (lastHarborAlertBySig[sig] or 0)) < 3.5 then
 		return
 	end
-	if rarity ~= "Secret" and (now - lastHarborAlertAt) < 1.2 then
+	if kind ~= "OwnerRaidAlert" and rarity ~= "Secret" and (now - lastHarborAlertAt) < 1.2 then
 		return
 	end
 	lastHarborAlertBySig[sig] = now
@@ -724,14 +822,14 @@ local function showHarborAlertBanner(payload: any)
 	harborAlertLbl.TextColor3 = C.PURE_WHITE
 	harborAlertStroke.Color = accent
 	harborAlertBar.BackgroundColor3 = accent
-	harborAlertBanner.Position = HARBOR_ALERT_HIDE_POS
+	harborAlertBanner.Position = getBannerHidePos()
 	harborAlertBanner.Visible = true
-	toastStack.Position = TOAST_SHIFTED_POS
+	toastStack.Position = getToastTargetPos(true)
 
 	TweenService:Create(
 		harborAlertBanner,
 		TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
-		{Position = HARBOR_ALERT_SHOW_POS}
+		{Position = getBannerShowPos()}
 	):Play()
 	clientBus:Fire("PlaySFX", sfxCue)
 
@@ -741,13 +839,84 @@ local function showHarborAlertBanner(payload: any)
 		local outTween = TweenService:Create(
 			harborAlertBanner,
 			TweenInfo.new(0.20, Enum.EasingStyle.Quint, Enum.EasingDirection.In),
-			{Position = HARBOR_ALERT_HIDE_POS}
+			{Position = getBannerHidePos()}
 		)
 		outTween:Play()
 		task.wait(0.22)
 		if harborAlertToken == tok then
 			harborAlertBanner.Visible = false
-			toastStack.Position = TOAST_BASE_POS
+			toastStack.Position = getToastTargetPos(false)
+		end
+	end)
+end
+
+-- Lightweight Collection Index Unlock Toast (right side below BountyTagCard, click to open Index)
+local COLLECTION_TOAST_SHOW_POS = UDim2.fromScale(0.985, 0.175)
+local COLLECTION_TOAST_HIDE_POS = UDim2.fromScale(1.24, 0.175)
+
+local colToastBtn = Instance.new("TextButton")
+colToastBtn.Name = "CollectionUnlockToast"
+colToastBtn.AnchorPoint = Vector2.new(1, 0)
+colToastBtn.Size = UDim2.fromScale(0.24, 0.088)
+colToastBtn.Position = COLLECTION_TOAST_HIDE_POS
+colToastBtn.BackgroundColor3 = Color3.fromRGB(16, 20, 34)
+colToastBtn.BackgroundTransparency = 0.05
+colToastBtn.Text = ""
+colToastBtn.AutoButtonColor = true
+colToastBtn.Visible = false
+colToastBtn.ZIndex = 28
+colToastBtn.Parent = hudRoot
+local colToastConstraint = Instance.new("UISizeConstraint")
+colToastConstraint.MinSize = Vector2.new(210, 48)
+colToastConstraint.MaxSize = Vector2.new(310, 66)
+colToastConstraint.Parent = colToastBtn
+Instance.new("UICorner", colToastBtn).CornerRadius = UDim.new(0, 12)
+local colToastStroke = Instance.new("UIStroke")
+colToastStroke.Color = C.CYAN
+colToastStroke.Thickness = 2.4
+colToastStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+colToastStroke.Parent = colToastBtn
+local colToastHeader = UIKit.MakeLabel(colToastBtn, "INDEX UNLOCKED!", UDim2.fromScale(0.92, 0.30), UDim2.fromScale(0.04, 0.08), C.CYAN, {AlignLeft = true, ZIndex = 29, MinTextSize = 7, MaxTextSize = 13})
+local colToastTitle = UIKit.MakeLabel(colToastBtn, "", UDim2.fromScale(0.92, 0.34), UDim2.fromScale(0.04, 0.34), C.PURE_WHITE, {AlignLeft = true, ZIndex = 29, MinTextSize = 8, MaxTextSize = 16})
+local colToastSub = UIKit.MakeLabel(colToastBtn, "", UDim2.fromScale(0.92, 0.26), UDim2.fromScale(0.04, 0.68), C.EMERALD, {AlignLeft = true, Bold = false, ZIndex = 29, MinTextSize = 7, MaxTextSize = 13})
+
+colToastBtn.MouseButton1Click:Connect(function()
+	colToastBtn.Visible = false
+	if activePanelName ~= "Index" or not modalBackdrop.Visible then
+		openPanel("Index")
+	end
+end)
+
+local function showCollectionUnlockToast(info: any)
+	if typeof(info) ~= "table" then return end
+	local rCol = GameConfig.RarityColors[tostring(info.Rarity or "Common")] or C.CYAN
+	local msText = info.MilestoneLabel and (" · " .. tostring(info.MilestoneLabel)) or ""
+	colToastStroke.Color = rCol
+	colToastHeader.Text = string.format("★ INDEX UNLOCKED · %d%%", math.floor(tonumber(info.Percent) or 0))
+	colToastHeader.TextColor3 = info.MilestoneLabel and C.GOLD or rCol
+	colToastTitle.Text = string.format("%s [%s]", tostring(info.RelicName or "Relic"), tostring(info.VariantLabel or "Standard"))
+	colToastSub.Text = string.format("(%d/%d) +%.2fx Cash%s", math.floor(tonumber(info.UnlockedCount) or 0), math.floor(tonumber(info.TargetEntries) or 100), tonumber(info.IncomeBonus) or 0, msText)
+
+	collectionToastToken += 1
+	local tok = collectionToastToken
+	colToastBtn.Position = COLLECTION_TOAST_HIDE_POS
+	colToastBtn.Visible = true
+	TweenService:Create(
+		colToastBtn,
+		TweenInfo.new(0.20, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
+		{Position = COLLECTION_TOAST_SHOW_POS}
+	):Play()
+
+	task.delay(3.4, function()
+		if collectionToastToken ~= tok then return end
+		TweenService:Create(
+			colToastBtn,
+			TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.In),
+			{Position = COLLECTION_TOAST_HIDE_POS}
+		):Play()
+		task.wait(0.20)
+		if collectionToastToken == tok then
+			colToastBtn.Visible = false
 		end
 	end)
 end
@@ -755,6 +924,8 @@ end
 VFXEvent.OnClientEvent:Connect(function(kind: string, arg1: any)
 	if kind == "HarborAlertBanner" and typeof(arg1) == "table" then
 		showHarborAlertBanner(arg1)
+	elseif kind == "CollectionUnlock" and typeof(arg1) == "table" then
+		showCollectionUnlockToast(arg1)
 	end
 end)
 
@@ -882,6 +1053,10 @@ local function refreshHUD()
 	end
 
 	fuelFrame.Visible = ((state.Upgrades and state.Upgrades.Jetpack) or 0) >= 1
+	if indexNavBtn then
+		local pct = math.floor(tonumber(state.CollectionPercent) or 0)
+		indexNavBtn.Text = (pct > 0) and string.format("INDEX · %d%%", pct) or "INDEX"
+	end
 	renderActiveModal()
 end
 
@@ -907,6 +1082,12 @@ end)
 GlobalEventSync.OnClientEvent:Connect(function(ev: any)
 	if typeof(ev) ~= "table" then return end
 	eventState = ev
+	if typeof(ev.Smuggler) == "table" then
+		smugglerState = ev.Smuggler
+	end
+	if activePanelName == "BlackMarket" and modalBackdrop.Visible then
+		renderActiveModal()
+	end
 end)
 
 DayNightSync.OnClientEvent:Connect(function(dn: any)
@@ -1032,25 +1213,38 @@ RunService.RenderStepped:Connect(function()
 
 	local inWave = (tsunamiState ~= nil and (tsunamiState.Phase == "Telegraph" or tsunamiState.Phase == "Active"))
 	local nearDome = (root ~= nil and TsunamiConfig.FindNearestDomeWithin(root.Position, TsunamiConfig.Shove.UseRadius) ~= nil)
+	local thiefDist = (root ~= nil and not isCarryingStolen) and findNearestStolenThiefDist(root.Position) or math.huge
+	local nearThief = (not isCarryingStolen) and (thiefDist <= 24)
 	local shoveCdRem = math.max(0, shoveCooldownUntil - now)
-	local showShove = inWave and (nearDome or shoveCdRem > 0.05)
+	local showShove = (not isCarryingStolen) and ((inWave and (nearDome or shoveCdRem > 0.05)) or nearThief)
 	shoveBtn.Visible = showShove
 	if showShove then
 		if shoveCdRem > 0.05 then
 			shoveBtn.BackgroundColor3 = C.CARD_BG
 			if shoveStroke then shoveStroke.Color = C.GOLD end
+			shoveTitleLbl.Text = nearThief and "INTERCEPT" or "SHOVE"
 			shoveTitleLbl.TextColor3 = Color3.fromRGB(190, 200, 220)
 			shoveSubLbl.Text = string.format("CD %.1fs", shoveCdRem)
 			shoveSubLbl.TextColor3 = C.GOLD
+		elseif nearThief and not nearDome then
+			local inHitRange = thiefDist <= 11.0
+			shoveBtn.BackgroundColor3 = inHitRange and Color3.fromRGB(72, 18, 28) or Color3.fromRGB(36, 20, 32)
+			if shoveStroke then shoveStroke.Color = inHitRange and C.GOLD or C.CRIMSON end
+			shoveTitleLbl.Text = "INTERCEPT"
+			shoveTitleLbl.TextColor3 = C.PURE_WHITE
+			shoveSubLbl.Text = inHitRange and "HIT!" or "CLOSE IN"
+			shoveSubLbl.TextColor3 = inHitRange and C.GOLD or C.CRIMSON
 		elseif nearDome then
 			shoveBtn.BackgroundColor3 = Color3.fromRGB(12, 48, 64)
 			if shoveStroke then shoveStroke.Color = C.CYAN end
+			shoveTitleLbl.Text = "SHOVE"
 			shoveTitleLbl.TextColor3 = C.PURE_WHITE
 			shoveSubLbl.Text = "READY"
 			shoveSubLbl.TextColor3 = C.EMERALD
 		else
 			shoveBtn.BackgroundColor3 = C.DARK_BG
 			if shoveStroke then shoveStroke.Color = Color3.fromRGB(90, 108, 130) end
+			shoveTitleLbl.Text = "SHOVE"
 			shoveTitleLbl.TextColor3 = Color3.fromRGB(150, 165, 185)
 			shoveSubLbl.Text = "EDGE"
 			shoveSubLbl.TextColor3 = Color3.fromRGB(150, 165, 185)
@@ -1061,6 +1255,39 @@ RunService.RenderStepped:Connect(function()
 		lastTsunamiHudUpdate = now
 		local st = tsunamiState
 		local sNow = workspace:GetServerTimeNow()
+
+		-- 6-minute Smuggler Overload countdown bar (0 lights / 0 particles)
+		local nextSmugglerVisible = false
+		if smugglerState then
+			if smugglerState.Phase == "Warning" then
+				local rem = math.max(0, (tonumber(smugglerState.NextStartAt) or sNow) - sNow)
+				local flash = (math.floor(now * 6) % 2) == 0
+				nextSmugglerVisible = true
+				smugglerStroke.Color = flash and C.GOLD or C.CRIMSON
+				smugglerLbl.TextColor3 = flash and C.GOLD or C.PURE_WHITE
+				smugglerLbl.Text = string.format("⚡ SMUGGLER BARGE IN %ds · %.1fx CASH + GUARANTEED LOOT", math.ceil(rem), tonumber(smugglerState.IncomeMult) or 2.0)
+				smugglerProgressFill.Size = UDim2.fromScale(1, 1)
+				smugglerProgressFill.BackgroundColor3 = flash and C.GOLD or C.CRIMSON
+			elseif smugglerState.Phase == "Active" then
+				local rem = math.max(0, (tonumber(smugglerState.EndsAt) or sNow) - sNow)
+				local dur = math.max(1, tonumber(smugglerState.DurationSeconds) or 90)
+				nextSmugglerVisible = true
+				smugglerStroke.Color = C.GOLD
+				smugglerLbl.TextColor3 = C.GOLD
+				smugglerLbl.Text = string.format("★ SMUGGLER OVERLOAD %s · %.1fx CASH · %.1fx SELL · HIGH LOOT", FormatUtil.Time(rem), tonumber(smugglerState.IncomeMult) or 2.0, tonumber(smugglerState.MarketMult) or 1.5)
+				smugglerProgressFill.Size = UDim2.fromScale(math.clamp(rem / dur, 0, 1), 1)
+				smugglerProgressFill.BackgroundColor3 = C.GOLD
+			end
+		end
+		if nextSmugglerVisible ~= smugglerPillVisible then
+			smugglerPillVisible = nextSmugglerVisible
+			smugglerPill.Visible = smugglerPillVisible
+			if harborAlertBanner.Visible then
+				harborAlertBanner.Position = getBannerShowPos()
+			end
+			toastStack.Position = getToastTargetPos(harborAlertBanner.Visible)
+		end
+
 		if st then
 			local displayTierId = (st.Phase == "Idle") and (st.NextWaveType or "Aqua") or (st.WaveType or "Aqua")
 			local tier = TsunamiConfig.Tiers[displayTierId] or TsunamiConfig.Tiers.Aqua
@@ -1098,6 +1325,9 @@ RunService.RenderStepped:Connect(function()
 						boostTag = " | 2x LUCK"
 					elseif (eventState.GoldBoostEndsAt or 0) > sNow then
 						boostTag = " | OVERDRIVE BOOST!"
+					end
+					if smugglerState and smugglerState.Phase == "Idle" and (tonumber(smugglerState.NextStartAt) or 0) > sNow then
+						boostTag ..= " | BARGE " .. FormatUtil.Time(smugglerState.NextStartAt - sNow)
 					end
 					tsunamiSubLbl.Text = string.format("%d stud/s  |  %s%s", tier.Speed, nextCapLabel, boostTag)
 				end

@@ -51,13 +51,30 @@ GameConfig.RebirthTiers = {
 	{Level = 6, CostCoins = 200000000, RequiredRarity = "Secret", IncomeMult = 10.0, ShieldBonus = 30, FloorUnlock = 3, Title = "Neon Singularity", TitleColor = Color3.fromRGB(0, 255, 230)},
 }
 
--- Index Collection Permanent Milestones (GDD Section 3.2)
-GameConfig.IndexMilestones = {
-	{Count = 5, IncomeBonus = 0.05, LuckBonus = 0.10, Label = "Novice Collector"},
-	{Count = 10, IncomeBonus = 0.12, LuckBonus = 0.20, Label = "Neon Curator"},
-	{Count = 25, IncomeBonus = 0.22, LuckBonus = 0.35, Label = "Vault Archivist"},
-	{Count = 50, IncomeBonus = 0.35, LuckBonus = 0.55, Label = "Abyss Historian"},
-	{Count = 100, IncomeBonus = 0.50, LuckBonus = 0.85, Label = "Grand Master Indexer"},
+-- Index Collection Permanent Milestones (GDD Section 3.2: 25%/50%/75%/100%, max cumulative +0.50x income)
+GameConfig.CollectionIndex = {
+	TargetEntries = 100, -- 100 unique (Relic + Mutation) combos = 100% Master Collection
+	MaxIncomeBonus = 0.50,
+	Milestones = {
+		{Id = "M25", Percent = 25, Count = 25, IncomeDelta = 0.10, IncomeBonus = 0.10, LuckBonus = 0.10, Label = "Street Cataloger"},
+		{Id = "M50", Percent = 50, Count = 50, IncomeDelta = 0.10, IncomeBonus = 0.20, LuckBonus = 0.25, Label = "Neon Archivist"},
+		{Id = "M75", Percent = 75, Count = 75, IncomeDelta = 0.15, IncomeBonus = 0.35, LuckBonus = 0.45, Label = "Abyss Curator"},
+		{Id = "M100", Percent = 100, Count = 100, IncomeDelta = 0.15, IncomeBonus = 0.50, LuckBonus = 0.75, Label = "Black Market Sovereign"},
+	},
+}
+GameConfig.IndexMilestones = GameConfig.CollectionIndex.Milestones
+
+-- Every 6 minutes: 90s Smuggler Overload / Harbor Barge Event (15s pre-warning, guaranteed high-rarity drops + income/sell boost)
+GameConfig.SmugglerEvent = {
+	IntervalSeconds = 360,
+	WarningSeconds = 15,
+	DurationSeconds = 90,
+	IncomeMultiplier = 2.0,
+	MarketSellMultiplier = 1.5,
+	LuckMultiplier = 2.0,
+	DropCount = 3,
+	DropZones = {"Zone1", "Zone2", "Zone3"},
+	EventName = "SMUGGLER OVERLOAD",
 }
 
 -- Abyss Fusion Forge Rules (3-to-1 Synthesis)

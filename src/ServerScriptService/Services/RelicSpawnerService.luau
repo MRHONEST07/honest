@@ -26,6 +26,7 @@ sharedRayParams.FilterType = Enum.RaycastFilterType.Exclude
 local serverLuckMultiplier = 1.0
 local serverLuckUntil = 0
 local meteorBoostUntil = 0
+local smugglerBoostUntil = 0
 local starterRestockTokens: {[number]: number} = {}
 
 local function ensureFolders()
@@ -69,6 +70,25 @@ end
 
 function RelicSpawnerService.GetMeteorBoostEndsAt(): number
 	return meteorBoostUntil
+end
+
+function RelicSpawnerService.SetSmugglerBoost(enabled: boolean, durationSec: number?)
+	if enabled then
+		smugglerBoostUntil = workspace:GetServerTimeNow() + (durationSec or GameConfig.SmugglerEvent.DurationSeconds)
+	else
+		smugglerBoostUntil = 0
+	end
+end
+
+function RelicSpawnerService.IsSmugglerBoostActive(): boolean
+	return workspace:GetServerTimeNow() < smugglerBoostUntil
+end
+
+function RelicSpawnerService.GetSmugglerLuckMultiplier(): number
+	if RelicSpawnerService.IsSmugglerBoostActive() then
+		return GameConfig.SmugglerEvent.LuckMultiplier
+	end
+	return 1.0
 end
 
 local function pickWeightedRarity(zone: string, luck: number): string
@@ -264,33 +284,36 @@ local function attachTemporaryCrater(model: Model, groundPos: Vector3)
 	end
 end
 
-local function attachPickupBillboardAndPrompt(model: Model, def: RelicConfig.RelicDef, mutations: {string}, isStarter: boolean, isRustShell: boolean, isMeteorDrop: boolean?)
+local function attachPickupBillboardAndPrompt(model: Model, def: RelicConfig.RelicDef, mutations: {string}, isStarter: boolean, isRustShell: boolean, isMeteorDrop: boolean?, isSmugglerDrop: boolean?)
 	local primary = model.PrimaryPart :: BasePart
-	local rarityColor = isMeteorDrop and Color3.fromRGB(255, 92, 224) or (GameConfig.RarityColors[def.Rarity] or Color3.fromRGB(0, 235, 255))
+	local rarityColor = isSmugglerDrop and Color3.fromRGB(255, 208, 64)
+		or (isMeteorDrop and Color3.fromRGB(255, 92, 224) or (GameConfig.RarityColors[def.Rarity] or Color3.fromRGB(0, 235, 255)))
 
 	local bb = Instance.new("BillboardGui")
 	bb.Name = "RelicLabel"
-	bb.Size = isMeteorDrop and UDim2.new(10.5, 0, 3.2, 0) or UDim2.new(8.5, 0, 2.8, 0)
-	bb.StudsOffset = Vector3.new(0, isMeteorDrop and 4.4 or 3.6, 0)
-	bb.MaxDistance = isMeteorDrop and 200 or (isStarter and 115 or 85)
+	bb.Size = (isMeteorDrop or isSmugglerDrop) and UDim2.new(10.5, 0, 3.2, 0) or UDim2.new(8.5, 0, 2.8, 0)
+	bb.StudsOffset = Vector3.new(0, (isMeteorDrop or isSmugglerDrop) and 4.4 or 3.6, 0)
+	bb.MaxDistance = isSmugglerDrop and 220 or (isMeteorDrop and 200 or (isStarter and 115 or 85))
 	bb.Parent = primary
 
 	local bg = Instance.new("Frame")
 	bg.Size = UDim2.fromScale(1, 1)
-	bg.BackgroundColor3 = isMeteorDrop and Color3.fromRGB(32, 12, 46) or Color3.fromRGB(10, 14, 28)
-	bg.BackgroundTransparency = isMeteorDrop and 0.14 or 0.25
+	bg.BackgroundColor3 = isSmugglerDrop and Color3.fromRGB(16, 18, 30) or (isMeteorDrop and Color3.fromRGB(32, 12, 46) or Color3.fromRGB(10, 14, 28))
+	bg.BackgroundTransparency = (isMeteorDrop or isSmugglerDrop) and 0.14 or 0.25
 	bg.Parent = bb
 	Instance.new("UICorner", bg).CornerRadius = UDim.new(0.22, 0)
 	local st = Instance.new("UIStroke", bg)
-	st.Color = isMeteorDrop and Color3.fromRGB(255, 212, 72) or rarityColor
-	st.Thickness = isMeteorDrop and 2.8 or 2.2
+	st.Color = (isMeteorDrop or isSmugglerDrop) and Color3.fromRGB(255, 212, 72) or rarityColor
+	st.Thickness = (isMeteorDrop or isSmugglerDrop) and 2.8 or 2.2
 
 	local t1 = Instance.new("TextLabel")
 	t1.Size = UDim2.fromScale(0.96, 0.54)
 	t1.Position = UDim2.fromScale(0.02, 0.04)
 	t1.BackgroundTransparency = 1
 	t1.Font = Enum.Font.GothamBlack
-	if isMeteorDrop then
+	if isSmugglerDrop then
+		t1.Text = "★ SMUGGLER CARGO: " .. def.Name:upper() .. " [" .. def.Rarity:upper() .. "]"
+	elseif isMeteorDrop then
 		t1.Text = "★ OVERDRIVE DROP: " .. def.Name:upper() .. " [" .. def.Rarity:upper() .. "]"
 	elseif isStarter then
 		t1.Text = "STARTER: " .. def.Name:upper()
@@ -307,7 +330,9 @@ local function attachPickupBillboardAndPrompt(model: Model, def: RelicConfig.Rel
 	t2.BackgroundTransparency = 1
 	t2.Font = Enum.Font.GothamBold
 	local mutText = FormatUtil.FormatMutations(mutations)
-	if isMeteorDrop then
+	if isSmugglerDrop then
+		t2.Text = "GUARANTEED " .. def.Rarity:upper() .. " " .. mutText .. " · GRAB NOW!"
+	elseif isMeteorDrop then
 		t2.Text = "LIMITED EVENT DROP! GRAB & SCAN NOW!"
 	elseif isStarter then
 		t2.Text = "GRAB & CARRY TO BASE (+$15/s)"
@@ -316,16 +341,16 @@ local function attachPickupBillboardAndPrompt(model: Model, def: RelicConfig.Rel
 	else
 		t2.Text = string.format("%s %s", def.Rarity, mutText)
 	end
-	t2.TextColor3 = isMeteorDrop and Color3.fromRGB(255, 224, 96) or Color3.fromRGB(238, 245, 255)
+	t2.TextColor3 = (isMeteorDrop or isSmugglerDrop) and Color3.fromRGB(255, 224, 96) or Color3.fromRGB(238, 245, 255)
 	t2.TextScaled = true
 	t2.Parent = bg
 
 	local prompt = Instance.new("ProximityPrompt")
 	prompt.Name = "GrabRelicPrompt"
-	prompt.ActionText = isMeteorDrop and "Grab Contraband" or "Steal / Grab"
+	prompt.ActionText = isSmugglerDrop and "Grab Smuggler Cargo" or (isMeteorDrop and "Grab Contraband" or "Steal / Grab")
 	prompt.ObjectText = def.Name .. " (" .. def.Rarity .. ")"
 	prompt.HoldDuration = 0
-	prompt.MaxActivationDistance = isMeteorDrop and 14 or 12
+	prompt.MaxActivationDistance = (isMeteorDrop or isSmugglerDrop) and 14 or 12
 	prompt.RequiresLineOfSight = false
 	prompt.Parent = primary
 end
@@ -340,6 +365,7 @@ function RelicSpawnerService.SpawnWorldRelic(zone: string, pos: Vector3, opts: {
 	InsurancePaid: boolean?,
 	IsDropped: boolean?,
 	IsMeteorDrop: boolean?,
+	IsSmugglerDrop: boolean?,
 	BountyAwarded: boolean?,
 }?): Model
 	local o = opts or {}
@@ -359,10 +385,11 @@ function RelicSpawnerService.SpawnWorldRelic(zone: string, pos: Vector3, opts: {
 
 	local isRust = not o.AlreadyHatched
 	local isMeteorDrop = o.IsMeteorDrop == true
-	local model = RelicSpawnerService.BuildRelicVisual(def.Id, muts, isRust, not isMeteorDrop)
-	model.Name = (isMeteorDrop and "MeteorRelic_" or "WorldRelic_") .. HttpService:GenerateGUID(false):sub(1, 8)
+	local isSmugglerDrop = o.IsSmugglerDrop == true
+	local model = RelicSpawnerService.BuildRelicVisual(def.Id, muts, isRust, not isMeteorDrop and not isSmugglerDrop)
+	model.Name = (isSmugglerDrop and "SmugglerRelic_" or (isMeteorDrop and "MeteorRelic_" or "WorldRelic_")) .. HttpService:GenerateGUID(false):sub(1, 8)
 	model:PivotTo(
-		CFrame.new(pos + Vector3.new(0, isMeteorDrop and 2.5 or 2.2, 0))
+		CFrame.new(pos + Vector3.new(0, (isMeteorDrop or isSmugglerDrop) and 2.5 or 2.2, 0))
 			* CFrame.Angles(0, spawnRng:NextNumber(0, math.pi * 2), 0)
 	)
 
@@ -376,12 +403,46 @@ function RelicSpawnerService.SpawnWorldRelic(zone: string, pos: Vector3, opts: {
 	model:SetAttribute("InsurancePaid", o.InsurancePaid == true)
 	model:SetAttribute("Dropped", o.IsDropped == true)
 	model:SetAttribute("IsMeteorDrop", isMeteorDrop)
+	model:SetAttribute("IsSmugglerDrop", isSmugglerDrop)
 	model:SetAttribute("BountyAwarded", o.BountyAwarded == true)
 	if o.StarterPadIndex then
 		model:SetAttribute("StarterPadIndex", o.StarterPadIndex)
 	end
 
-	if isMeteorDrop then
+	if isSmugglerDrop then
+		-- Lightweight Galaxy A06 safe beacon (0 Lights, 0 extra ParticleEmitters, SmoothPlastic beam + thin ground disc)
+		local primary = model.PrimaryPart :: BasePart
+		local rarityColor = GameConfig.RarityColors[def.Rarity] or Color3.fromRGB(255, 208, 64)
+		local beam = Instance.new("Part")
+		beam.Name = "RarityBeaconBeam"
+		beam.Shape = Enum.PartType.Cylinder
+		beam.Size = Vector3.new(180, 2.2, 2.2)
+		beam.CFrame = primary.CFrame * CFrame.new(0, 90, 0) * CFrame.Angles(0, 0, math.rad(90))
+		beam.Color = rarityColor
+		beam.Material = Enum.Material.SmoothPlastic
+		beam.Transparency = 0.68
+		beam.Anchored = true
+		beam.CanCollide = false
+		beam.CanTouch = false
+		beam.CanQuery = false
+		beam.CastShadow = false
+		beam.Parent = model
+
+		local marker = Instance.new("Part")
+		marker.Name = "SmugglerGroundDisc"
+		marker.Shape = Enum.PartType.Cylinder
+		marker.Size = Vector3.new(0.25, 10, 10)
+		marker.CFrame = CFrame.new(pos.X, pos.Y + 0.14, pos.Z) * CFrame.Angles(0, 0, math.rad(90))
+		marker.Color = Color3.fromRGB(255, 208, 64)
+		marker.Material = Enum.Material.Neon
+		marker.Transparency = 0.35
+		marker.Anchored = true
+		marker.CanCollide = false
+		marker.CanTouch = false
+		marker.CanQuery = false
+		marker.CastShadow = false
+		marker.Parent = model
+	elseif isMeteorDrop then
 		local primary = model.PrimaryPart :: BasePart
 		local beam = Instance.new("Part")
 		beam.Name = "RarityBeaconBeam"
@@ -399,7 +460,7 @@ function RelicSpawnerService.SpawnWorldRelic(zone: string, pos: Vector3, opts: {
 		attachTemporaryCrater(model, pos)
 	end
 
-	attachPickupBillboardAndPrompt(model, def, muts, o.IsStarter == true, isRust, isMeteorDrop)
+	attachPickupBillboardAndPrompt(model, def, muts, o.IsStarter == true, isRust, isMeteorDrop, isSmugglerDrop)
 	model.Parent = runtimeRelics
 
 	if o.DespawnSeconds and o.DespawnSeconds > 0 then
@@ -618,6 +679,53 @@ function RelicSpawnerService.SpawnMeteorDrops(onStrike: ((Vector3) -> ())?): (nu
 	return #targetZones, labels
 end
 
+function RelicSpawnerService.ClearSmugglerDrops()
+	ensureFolders()
+	if not runtimeRelics then return end
+	for _, child in runtimeRelics:GetChildren() do
+		if child:GetAttribute("IsSmugglerDrop") == true then
+			child:Destroy()
+		end
+	end
+end
+
+function RelicSpawnerService.SpawnSmugglerCargoDrops(durationSec: number?): {string}
+	ensureFolders()
+	local dur = durationSec or GameConfig.SmugglerEvent.DurationSeconds
+	local zones = GameConfig.SmugglerEvent.DropZones
+	local manifest: {string} = {}
+	local lowMutPool = {"Neon", "Giant", "DarkMatter"}
+	local highMutPool = {"DarkMatter", "Glitch", "Cosmic"}
+
+	for idx, z in zones do
+		local pos = randomPointForZone(z, false)
+		local rarity: string
+		local guaranteedMut: string
+		if idx == 1 then
+			rarity = "Legendary"
+			guaranteedMut = lowMutPool[spawnRng:NextInteger(1, #lowMutPool)]
+		elseif idx == 2 then
+			rarity = "Mythic"
+			guaranteedMut = highMutPool[spawnRng:NextInteger(1, #highMutPool)]
+		else
+			rarity = (spawnRng:NextNumber() < 0.30) and "Secret" or "Mythic"
+			guaranteedMut = highMutPool[spawnRng:NextInteger(1, #highMutPool)]
+		end
+
+		local pool = RelicConfig.ByRarity[rarity] or RelicConfig.ByRarity.Legendary
+		local def = pool[spawnRng:NextInteger(1, #pool)]
+		RelicSpawnerService.SpawnWorldRelic(z, pos, {
+			ForcedDef = def,
+			ForcedMutations = {guaranteedMut},
+			AlreadyHatched = false,
+			DespawnSeconds = dur,
+			IsSmugglerDrop = true,
+		})
+		table.insert(manifest, string.format("%s [%s] · %s", def.Name, rarity:upper(), ZONE_DISPLAY_LABELS[z] or z))
+	end
+	return manifest
+end
+
 local STARTER_POOL = {"r_cyber_egg", "r_sky_bunny", "r_gold_duck", "r_aqua_sword", "r_mint_ufo", "r_rift_spark"}
 type StarterAnchor = {Index: number, Pos: Vector3}
 local starterAnchors: {StarterAnchor} = {}
@@ -759,11 +867,12 @@ function RelicSpawnerService.DealZoneSegment(segIndex: number, waveType: string,
 	local seg = TsunamiConfig.Segments[segIndex]
 	if not seg then return 0 end
 
-	-- 1. Sweep uncollected non-dropped, non-starter relics belonging to this segment
+	-- 1. Sweep uncollected non-dropped, non-starter, non-smuggler relics belonging to this segment
 	for _, child in runtimeRelics:GetChildren() do
 		if child:GetAttribute("SegmentIndex") == segIndex
 			and child:GetAttribute("IsStarter") ~= true
 			and child:GetAttribute("Dropped") ~= true
+			and child:GetAttribute("IsSmugglerDrop") ~= true
 		then
 			child:Destroy()
 		end
@@ -833,9 +942,9 @@ end
 
 function RelicSpawnerService.RestockAllZonesForNewDay(): number
 	table.clear(starterRestockTokens)
-	-- Clear uncollected spawns while preserving player-dropped relics still in their rescue window!
+	-- Clear uncollected spawns while preserving player-dropped & active smuggler relics!
 	for _, child in runtimeRelics:GetChildren() do
-		if child:GetAttribute("Dropped") ~= true then
+		if child:GetAttribute("Dropped") ~= true and child:GetAttribute("IsSmugglerDrop") ~= true then
 			child:Destroy()
 		end
 	end

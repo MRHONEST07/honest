@@ -238,6 +238,11 @@ actionRe.OnServerEvent:Connect(function(player: Player, action: any, payload: an
 			WorldCycleService.SetNight(not WorldCycleService.IsNight())
 		end
 		return
+	elseif action == "ProtoTriggerSmuggler" then
+		if RunService:IsStudio() then
+			WorldCycleService.ForceTriggerSmugglerEvent(isFiniteNumber(payload) and payload or 5)
+		end
+		return
 	end
 	local fn = actionHandlers[action]
 	if not fn then return end

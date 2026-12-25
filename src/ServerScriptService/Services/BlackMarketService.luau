@@ -13,6 +13,7 @@ local FormatUtil = require(RS.Shared.FormatUtil)
 
 local DataProfileService = require(script.Parent.DataProfileService)
 local BountyService = require(script.Parent.BountyService)
+local WorldCycleService = require(script.Parent.WorldCycleService)
 local Analytics = require(SSS:WaitForChild("Analytics"))
 
 export type HotEntry = {
@@ -84,7 +85,8 @@ function BlackMarketService.GetSellPrice(item: DataProfileService.RelicItem): (n
 			end
 		end
 	end
-	return math.floor(baseVal * bestHot + 0.5), bestHot
+	local smugglerMult = WorldCycleService.GetSmugglerMarketMultiplier()
+	return math.floor(baseVal * bestHot * smugglerMult + 0.5), bestHot * smugglerMult
 end
 
 function BlackMarketService.UpdateWorldBoards()
@@ -118,6 +120,7 @@ function BlackMarketService.GetSnapshot()
 		HotList = hotList,
 		RefreshAt = hotListRefreshAt,
 		RefreshRemaining = math.max(0, hotListRefreshAt - os.time()),
+		SmugglerSellMult = WorldCycleService.GetSmugglerMarketMultiplier(),
 	}
 end
 

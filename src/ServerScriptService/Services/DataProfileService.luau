@@ -10,6 +10,8 @@ local SSS = game:GetService("ServerScriptService")
 
 local FormatUtil = require(RS.Shared.FormatUtil)
 local GameConfig = require(RS.Config.GameConfig)
+local MutationConfig = require(RS.Config.MutationConfig)
+local RelicConfig = require(RS.Config.RelicConfig)
 local UpgradeConfig = require(RS.Config.UpgradeConfig)
 local Analytics = require(SSS:WaitForChild("Analytics"))
 
@@ -37,6 +39,8 @@ export type PlayerProfile = {
 	Inventory: {RelicItem},
 	Index: {[string]: boolean},
 	IndexCount: number,
+	UnlockedRelics: {[string]: boolean},
+	CollectionMilestones: {[string]: boolean},
 	OwnedPasses: {[string]: boolean},
 	LuckBoostUntil: number,
 	DailyStreak: number,
@@ -125,6 +129,8 @@ local function createDefaultProfile(): PlayerProfile
 		Inventory = {},
 		Index = {},
 		IndexCount = 0,
+		UnlockedRelics = {},
+		CollectionMilestones = {},
 		OwnedPasses = {},
 		LuckBoostUntil = 0,
 		DailyStreak = 0,
@@ -169,13 +175,90 @@ local function reconcileProfile(raw: any): PlayerProfile
 	if typeof(raw.Pedestals) ~= "table" then raw.Pedestals = {} end
 	if typeof(raw.Inventory) ~= "table" then raw.Inventory = {} end
 	if typeof(raw.Index) ~= "table" then raw.Index = {} end
+	if typeof(raw.UnlockedRelics) ~= "table" then raw.UnlockedRelics = {} end
+	if typeof(raw.CollectionMilestones) ~= "table" then raw.CollectionMilestones = {} end
 	if typeof(raw.OwnedPasses) ~= "table" then raw.OwnedPasses = {} end
 	if typeof(raw.ClaimedWheelMilestones) ~= "table" then raw.ClaimedWheelMilestones = {} end
 	if typeof(raw.Receipts) ~= "table" then raw.Receipts = {} end
 	if typeof(raw.ReceiptOrder) ~= "table" then raw.ReceiptOrder = {} end
+
+	-- Backward-compatible migration: legacy Index -> permanent UnlockedRelics (combo keys)
+	local speciesHasVariant: {[string]: boolean} = {}
+	for comboKey, unlocked in raw.UnlockedRelics do
+		if unlocked == true and typeof(comboKey) == "string" then
+			local rId = FormatUtil.ParseRelicComboKey(comboKey)
+			if RelicConfig.ById[rId] then
+				speciesHasVariant[rId] = true
+			end
+		end
+	end
+
+	-- Pass 1: migrate legacy "<relicId>_<mutId>" entries
+	for k, v in raw.Index do
+		if v == true and typeof(k) == "string" and not RelicConfig.ById[k] then
+			for mutId in MutationConfig.Mutations do
+				local suffix = "_" .. mutId
+				if #k > #suffix and string.sub(k, -#suffix) == suffix then
+					local baseId = string.sub(k, 1, #k - #suffix)
+					if RelicConfig.ById[baseId] then
+						raw.UnlockedRelics[baseId .. "|" .. mutId] = true
+						speciesHasVariant[baseId] = true
+					end
+					break
+				end
+			end
+		end
+	end
+
+	-- Pass 2: migrate plain "<relicId>" entries only when no variant combo exists yet
+	for k, v in raw.Index do
+		if v == true and typeof(k) == "string" and RelicConfig.ById[k] and not speciesHasVariant[k] then
+			raw.UnlockedRelics[k .. "|Standard"] = true
+			speciesHasVariant[k] = true
+		end
+	end
+
+	-- Backfill any relics currently placed on pedestals or held in inventory
+	for _, pData in raw.Pedestals do
+		if typeof(pData) == "table" and typeof(pData.Item) == "table" and typeof(pData.Item.RelicId) == "string" then
+			if RelicConfig.ById[pData.Item.RelicId] then
+				local ck = FormatUtil.MakeRelicComboKey(pData.Item.RelicId, typeof(pData.Item.Mutations) == "table" and pData.Item.Mutations or nil)
+				raw.UnlockedRelics[ck] = true
+			end
+		end
+	end
+	for _, item in raw.Inventory do
+		if typeof(item) == "table" and typeof(item.RelicId) == "string" and RelicConfig.ById[item.RelicId] then
+			local ck = FormatUtil.MakeRelicComboKey(item.RelicId, typeof(item.Mutations) == "table" and item.Mutations or nil)
+			raw.UnlockedRelics[ck] = true
+		end
+	end
+
+	-- Rebuild legacy Index mirror from permanent UnlockedRelics & compute IndexCount
 	local cnt = 0
-	for _ in raw.Index do cnt += 1 end
+	for comboKey, unlocked in raw.UnlockedRelics do
+		if unlocked == true and typeof(comboKey) == "string" then
+			cnt += 1
+			local rId, variant = FormatUtil.ParseRelicComboKey(comboKey)
+			raw.Index[rId] = true
+			if variant ~= "Standard" then
+				for mut in string.gmatch(variant, "[^+]+") do
+					if MutationConfig.Mutations[mut] then
+						raw.Index[rId .. "_" .. mut] = true
+					end
+				end
+			end
+		end
+	end
 	raw.IndexCount = cnt
+
+	-- Permanently grant any milestone already reached (never clear existing true flags)
+	local colProg = FormatUtil.GetCollectionProgress(raw.UnlockedRelics, raw.CollectionMilestones)
+	for _, ms in GameConfig.CollectionIndex.Milestones do
+		if colProg.Percent >= ms.Percent then
+			raw.CollectionMilestones[ms.Id] = true
+		end
+	end
 	return raw :: PlayerProfile
 end
 
@@ -256,6 +339,7 @@ function DataProfileService.SyncClient(player: Player)
 	local re = RS.Remotes:FindFirstChild("StateSync") :: RemoteEvent?
 	if re then
 		local now = os.time()
+		local colProg = FormatUtil.GetCollectionProgress(prof.UnlockedRelics, prof.CollectionMilestones)
 		re:FireClient(player, {
 			Coins = prof.Coins,
 			TotalEarned = prof.TotalEarned,
@@ -269,6 +353,11 @@ function DataProfileService.SyncClient(player: Player)
 			Inventory = prof.Inventory,
 			Index = prof.Index,
 			IndexCount = prof.IndexCount,
+			UnlockedRelics = prof.UnlockedRelics,
+			CollectionMilestones = prof.CollectionMilestones,
+			CollectionPercent = colProg.Percent,
+			CollectionIncomeBonus = colProg.IncomeBonus,
+			CollectionSpeciesCount = colProg.UnlockedSpecies,
 			OwnedPasses = prof.OwnedPasses,
 			LuckBoostRemaining = math.max(0, prof.LuckBoostUntil - now),
 			DailyStreak = prof.DailyStreak,

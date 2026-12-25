@@ -9,6 +9,7 @@ local RS = game:GetService("ReplicatedStorage")
 
 local GameConfig = require(RS.Config.GameConfig)
 local TsunamiConfig = require(RS.Config.TsunamiConfig)
+local FormatUtil = require(RS.Shared.FormatUtil)
 local DataProfileService = require(script.Parent.DataProfileService)
 local RelicSpawnerService = require(script.Parent.RelicSpawnerService)
 
@@ -16,10 +17,20 @@ local WorldCycleService = {}
 
 local DAY_DURATION = GameConfig.DayDuration or 180
 local NIGHT_DURATION = GameConfig.NightDuration or 90
+local SMUGGLER_INTERVAL = GameConfig.SmugglerEvent.IntervalSeconds
+local SMUGGLER_WARNING = GameConfig.SmugglerEvent.WarningSeconds
+local SMUGGLER_DURATION = GameConfig.SmugglerEvent.DurationSeconds
 
 local isNight = false
 local dayNumber = 1
 local phaseEndsAt = 0
+
+-- 6-minute Smuggler Overload / Harbor Barge periodic event state
+local smugglerCycleId = 0
+local smugglerPhase = "Idle" -- "Idle" | "Warning" | "Active"
+local smugglerNextStartAt = 0
+local smugglerEndsAt = 0
+local smugglerManifest: {string} = {}
 
 -- v2.0 Tsunami-Dealer Director state (pure-math wave schedule; no server 3D wave)
 local waveId = 0
@@ -202,10 +213,63 @@ function WorldCycleService.GetDayNightState()
 	}
 end
 
+function WorldCycleService.IsSmugglerOverloadActive(): boolean
+	return smugglerPhase == "Active" and workspace:GetServerTimeNow() < smugglerEndsAt
+end
+
+function WorldCycleService.GetSmugglerIncomeMultiplier(): number
+	if WorldCycleService.IsSmugglerOverloadActive() then
+		return GameConfig.SmugglerEvent.IncomeMultiplier
+	end
+	return 1.0
+end
+
+function WorldCycleService.GetSmugglerMarketMultiplier(): number
+	if WorldCycleService.IsSmugglerOverloadActive() then
+		return GameConfig.SmugglerEvent.MarketSellMultiplier
+	end
+	return 1.0
+end
+
+function WorldCycleService.GetSmugglerLuckMultiplier(): number
+	if WorldCycleService.IsSmugglerOverloadActive() then
+		return GameConfig.SmugglerEvent.LuckMultiplier
+	end
+	return 1.0
+end
+
+function WorldCycleService.GetSmugglerEventState()
+	return {
+		Phase = smugglerPhase,
+		CycleId = smugglerCycleId,
+		NextStartAt = smugglerNextStartAt,
+		EndsAt = smugglerEndsAt,
+		WarningSeconds = SMUGGLER_WARNING,
+		DurationSeconds = SMUGGLER_DURATION,
+		IncomeMult = GameConfig.SmugglerEvent.IncomeMultiplier,
+		MarketMult = GameConfig.SmugglerEvent.MarketSellMultiplier,
+		LuckMult = GameConfig.SmugglerEvent.LuckMultiplier,
+		Manifest = smugglerManifest,
+	}
+end
+
+function WorldCycleService.ForceTriggerSmugglerEvent(warningSec: number?)
+	local now = workspace:GetServerTimeNow()
+	local delaySec = math.clamp(warningSec or 5, 1, SMUGGLER_WARNING)
+	smugglerPhase = "Idle"
+	smugglerEndsAt = 0
+	smugglerManifest = {}
+	RelicSpawnerService.SetSmugglerBoost(false)
+	RelicSpawnerService.ClearSmugglerDrops()
+	smugglerNextStartAt = now + delaySec
+	WorldCycleService.BroadcastEventState()
+end
+
 local function buildEventPayload()
 	return {
 		ServerLuck = RelicSpawnerService.GetServerLuckMultiplier(),
 		GoldBoostEndsAt = RelicSpawnerService.GetMeteorBoostEndsAt(),
+		Smuggler = WorldCycleService.GetSmugglerEventState(),
 	}
 end
 
@@ -247,6 +311,13 @@ function WorldCycleService.Start()
 	dayNumber = 1
 	phaseEndsAt = now + DAY_DURATION
 	WorldCycleService.ApplyCurrentLighting(0.5)
+
+	-- Initialize 6-minute Smuggler Overload / Harbor Barge periodic event schedule
+	smugglerCycleId = 0
+	smugglerPhase = "Idle"
+	smugglerNextStartAt = now + SMUGGLER_INTERVAL
+	smugglerEndsAt = 0
+	smugglerManifest = {}
 
 	-- Initialize formal 1600-stud Tsunami Wave Director schedule
 	waveId = 0
@@ -302,7 +373,7 @@ function WorldCycleService.Start()
 		end
 	end)
 
-	-- Pure Day/Night lighting ambiance loop (1Hz; no walls, no kick-outs)
+	-- Pure Day/Night lighting ambiance loop + 6-minute Smuggler Overload director (1Hz; 0 extra lights/particles)
 	task.spawn(function()
 		while true do
 			task.wait(1)
@@ -311,6 +382,46 @@ function WorldCycleService.Start()
 				WorldCycleService.SetNight(not isNight)
 			else
 				broadcastDayNight()
+			end
+
+			if smugglerPhase == "Idle" then
+				if t >= smugglerNextStartAt - SMUGGLER_WARNING then
+					smugglerPhase = "Warning"
+					local warnSec = math.max(1, math.ceil(smugglerNextStartAt - t))
+					DataProfileService.Broadcast(
+						string.format("SMUGGLER BARGE IN %ds! Guaranteed high-tier relics + %.1fx Cash / %.1fx Sell!", warnSec, GameConfig.SmugglerEvent.IncomeMultiplier, GameConfig.SmugglerEvent.MarketSellMultiplier),
+						"Banner",
+						5.0
+					)
+					DataProfileService.FireVFX(nil, "SmugglerWarning", warnSec)
+					WorldCycleService.BroadcastEventState()
+				end
+			elseif smugglerPhase == "Warning" then
+				if t >= smugglerNextStartAt then
+					smugglerCycleId += 1
+					smugglerPhase = "Active"
+					smugglerEndsAt = t + SMUGGLER_DURATION
+					RelicSpawnerService.SetSmugglerBoost(true, SMUGGLER_DURATION)
+					smugglerManifest = RelicSpawnerService.SpawnSmugglerCargoDrops(SMUGGLER_DURATION)
+					DataProfileService.Broadcast(
+						string.format("★ SMUGGLER OVERLOAD (%s)! %.1fx Income · %.1fx Sell · %d Guaranteed High-Tier Cargo Dropped!", FormatUtil.Time(SMUGGLER_DURATION), GameConfig.SmugglerEvent.IncomeMultiplier, GameConfig.SmugglerEvent.MarketSellMultiplier, #smugglerManifest),
+						"Secret",
+						6.0
+					)
+					DataProfileService.FireVFX(nil, "SmugglerArrival", smugglerManifest)
+					WorldCycleService.BroadcastEventState()
+				end
+			elseif smugglerPhase == "Active" then
+				if t >= smugglerEndsAt then
+					smugglerPhase = "Idle"
+					smugglerNextStartAt = math.max(t + (SMUGGLER_INTERVAL - SMUGGLER_DURATION), smugglerNextStartAt + SMUGGLER_INTERVAL)
+					smugglerEndsAt = 0
+					smugglerManifest = {}
+					RelicSpawnerService.SetSmugglerBoost(false)
+					RelicSpawnerService.ClearSmugglerDrops()
+					DataProfileService.Broadcast("SMUGGLER BARGE DEPARTED — Next overload in " .. FormatUtil.Time(smugglerNextStartAt - t) .. "!", "Info", 4.0)
+					WorldCycleService.BroadcastEventState()
+				end
 			end
 		end
 	end)

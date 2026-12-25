@@ -33,6 +33,8 @@ local BASE_ALERT_DURATION = 9.0
 local NEWBIE_WARN_SECONDS = 30
 local ALERT_GLOBAL_COOLDOWN = 1.5
 local ALERT_KEY_COOLDOWN = 4.0
+local INTERCEPT_SHOVE_RANGE = 11.0
+local INTERCEPT_SHOVE_SPEED = 48
 local HIGH_VALUE_STEAL_RARITIES: {[string]: boolean} = {
 	Legendary = true,
 	Mythic = true,
@@ -310,16 +312,34 @@ local function handleRaidSteal(thief: Player, baseIndex: number, slotIndex: numb
 
 	local def = RelicConfig.ById[stolenItem.RelicId]
 	local relicName = def and def.Name or "Relic"
+	local rarity = def and def.Rarity or "Common"
 
 	if victim then
 		DataProfileService.FireVFX(victim, "RaidAlert", thief.UserId, relicName)
-		DataProfileService.Notify(victim, string.format("RAID ALERT! %s stole your %s! Hit them once with [1] Stun Baton to return it instantly!", thief.DisplayName, relicName), "Warning", 6)
+		DataProfileService.FireVFX(victim, "HarborAlertBanner", {
+			Kind = "OwnerRaidAlert",
+			Actor = thief.DisplayName,
+			BaseIndex = baseIndex,
+			Rarity = rarity,
+			RelicName = relicName,
+			Duration = 4.0,
+		})
+		DataProfileService.Notify(
+			victim,
+			string.format("RAID ALERT! %s stole your %s (Slot #%d)! Hit them with [1] Baton or [F] Shove to return it instantly!", thief.DisplayName, relicName, slotIndex),
+			"Warning",
+			6
+		)
 		DataProfileService.SyncClient(victim)
 	end
 
-	DataProfileService.Notify(thief, "HEIST! Stole " .. relicName .. "! Gadgets LOCKED - sprint back to YOUR base to secure it!", "Success", 4.5)
+	DataProfileService.Notify(
+		thief,
+		"HEIST ALARM! Stole " .. relicName .. "! Speed heavily reduced & ALL attack/movement gadgets LOCKED — sprint back to YOUR base!",
+		"Warning",
+		4.5
+	)
 	BaseService.TriggerBaseAlert(baseIndex, BASE_ALERT_DURATION)
-	local rarity = def and def.Rarity or "Common"
 	if HIGH_VALUE_STEAL_RARITIES[rarity] then
 		broadcastHarborAlert("HighValueSteal", thief, baseIndex, rarity, relicName)
 	end
@@ -457,21 +477,24 @@ local function useStunBaton(player: Player)
 		local tRoot = bestTarget.Character and bestTarget.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
 		if tMeta and tRoot then
 			local now = workspace:GetServerTimeNow()
-			if now < (tMeta.StunImmuneUntil or 0) then
+			local targetIsThief = CarryAndHatchService.IsCarryingStolen(bestTarget)
+			if now < (tMeta.StunImmuneUntil or 0) and not targetIsThief then
 				DataProfileService.Notify(player, bestTarget.DisplayName .. " has temporary stun immunity!", "Info", 2.0)
 				return
 			end
 			RaidAndGadgetService.CancelStealth(bestTarget)
-			tMeta.StunnedUntil = now + 2.0
-			tMeta.StunImmuneUntil = now + 4.0
+			if now >= (tMeta.StunImmuneUntil or 0) then
+				tMeta.StunnedUntil = now + 2.0
+				tMeta.StunImmuneUntil = now + 4.0
+			end
 			local delta = tRoot.Position - root.Position
 			local pushDir = (delta.Magnitude > 0.1) and delta.Unit or root.CFrame.LookVector
 			if pushDir.Magnitude < 0.1 then pushDir = Vector3.new(0, 0, -1) end
 			tRoot.AssemblyLinearVelocity = pushDir * 32 + Vector3.new(0, 22, 0)
 
 			local targetBountyBefore = BountyService.GetBounty(bestTarget)
-			local returned = CarryAndHatchService.ReturnStolenRelics(bestTarget, player.DisplayName)
-			local droppedEntry = CarryAndHatchService.DropOneCarriedRelic(bestTarget, "Zapped by " .. player.DisplayName, true)
+			local returned, details = CarryAndHatchService.ReturnStolenRelics(bestTarget, player.DisplayName, player)
+			local droppedEntry = (returned == 0) and CarryAndHatchService.DropOneCarriedRelic(bestTarget, "Zapped by " .. player.DisplayName, true) or nil
 			local dropped = droppedEntry and 1 or 0
 			DataProfileService.FireVFX(nil, "StunHit", tRoot.Position)
 
@@ -482,13 +505,23 @@ local function useStunBaton(player: Player)
 			end
 
 			if returned > 0 then
-				DataProfileService.Notify(player, "INTERCEPTED! Sent " .. bestTarget.DisplayName .. "'s stolen loot right back to its pedestal!", "Success", 3.5)
+				local first = details[1]
+				local slotText = (first and first.SlotIndex) and ("Slot #" .. tostring(first.SlotIndex)) or "Vault"
+				if first and first.OwnerId == player.UserId then
+					DataProfileService.Notify(player, string.format("VAULT DEFENDED! Your %s returned safely to %s!", first.RelicName, slotText), "Success", 4.0)
+				elseif first then
+					DataProfileService.Notify(player, string.format("HERO INTERCEPT! Returned %s's %s to Vault %s!", first.OwnerName, first.RelicName, slotText), "Success", 4.0)
+				else
+					DataProfileService.Notify(player, "INTERCEPTED! Sent " .. bestTarget.DisplayName .. "'s stolen loot right back to its vault!", "Success", 4.0)
+				end
+				DataProfileService.Notify(bestTarget, "INTERCEPTED by " .. player.DisplayName .. "! Stolen loot warped back to its vault!", "Warning", 3.5)
 			elseif dropped > 0 then
 				DataProfileService.Notify(player, "ZAPPED " .. bestTarget.DisplayName .. "! They dropped 1 relic!", "Success", 3)
+				DataProfileService.Notify(bestTarget, "ZAPPED by " .. player.DisplayName .. "'s Neon Stun Baton! (4s stun immunity)", "Warning", 3)
 			else
 				DataProfileService.Notify(player, "Zapped " .. bestTarget.DisplayName .. " for 2s!", "Success", 3)
+				DataProfileService.Notify(bestTarget, "ZAPPED by " .. player.DisplayName .. "'s Neon Stun Baton! (4s stun immunity)", "Warning", 3)
 			end
-			DataProfileService.Notify(bestTarget, "ZAPPED by " .. player.DisplayName .. "'s Neon Stun Baton! (4s stun immunity)", "Warning", 3)
 		end
 	elseif blockedByShelter then
 		DataProfileService.Notify(player, "Blocked! Target is inside a Signal Shield!", "Info", 2.5)
@@ -517,12 +550,13 @@ local function useQuantumGrapple(player: Player, aimDirection: Vector3?)
 	DataProfileService.Notify(player, "QUANTUM GRAPPLE!", "Info", 1.8)
 end
 
--- === DOME EMP SHOVE PvP (Single-target, per-target CD, zero forced loot drop) ===
+-- === DOME EMP SHOVE PvP + HARBOR THIEF INTERCEPT ===
 function RaidAndGadgetService.HandleEMPShove(player: Player)
-	local w = WorldCycleService.GetTsunamiState()
-	if not w or (w.Phase ~= "Telegraph" and w.Phase ~= "Active") then
+	if CarryAndHatchService.IsCarryingStolen(player) then
+		DataProfileService.Notify(player, "SHOVE LOCKED while carrying stolen loot!", "Warning", 2.0)
 		return
 	end
+
 	local char = player.Character
 	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -540,11 +574,64 @@ function RaidAndGadgetService.HandleEMPShove(player: Player)
 		return
 	end
 
-	local dome = TsunamiConfig.FindNearestDomeWithin(root.Position, cfg.UseRadius)
+	local w = WorldCycleService.GetTsunamiState()
+	local inWave = w ~= nil and (w.Phase == "Telegraph" or w.Phase == "Active")
+	local dome = inWave and TsunamiConfig.FindNearestDomeWithin(root.Position, cfg.UseRadius) or nil
+
+	-- Mode 1: Harbor / Open-Field Thief Intercept (works anytime a thief carrying stolen loot is nearby)
 	if not dome then
+		local bestThief: Player? = nil
+		local bestThiefRoot: BasePart? = nil
+		local bestDistSq = INTERCEPT_SHOVE_RANGE * INTERCEPT_SHOVE_RANGE
+		for _, other in Players:GetPlayers() do
+			if other == player then continue end
+			if not CarryAndHatchService.IsCarryingStolen(other) then continue end
+			local oChar = other.Character
+			local oRoot = oChar and oChar:FindFirstChild("HumanoidRootPart") :: BasePart?
+			local oHum = oChar and oChar:FindFirstChildOfClass("Humanoid")
+			if not oRoot or not oHum or oHum.Health <= 0 then continue end
+			local delta = oRoot.Position - root.Position
+			local dSq = delta.X * delta.X + delta.Y * delta.Y + delta.Z * delta.Z
+			if dSq <= bestDistSq then
+				bestDistSq = dSq
+				bestThief = other
+				bestThiefRoot = oRoot
+			end
+		end
+		if not bestThief or not bestThiefRoot then
+			return
+		end
+
+		shoveCasterCdUntil[uid] = now + cfg.CasterCooldown
+		local delta = Vector3.new(bestThiefRoot.Position.X - root.Position.X, 0, bestThiefRoot.Position.Z - root.Position.Z)
+		local outDir = (delta.Magnitude >= 0.1) and delta.Unit or root.CFrame.LookVector
+		if outDir.Magnitude < 0.1 then outDir = Vector3.new(0, 0, -1) end
+
+		MovementAuthorityService.GrantLaunchGrace(bestThief, 0.8)
+		bestThiefRoot.AssemblyLinearVelocity = outDir * INTERCEPT_SHOVE_SPEED + Vector3.new(0, 10, 0)
+
+		local targetBountyBefore = BountyService.GetBounty(bestThief)
+		local returned, details = CarryAndHatchService.ReturnStolenRelics(bestThief, player.DisplayName, player)
+		if returned > 0 and targetBountyBefore > 0 then
+			BountyService.TryClaimBounty(player, bestThief)
+		end
+
+		DataProfileService.FireVFX(nil, "EMPShove", bestThiefRoot.Position, outDir, root.Position)
+		DataProfileService.FireVFX(bestThief, "EMPShoveVictim", outDir, INTERCEPT_SHOVE_SPEED, 10)
+		DataProfileService.FireVFX(player, "EMPShoveCooldown", cfg.CasterCooldown)
+
+		local first = details[1]
+		local slotText = (first and first.SlotIndex) and ("Slot #" .. tostring(first.SlotIndex)) or "Vault"
+		if first and first.OwnerId == player.UserId then
+			DataProfileService.Notify(player, string.format("VAULT DEFENDED! Your %s returned safely to %s!", first.RelicName, slotText), "Success", 4.0)
+		elseif first then
+			DataProfileService.Notify(player, string.format("HERO INTERCEPT! Returned %s's %s to Vault %s!", first.OwnerName, first.RelicName, slotText), "Success", 4.0)
+		end
+		DataProfileService.Notify(bestThief, "INTERCEPTED by " .. player.DisplayName .. "! Stolen loot warped back to its vault!", "Warning", 3.5)
 		return
 	end
 
+	-- Mode 2: Dome EMP Shove PvP (original PR #34 mechanics + stolen-loot intercept bypass)
 	local targetMap = shoveTargetCdUntil[uid]
 	local bestTarget: Player? = nil
 	local bestRoot: BasePart? = nil
@@ -563,13 +650,16 @@ function RaidAndGadgetService.HandleEMPShove(player: Player)
 		if dSq > bestDistSq then continue end
 
 		local oUid = other.UserId
-		if now < (shoveVictimImmuneUntil[oUid] or 0) then
-			sawVictimImmune = true
-			continue
-		end
-		if targetMap and now < (targetMap[oUid] or 0) then
-			sawOnTargetCd = true
-			continue
+		local targetIsThief = CarryAndHatchService.IsCarryingStolen(other)
+		if not targetIsThief then
+			if now < (shoveVictimImmuneUntil[oUid] or 0) then
+				sawVictimImmune = true
+				continue
+			end
+			if targetMap and now < (targetMap[oUid] or 0) then
+				sawOnTargetCd = true
+				continue
+			end
 		end
 		bestDistSq = dSq
 		bestTarget = other
@@ -608,10 +698,27 @@ function RaidAndGadgetService.HandleEMPShove(player: Player)
 	MovementAuthorityService.GrantLaunchGrace(bestTarget, cfg.GraceSeconds)
 	bestRoot.AssemblyLinearVelocity = outDir * cfg.KnockbackSpeed + Vector3.new(0, cfg.KnockbackY, 0)
 
+	local targetBountyBefore = BountyService.GetBounty(bestTarget)
+	local returned, details = CarryAndHatchService.ReturnStolenRelics(bestTarget, player.DisplayName, player)
+	if returned > 0 and targetBountyBefore > 0 then
+		BountyService.TryClaimBounty(player, bestTarget)
+	end
+
 	DataProfileService.FireVFX(nil, "EMPShove", bestRoot.Position, outDir, dome.Center)
 	DataProfileService.FireVFX(bestTarget, "EMPShoveVictim", outDir, cfg.KnockbackSpeed, cfg.KnockbackY)
 	DataProfileService.FireVFX(player, "EMPShoveCooldown", cfg.CasterCooldown)
-	DataProfileService.Notify(bestTarget, "SHOVED out by " .. player.DisplayName .. "!", "Warning", 1.6)
+	if returned > 0 then
+		local first = details[1]
+		local slotText = (first and first.SlotIndex) and ("Slot #" .. tostring(first.SlotIndex)) or "Vault"
+		if first and first.OwnerId == player.UserId then
+			DataProfileService.Notify(player, string.format("VAULT DEFENDED! Your %s returned safely to %s!", first.RelicName, slotText), "Success", 4.0)
+		elseif first then
+			DataProfileService.Notify(player, string.format("HERO INTERCEPT! Returned %s's %s to Vault %s!", first.OwnerName, first.RelicName, slotText), "Success", 4.0)
+		end
+		DataProfileService.Notify(bestTarget, "INTERCEPTED by " .. player.DisplayName .. "! Stolen loot warped back to its vault!", "Warning", 3.5)
+	else
+		DataProfileService.Notify(bestTarget, "SHOVED out by " .. player.DisplayName .. "!", "Warning", 1.6)
+	end
 end
 
 -- === 3E: 2F BREACH PRESSURE WINDOW (Server-Authoritative Interior Check & Shield Safety) ===
@@ -837,7 +944,7 @@ function RaidAndGadgetService.Start()
 		if not prof or not meta then return end
 
 		if CarryAndHatchService.IsCarryingStolen(player) then
-			DataProfileService.Notify(player, "GADGETS LOCKED while carrying stolen loot! Sprint back to your Base!", "Warning", 2.2)
+			DataProfileService.Notify(player, "ATTACK & MOVEMENT GADGETS LOCKED while carrying stolen loot! Sprint back to your Base!", "Warning", 2.2)
 			return
 		end
 		if workspace:GetServerTimeNow() < meta.StunnedUntil then

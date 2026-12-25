@@ -49,6 +49,7 @@ jetpackAct.Pressed:Connect(function()
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
 	if not hum or not root then return end
+	if root:GetAttribute("CarryingStolen") == true then return end
 	local state = hum:GetState()
 	local airborne = (state == Enum.HumanoidStateType.Freefall or state == Enum.HumanoidStateType.Jumping)
 	if airborne and canDoubleJump and not hasDoubleJumped then

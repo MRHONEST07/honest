@@ -194,7 +194,7 @@ function ProgressionService.HandleFuseRelics(player: Player, targetRarity: strin
 
 	local pool = RelicConfig.ByRarity[outRarity] or RelicConfig.ByRarity.Rare
 	local def = pool[math.random(1, #pool)]
-	local _, idxLuck = FormatUtil.GetIndexBonuses(prof.IndexCount)
+	local _, idxLuck = FormatUtil.GetIndexBonuses(prof.IndexCount, prof.CollectionMilestones)
 	local muts = MutationConfig.RollMutations("Zone4", 1.3 + idxLuck, false, RelicSpawnerService.IsMeteorBoostActive())
 
 	local newItem: DataProfileService.RelicItem = {
@@ -267,6 +267,7 @@ function ProgressionService.HandleRebirth(player: Player): boolean
 		if item.Locked then table.insert(kept, item) end
 	end
 	prof.Inventory = kept
+	-- Collection Index (UnlockedRelics, CollectionMilestones, Index, IndexCount) is PERMANENT and never cleared on Rebirth.
 
 	BaseService.RefreshBaseVisuals(player)
 	MovementAuthorityService.ApplyAuthorizedStats(player)

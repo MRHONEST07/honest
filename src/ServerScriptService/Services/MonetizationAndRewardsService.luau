@@ -39,6 +39,7 @@ local function grantGamePassPerk(player: Player, passKey: string)
 			RelicId = "r_plasma_cube",
 			Mutations = {"Neon"},
 		})
+		CarryAndHatchService.UnlockIndexEntry(player, "r_plasma_cube", {"Neon"})
 		Analytics.LogSource(player, "Coins", 1500, prof.Coins, Enum.AnalyticsEconomyTransactionType.IAP.Name, "StarterPack")
 	elseif passKey == "VIP" then
 		prof.FreeSpins += 1
