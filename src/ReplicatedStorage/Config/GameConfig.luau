@@ -10,14 +10,24 @@ GameConfig.CashInsuranceRate = 0.25 -- 25% Cash guaranteed insurance on PvE loss
 GameConfig.FriendBonusPerFriend = 0.10 -- +10% per friend in server
 GameConfig.DayDuration = 180
 GameConfig.NightDuration = 90
-GameConfig.WorldMinZ = -1600
+GameConfig.WorldMinZ = -4020
 GameConfig.Zones = {
-	{Id = "Zone1", Folder = "Zone1_OuterRuins", Name = "Sunny Neon Park", MinZ = -380, MaxZ = 0},
-	{Id = "Zone2", Folder = "Zone2_MidWreck", Name = "Sunset Candy Canyon", MinZ = -620, MaxZ = -380},
-	{Id = "Zone3", Folder = "Zone3_AbyssBridges", Name = "Electric Aqua Skyway", MinZ = -860, MaxZ = -620},
-	{Id = "Zone4", Folder = "Zone4_SunkenTemple", Name = "Hyper Prism Temple", MinZ = -1100, MaxZ = -860},
-	{Id = "Zone5", Folder = "Zone5_VoidRift", Name = "Ultraviolet Rift", MinZ = -1340, MaxZ = -1100},
-	{Id = "Zone6", Folder = "Zone6_SingularityVault", Name = "Candy Gold Singularity", MinZ = -1600, MaxZ = -1340},
+	{Id = "Zone1",  Folder = "Zone1_OuterRuins",       Name = "Sunny Neon Park",            MinZ = -380,  MaxZ = 0},
+	{Id = "Zone2",  Folder = "Zone2_MidWreck",         Name = "Sunset Candy Canyon",        MinZ = -620,  MaxZ = -380},
+	{Id = "Zone3",  Folder = "Zone3_AbyssBridges",     Name = "Electric Aqua Skyway",       MinZ = -860,  MaxZ = -620},
+	{Id = "Zone4",  Folder = "Zone4_SunkenTemple",     Name = "Hyper Prism Temple",         MinZ = -1100, MaxZ = -860},
+	{Id = "Zone5",  Folder = "Zone5_VoidRift",         Name = "Ultraviolet Rift",           MinZ = -1340, MaxZ = -1100},
+	{Id = "Zone6",  Folder = "Zone6_SingularityVault", Name = "Candy Gold Singularity",     MinZ = -1600, MaxZ = -1340},
+	{Id = "Zone7",  Folder = "Zone7_MagmaFoundry",     Name = "Molten Magma Foundry",       MinZ = -1840, MaxZ = -1600},
+	{Id = "Zone8",  Folder = "Zone8_CryoGlacier",      Name = "Cryo Shatter Glacier",       MinZ = -2080, MaxZ = -1840},
+	{Id = "Zone9",  Folder = "Zone9_ToxicBiolab",      Name = "Toxic Bio-Spore Lab",        MinZ = -2320, MaxZ = -2080},
+	{Id = "Zone10", Folder = "Zone10_CyberMetro",      Name = "Cyberpunk Synth Megacity",   MinZ = -2560, MaxZ = -2320},
+	{Id = "Zone11", Folder = "Zone11_SolarDesert",     Name = "Solar Dune Citadel",         MinZ = -2800, MaxZ = -2560},
+	{Id = "Zone12", Folder = "Zone12_AbyssalTrench",   Name = "Bioluminescent Deep Trench", MinZ = -3040, MaxZ = -2800},
+	{Id = "Zone13", Folder = "Zone13_StormSpire",      Name = "Tempest Thunder Spire",      MinZ = -3280, MaxZ = -3040},
+	{Id = "Zone14", Folder = "Zone14_CrimsonCitadel",  Name = "Crimson Blood-Iron Citadel", MinZ = -3520, MaxZ = -3280},
+	{Id = "Zone15", Folder = "Zone15_AstralNebula",    Name = "Astral Starforge Nebula",    MinZ = -3760, MaxZ = -3520},
+	{Id = "Zone16", Folder = "Zone16_OmegaApex",       Name = "Omega Chronos Nexus",        MinZ = -4020, MaxZ = -3760},
 }
 GameConfig.ZoneFolderById = {} :: {[string]: string}
 for _, z in GameConfig.Zones do

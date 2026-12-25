@@ -1,5 +1,5 @@
 --!strict
--- Single Source of Truth: 50 Cartoon Eggs & Treasure Items across 6 Rarities, 5 Series & 14 Unique 3D Models
+-- Single Source of Truth: 70 Cartoon Eggs & Treasure Items across 6 Rarities, 5 Series & 14 Unique 3D Models (Zones 1-16)
 
 export type RelicDef = {
 	Id: string,
@@ -79,6 +79,28 @@ RelicConfig.Relics = {
 	{Id="s_infinity_crown", Name="Infinity Toy Crown", Rarity="Secret", Series="Cyber", BaseIncome=18500, BaseValue=490000, WeightSlow=0.25, ModelKey="PlasmaCrown", Color=Color3.fromRGB(255, 108, 236)},
 	{Id="s_rainbow_king", Name="Mythical Rainbow Egg", Rarity="Secret", Series="Astral", BaseIncome=22500, BaseValue=610000, WeightSlow=0.25, ModelKey="RainbowStarEgg", Color=Color3.fromRGB(98, 224, 255)},
 	{Id="s_abyss_godcore", Name="Heart of the Sunken Temple", Rarity="Secret", Series="Void", BaseIncome=27500, BaseValue=760000, WeightSlow=0.25, ModelKey="DiamondTrophy", Color=Color3.fromRGB(255, 218, 76)},
+
+	-- BIOME 7-16 ESCALATING CONTRABAND (2 signature relics per biome; high-tier Mythic/Secret rewards!)
+	{Id="z7_magma_egg",     Name="Molten Crucible Egg",       Rarity="Mythic", Series="Plasma", BaseIncome=42000,   BaseValue=1150000,  WeightSlow=0.22, ModelKey="AbyssDragonCore", Color=Color3.fromRGB(255, 98, 28)},
+	{Id="z7_forge_crown",   Name="Ember Forge Crown",         Rarity="Secret", Series="Mecha",  BaseIncome=68000,   BaseValue=1900000,  WeightSlow=0.25, ModelKey="PlasmaCrown",     Color=Color3.fromRGB(255, 196, 48)},
+	{Id="z8_cryo_egg",      Name="Permafrost Shard Egg",      Rarity="Mythic", Series="Cyber",  BaseIncome=95000,   BaseValue=2650000,  WeightSlow=0.22, ModelKey="QuantumCube",     Color=Color3.fromRGB(115, 245, 255)},
+	{Id="z8_glacier_blade", Name="Glacial Monarch Blade",     Rarity="Secret", Series="Astral", BaseIncome=155000,  BaseValue=4400000,  WeightSlow=0.25, ModelKey="CrystalSword",    Color=Color3.fromRGB(180, 252, 255)},
+	{Id="z9_bio_egg",       Name="Mutagen Spore Pod",         Rarity="Mythic", Series="Void",   BaseIncome=220000,  BaseValue=6200000,  WeightSlow=0.22, ModelKey="UFOEgg",          Color=Color3.fromRGB(108, 255, 52)},
+	{Id="z9_venom_vault",   Name="Bio-Lab Sovereign Chest",   Rarity="Secret", Series="Mecha",  BaseIncome=360000,  BaseValue=10500000, WeightSlow=0.25, ModelKey="TreasureChest",   Color=Color3.fromRGB(190, 255, 78)},
+	{Id="z10_synth_egg",    Name="Hyper Synth Core",          Rarity="Mythic", Series="Cyber",  BaseIncome=520000,  BaseValue=15000000, WeightSlow=0.23, ModelKey="CyberEgg",        Color=Color3.fromRGB(255, 48, 195)},
+	{Id="z10_metro_crown",  Name="Neon Megacity Diadem",      Rarity="Secret", Series="Cyber",  BaseIncome=850000,  BaseValue=25000000, WeightSlow=0.25, ModelKey="PlasmaCrown",     Color=Color3.fromRGB(0, 242, 255)},
+	{Id="z11_solar_egg",    Name="Helios Scarab Egg",         Rarity="Mythic", Series="Astral", BaseIncome=1250000, BaseValue=36000000, WeightSlow=0.23, ModelKey="StarReactor",     Color=Color3.fromRGB(255, 212, 52)},
+	{Id="z11_sun_trophy",   Name="Pharaoh Sun Chalice",       Rarity="Secret", Series="Astral", BaseIncome=2050000, BaseValue=60000000, WeightSlow=0.25, ModelKey="DiamondTrophy",   Color=Color3.fromRGB(255, 244, 128)},
+	{Id="z12_trench_egg",   Name="Leviathan Pearl Egg",       Rarity="Mythic", Series="Void",   BaseIncome=3100000, BaseValue=92000000, WeightSlow=0.23, ModelKey="RainbowStarEgg",  Color=Color3.fromRGB(0, 255, 205)},
+	{Id="z12_kraken_idol",  Name="Abyssal Kraken Idol",       Rarity="Secret", Series="Void",   BaseIncome=5000000, BaseValue=150000000,WeightSlow=0.25, ModelKey="VoidIdol",        Color=Color3.fromRGB(72, 214, 255)},
+	{Id="z13_storm_egg",    Name="Tempest Tesla Reactor",     Rarity="Mythic", Series="Plasma", BaseIncome=7600000, BaseValue=225000000,WeightSlow=0.24, ModelKey="StarReactor",     Color=Color3.fromRGB(175, 242, 255)},
+	{Id="z13_volt_blade",   Name="Thunderbolt Wyrm Blade",    Rarity="Secret", Series="Plasma", BaseIncome=12500000,BaseValue=380000000,WeightSlow=0.25, ModelKey="CrystalSword",    Color=Color3.fromRGB(255, 244, 102)},
+	{Id="z14_crimson_egg",  Name="Blood-Iron War Egg",        Rarity="Mythic", Series="Mecha",  BaseIncome=19000000,BaseValue=580000000,WeightSlow=0.24, ModelKey="AbyssDragonCore", Color=Color3.fromRGB(255, 34, 68)},
+	{Id="z14_citadel_vault",Name="Juggernaut Iron Vault",     Rarity="Secret", Series="Mecha",  BaseIncome=32000000,BaseValue=960000000,WeightSlow=0.25, ModelKey="TreasureChest",   Color=Color3.fromRGB(255, 118, 48)},
+	{Id="z15_astral_egg",   Name="Starforge Nebula Egg",      Rarity="Mythic", Series="Astral", BaseIncome=50000000,BaseValue=1500000000,WeightSlow=0.24,ModelKey="RainbowStarEgg",  Color=Color3.fromRGB(130, 224, 255)},
+	{Id="z15_seraph_crown", Name="Seraphic Prismatic Crown",  Rarity="Secret", Series="Astral", BaseIncome=85000000,BaseValue=2600000000,WeightSlow=0.25,ModelKey="PlasmaCrown",     Color=Color3.fromRGB(172, 82, 255)},
+	{Id="z16_chronos_egg",  Name="Chronos Infinity Egg",      Rarity="Mythic", Series="Void",   BaseIncome=140000000,BaseValue=4200000000,WeightSlow=0.25,ModelKey="AbyssDragonCore", Color=Color3.fromRGB(0, 255, 215)},
+	{Id="z16_omega_core",   Name="Omega Apex Singularity",    Rarity="Secret", Series="Astral", BaseIncome=250000000,BaseValue=7800000000,WeightSlow=0.25,ModelKey="DiamondTrophy",   Color=Color3.fromRGB(255, 218, 68)},
 }
 
 RelicConfig.ById = {} :: {[string]: RelicDef}
@@ -104,8 +126,32 @@ RelicConfig.ZoneRarityWeights = {
 	Zone4 = {Common = 0, Rare = 0, Epic = 48, Legendary = 34, Mythic = 15, Secret = 3},
 	Zone5 = {Common = 0, Rare = 0, Epic = 38, Legendary = 34, Mythic = 22, Secret = 6},
 	Zone6 = {Common = 0, Rare = 0, Epic = 0, Legendary = 54, Mythic = 34, Secret = 12},
+	Zone7 = {Common = 0, Rare = 0, Epic = 0, Legendary = 44, Mythic = 40, Secret = 16},
+	Zone8 = {Common = 0, Rare = 0, Epic = 0, Legendary = 36, Mythic = 44, Secret = 20},
+	Zone9 = {Common = 0, Rare = 0, Epic = 0, Legendary = 28, Mythic = 48, Secret = 24},
+	Zone10 = {Common = 0, Rare = 0, Epic = 0, Legendary = 22, Mythic = 50, Secret = 28},
+	Zone11 = {Common = 0, Rare = 0, Epic = 0, Legendary = 16, Mythic = 52, Secret = 32},
+	Zone12 = {Common = 0, Rare = 0, Epic = 0, Legendary = 12, Mythic = 52, Secret = 36},
+	Zone13 = {Common = 0, Rare = 0, Epic = 0, Legendary = 8,  Mythic = 52, Secret = 40},
+	Zone14 = {Common = 0, Rare = 0, Epic = 0, Legendary = 4,  Mythic = 50, Secret = 46},
+	Zone15 = {Common = 0, Rare = 0, Epic = 0, Legendary = 0,  Mythic = 48, Secret = 52},
+	Zone16 = {Common = 0, Rare = 0, Epic = 0, Legendary = 0,  Mythic = 38, Secret = 62},
 	MeteorMid = {Common = 0, Rare = 0, Epic = 0, Legendary = 55, Mythic = 38, Secret = 7},
 	Meteor = {Common = 0, Rare = 0, Epic = 0, Legendary = 0, Mythic = 75, Secret = 25},
+}
+
+-- Signature per-biome relic pools for Zones 7-16 so each deeper biome drops its own escalating contraband!
+RelicConfig.ZoneExclusiveRelics = {
+	Zone7  = {Mythic = {"z7_magma_egg"},     Secret = {"z7_forge_crown"}},
+	Zone8  = {Mythic = {"z8_cryo_egg"},      Secret = {"z8_glacier_blade"}},
+	Zone9  = {Mythic = {"z9_bio_egg"},       Secret = {"z9_venom_vault"}},
+	Zone10 = {Mythic = {"z10_synth_egg"},    Secret = {"z10_metro_crown"}},
+	Zone11 = {Mythic = {"z11_solar_egg"},    Secret = {"z11_sun_trophy"}},
+	Zone12 = {Mythic = {"z12_trench_egg"},   Secret = {"z12_kraken_idol"}},
+	Zone13 = {Mythic = {"z13_storm_egg"},    Secret = {"z13_volt_blade"}},
+	Zone14 = {Mythic = {"z14_crimson_egg"},  Secret = {"z14_citadel_vault"}},
+	Zone15 = {Mythic = {"z15_astral_egg"},   Secret = {"z15_seraph_crown"}},
+	Zone16 = {Mythic = {"z16_chronos_egg"},  Secret = {"z16_omega_core"}},
 }
 
 return RelicConfig

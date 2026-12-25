@@ -77,6 +77,16 @@ MutationConfig.ZoneAllowed = {
 	Zone4 = {"Neon", "Giant", "DarkMatter", "Glitch", "Cosmic"},
 	Zone5 = {"Neon", "Giant", "DarkMatter", "Glitch", "Cosmic"},
 	Zone6 = {"Neon", "Giant", "DarkMatter", "Glitch", "Cosmic"},
+	Zone7 = {"Neon", "Giant", "DarkMatter", "Glitch", "Cosmic"},
+	Zone8 = {"Neon", "Giant", "DarkMatter", "Glitch", "Cosmic"},
+	Zone9 = {"Neon", "Giant", "DarkMatter", "Glitch", "Cosmic"},
+	Zone10 = {"Neon", "Giant", "DarkMatter", "Glitch", "Cosmic"},
+	Zone11 = {"Neon", "Giant", "DarkMatter", "Glitch", "Cosmic"},
+	Zone12 = {"Neon", "Giant", "DarkMatter", "Glitch", "Cosmic"},
+	Zone13 = {"Neon", "Giant", "DarkMatter", "Glitch", "Cosmic"},
+	Zone14 = {"Neon", "Giant", "DarkMatter", "Glitch", "Cosmic"},
+	Zone15 = {"Neon", "Giant", "DarkMatter", "Glitch", "Cosmic"},
+	Zone16 = {"Neon", "Giant", "DarkMatter", "Glitch", "Cosmic"},
 	Meteor = {"DarkMatter", "Giant", "Glitch", "Cosmic"},
 }
 
