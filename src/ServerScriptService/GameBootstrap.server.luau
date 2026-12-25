@@ -187,6 +187,7 @@ local actionHandlers: {[string]: (Player) -> ()} = {
 	RequestEMPShove = RaidAndGadgetService.HandleEMPShove,
 }
 
+
 local actionRe = RS.Remotes:WaitForChild("ActionRequest") :: RemoteEvent
 actionRe.OnServerEvent:Connect(function(player: Player, action: any, payload: any)
 	if typeof(action) ~= "string" then return end
@@ -221,10 +222,18 @@ actionRe.OnServerEvent:Connect(function(player: Player, action: any, payload: an
 			local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
 			if root then
 				local dest = Vector3.new(45, 46, -1465)
+				local msg = "Teleported to Zone 6 Summit!"
+				if payload == 11 then
+					dest = Vector3.new(0, 86, -2640)
+					msg = "Teleported to Zone 11 Solar Dune Citadel!"
+				elseif payload == 16 then
+					dest = Vector3.new(45, 128, -3850)
+					msg = "Teleported to Zone 16 Omega Chronos Nexus!"
+				end
 				MovementAuthorityService.AllowTeleport(player, dest)
-				root.CFrame = CFrame.lookAt(dest, Vector3.new(0, 46, -1545))
+				root.CFrame = CFrame.lookAt(dest, dest + Vector3.new(0, 0, -80))
 				root.AssemblyLinearVelocity = Vector3.zero
-				DataProfileService.Notify(player, "Teleported to Zone 6 Summit!", "Info", 3.0)
+				DataProfileService.Notify(player, msg, "Info", 3.0)
 			end
 		end
 		return
