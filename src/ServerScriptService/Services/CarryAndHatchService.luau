@@ -19,6 +19,7 @@ local BaseService = require(script.Parent.BaseService)
 local MovementAuthorityService = require(script.Parent.MovementAuthorityService)
 local RelicSpawnerService = require(script.Parent.RelicSpawnerService)
 local BountyService = require(script.Parent.BountyService)
+local WorldCycleService = require(script.Parent.WorldCycleService)
 local Analytics = require(SSS:WaitForChild("Analytics"))
 
 export type CarriedEntry = {
@@ -92,7 +93,7 @@ function CarryAndHatchService.GetCarrySlowPenalty(player: Player): number
 		local def = RelicConfig.ById[entry.RelicId]
 		penalty += def and def.WeightSlow or 0.05
 		if entry.StolenFromUserId ~= nil then
-			penalty += 0.10
+			penalty += 0.15
 		end
 	end
 	return math.min(0.50, penalty)
@@ -162,29 +163,71 @@ function CarryAndHatchService.RefreshOverheadVisuals(player: Player)
 	MovementAuthorityService.ApplyAuthorizedStats(player)
 end
 
-function CarryAndHatchService.UnlockIndexEntry(player: Player, relicId: string, mutations: {string})
+function CarryAndHatchService.UnlockIndexEntry(player: Player, relicId: string, mutations: {string}?): boolean
 	local prof = DataProfileService.GetProfile(player)
-	if not prof then return end
-	local keys = {relicId}
-	for _, mut in mutations do
-		table.insert(keys, relicId .. "_" .. mut)
+	local def = RelicConfig.ById[relicId]
+	if not prof or not def then return false end
+
+	local normMuts = FormatUtil.NormalizeMutations(mutations)
+	local comboKey = FormatUtil.MakeRelicComboKey(relicId, normMuts)
+
+	-- Keep legacy Index mirror updated for backward compatibility
+	prof.Index[relicId] = true
+	for _, mut in normMuts do
+		prof.Index[relicId .. "_" .. mut] = true
 	end
-	local oldCount = prof.IndexCount
-	local added = false
-	for _, k in keys do
-		if not prof.Index[k] then
-			prof.Index[k] = true
-			prof.IndexCount += 1
-			added = true
+
+	if prof.UnlockedRelics[comboKey] == true then
+		return false
+	end
+
+	prof.UnlockedRelics[comboKey] = true
+	local count = 0
+	for _, v in prof.UnlockedRelics do
+		if v == true then
+			count += 1
 		end
 	end
-	if added then
-		for _, ms in GameConfig.IndexMilestones do
-			if oldCount < ms.Count and prof.IndexCount >= ms.Count then
-				DataProfileService.Notify(player, string.format("INDEX MILESTONE (%d)! +%d%% Income & +%d%% Luck PERMANENT!", ms.Count, math.floor(ms.IncomeBonus * 100), math.floor(ms.LuckBonus * 100)), "Success", 5)
-			end
+	prof.IndexCount = count
+
+	local progress = FormatUtil.GetCollectionProgress(prof.UnlockedRelics, prof.CollectionMilestones)
+	local unlockedMilestone: any = nil
+	for _, ms in GameConfig.CollectionIndex.Milestones do
+		if progress.Percent >= ms.Percent and not prof.CollectionMilestones[ms.Id] then
+			prof.CollectionMilestones[ms.Id] = true
+			unlockedMilestone = ms
+			progress = FormatUtil.GetCollectionProgress(prof.UnlockedRelics, prof.CollectionMilestones)
+			DataProfileService.Notify(
+				player,
+				string.format(
+					"COLLECTION MILESTONE %d%% (%s)! PERMANENT +%.2fx CASH & +%d%% LUCK!",
+					ms.Percent,
+					ms.Label,
+					progress.IncomeBonus,
+					math.floor(progress.LuckBonus * 100 + 0.5)
+				),
+				"Success",
+				5.5
+			)
 		end
 	end
+
+	DataProfileService.FireVFX(player, "CollectionUnlock", {
+		RelicId = relicId,
+		RelicName = def.Name,
+		Rarity = def.Rarity,
+		Series = def.Series,
+		VariantLabel = FormatUtil.FormatVariantLabel(normMuts),
+		ComboKey = comboKey,
+		UnlockedCount = progress.UnlockedCombos,
+		TargetEntries = progress.TargetEntries,
+		UnlockedSpecies = progress.UnlockedSpecies,
+		TotalSpecies = progress.TotalSpecies,
+		Percent = progress.Percent,
+		IncomeBonus = progress.IncomeBonus,
+		MilestoneLabel = unlockedMilestone and string.format("%d%% MILESTONE (+%.2fx)", unlockedMilestone.Percent, progress.IncomeBonus) or nil,
+	})
+	return true
 end
 
 -- Display a relic visually on a base pedestal
@@ -272,8 +315,11 @@ function CarryAndHatchService.AddCarriedRelic(player: Player, entry: CarriedEntr
 	end
 
 	table.insert(list, entry)
-	if entry.StolenFromUserId ~= nil and stolenCarryCallback then
-		stolenCarryCallback(player)
+	if entry.StolenFromUserId ~= nil then
+		MovementAuthorityService.SetJetpack(player, false)
+		if stolenCarryCallback then
+			stolenCarryCallback(player)
+		end
 	end
 	CarryAndHatchService.RefreshOverheadVisuals(player)
 
@@ -317,10 +363,18 @@ local function payRaidCashInsuranceIfStolen(entry: CarriedEntry)
 	end
 end
 
+export type ReturnDetail = {
+	RelicName: string,
+	OwnerName: string,
+	OwnerId: number,
+	SlotIndex: number?,
+}
+
 -- One-hit intercept / thief death / thief disconnect: immediately send stolen relics back to original owner's pedestal!
-function CarryAndHatchService.ReturnStolenRelics(thief: Player, reason: string?): number
+function CarryAndHatchService.ReturnStolenRelics(thief: Player, reason: string?, interceptor: Player?): (number, {ReturnDetail})
 	local list = carriedByUser[thief.UserId]
-	if not list or #list == 0 then return 0 end
+	local details: {ReturnDetail} = {}
+	if not list or #list == 0 then return 0, details end
 
 	local char = thief.Character
 	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
@@ -339,6 +393,8 @@ function CarryAndHatchService.ReturnStolenRelics(thief: Player, reason: string?)
 			local ownerBase = owner and BaseService.GetPlayerBaseModel(owner) or nil
 			local def = RelicConfig.ById[entry.RelicId]
 			local relicName = def and def.Name or "Relic"
+			local ownerName = owner and owner.DisplayName or "Owner"
+			local targetSlot: number? = nil
 
 			if owner and ownerProf then
 				local item: DataProfileService.RelicItem = {
@@ -346,7 +402,6 @@ function CarryAndHatchService.ReturnStolenRelics(thief: Player, reason: string?)
 					RelicId = entry.RelicId,
 					Mutations = entry.Mutations,
 				}
-				local targetSlot: number? = nil
 				local origSlot = entry.StolenFromSlot
 				if ownerBase and origSlot and origSlot >= 1 then
 					local k = tostring(origSlot)
@@ -381,11 +436,33 @@ function CarryAndHatchService.ReturnStolenRelics(thief: Player, reason: string?)
 					end
 				end
 				DataProfileService.FireVFX(nil, "StolenRelicReturned", thiefOrigin, targetPos)
-				DataProfileService.Notify(owner, "RELIC RETURNED! Your " .. relicName .. " zipped right back to your base!", "Success", 4.5)
+				local slotText = targetSlot and ("Slot #" .. tostring(targetSlot)) or "Inventory"
+				if interceptor and interceptor ~= owner then
+					DataProfileService.Notify(
+						owner,
+						string.format("SAVED BY %s! Your %s returned safely to %s!", interceptor.DisplayName, relicName, slotText),
+						"Success",
+						4.5
+					)
+				else
+					DataProfileService.Notify(
+						owner,
+						string.format("RELIC RETURNED! Your %s zipped right back to %s!", relicName, slotText),
+						"Success",
+						4.5
+					)
+				end
 				DataProfileService.SyncClient(owner)
 			else
 				RelicSpawnerService.SpawnDroppedRelic(thiefOrigin, entry)
 			end
+
+			table.insert(details, {
+				RelicName = relicName,
+				OwnerName = ownerName,
+				OwnerId = ownerId,
+				SlotIndex = targetSlot,
+			})
 		end
 	end
 
@@ -395,7 +472,7 @@ function CarryAndHatchService.ReturnStolenRelics(thief: Player, reason: string?)
 			DataProfileService.SyncClient(thief)
 		end
 	end
-	return returned
+	return returned, details
 end
 
 function CarryAndHatchService.DropOneCarriedRelic(
@@ -553,12 +630,13 @@ local function resolveAndCommitHatchedRelic(
 		end
 		finalMutations = {"Neon"}
 	else
-		-- Apply player's total Luck multiplier (Index + Lucky Scanner Pass + Active Luck Boost + Server Luck)
-		local _, idxLuck = FormatUtil.GetIndexBonuses(prof.IndexCount)
+		-- Apply player's total Luck multiplier (Index + Lucky Scanner Pass + Active Luck Boost + Server Luck + Smuggler Overload)
+		local _, idxLuck = FormatUtil.GetIndexBonuses(prof.IndexCount, prof.CollectionMilestones)
 		local luck = 1 + idxLuck
 		if prof.OwnedPasses.LuckScanner then luck *= 2.0 end
 		if os.time() < prof.LuckBoostUntil then luck *= 2.0 end
 		luck *= RelicSpawnerService.GetServerLuckMultiplier()
+		luck *= WorldCycleService.GetSmugglerLuckMultiplier()
 		local meteorActive = RelicSpawnerService.IsMeteorBoostActive()
 		-- Bonus mutation roll on scan if player has luck > 1 or Meteor event is active
 		if #finalMutations == 0 and (luck > 1.05 or meteorActive) then
@@ -702,7 +780,7 @@ local function performDeRustHatch(player: Player, base: Model)
 				RelicName = def.Name,
 				Rarity = def.Rarity,
 				Mutations = FormatUtil.FormatMutations(item.Mutations),
-				Income = FormatUtil.GetRelicIncomePerSec(def.Id, item.Mutations, curProf.RebirthLevel, curProf.IndexCount, curMeta.FriendCount, curProf.OwnedPasses.DoubleCash == true, curProf.OwnedPasses.VIP == true),
+				Income = math.max(1, math.floor(FormatUtil.GetRelicIncomePerSec(def.Id, item.Mutations, curProf.RebirthLevel, curProf.IndexCount, curMeta.FriendCount, curProf.OwnedPasses.DoubleCash == true, curProf.OwnedPasses.VIP == true, curProf.CollectionMilestones) * WorldCycleService.GetSmugglerIncomeMultiplier() + 0.5)),
 				AutoPlacedSlot = autoPlacedSlot,
 			})
 		end

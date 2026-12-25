@@ -9,6 +9,7 @@ local SSS = game:GetService("ServerScriptService")
 local FormatUtil = require(RS.Shared.FormatUtil)
 local DataProfileService = require(script.Parent.DataProfileService)
 local BaseService = require(script.Parent.BaseService)
+local WorldCycleService = require(script.Parent.WorldCycleService)
 local Analytics = require(SSS:WaitForChild("Analytics"))
 
 local BaseIncomeService = {}
@@ -50,6 +51,7 @@ end
 -- Native-accelerated per-second pedestal calculation across all active players
 local function tickAllPedestals()
 	local players = Players:GetPlayers()
+	local smugglerMult = WorldCycleService.GetSmugglerIncomeMultiplier()
 	for i = 1, #players do
 		local player = players[i]
 		local prof = DataProfileService.GetProfile(player)
@@ -75,8 +77,12 @@ local function tickAllPedestals()
 					prof.IndexCount,
 					meta.FriendCount,
 					hasDouble,
-					hasVIP
+					hasVIP,
+					prof.CollectionMilestones
 				)
+				if smugglerMult > 1 then
+					rate = math.max(1, math.floor(rate * smugglerMult + 0.5))
+				end
 				totalRate += rate
 				if autoCollect then
 					autoGain += rate

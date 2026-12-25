@@ -43,15 +43,129 @@ function FormatUtil.GetRebirthMultiplier(rebirthLevel: number): number
 	return tier and tier.IncomeMult or 1.0
 end
 
-function FormatUtil.GetIndexBonuses(indexCount: number): (number, number)
-	local incomeBonus = 0
-	local luckBonus = 0
-	for _, ms in GameConfig.IndexMilestones do
-		if indexCount >= ms.Count then
-			incomeBonus = ms.IncomeBonus
-			luckBonus = ms.LuckBonus
+function FormatUtil.NormalizeMutations(mutations: {string}?): {string}
+	local seen: {[string]: boolean} = {}
+	if mutations then
+		for _, id in mutations do
+			if MutationConfig.Mutations[id] then
+				seen[id] = true
+			end
 		end
 	end
+	local out: {string} = {}
+	for _, id in MutationConfig.Order do
+		if seen[id] then
+			table.insert(out, id)
+		end
+	end
+	return out
+end
+
+function FormatUtil.MakeRelicComboKey(relicId: string, mutations: {string}?): string
+	local norm = FormatUtil.NormalizeMutations(mutations)
+	if #norm == 0 then
+		return relicId .. "|Standard"
+	end
+	return relicId .. "|" .. table.concat(norm, "+")
+end
+
+function FormatUtil.ParseRelicComboKey(comboKey: string): (string, string)
+	local sep = string.find(comboKey, "|", 1, true)
+	if not sep then
+		return comboKey, "Standard"
+	end
+	local relicId = string.sub(comboKey, 1, sep - 1)
+	local variant = string.sub(comboKey, sep + 1)
+	if variant == "" then
+		variant = "Standard"
+	end
+	return relicId, variant
+end
+
+function FormatUtil.FormatVariantLabel(mutations: {string}?): string
+	local norm = FormatUtil.NormalizeMutations(mutations)
+	if #norm == 0 then
+		return "Standard"
+	end
+	local names: {string} = {}
+	for _, id in norm do
+		local def = MutationConfig.Mutations[id]
+		table.insert(names, def and def.Name or id)
+	end
+	return table.concat(names, " + ")
+end
+
+function FormatUtil.GetCollectionProgress(
+	unlockedRelics: {[string]: boolean}?,
+	collectionMilestones: {[string]: boolean}?
+): {
+	UnlockedCombos: number,
+	TargetEntries: number,
+	UnlockedSpecies: number,
+	TotalSpecies: number,
+	Percent: number,
+	IncomeBonus: number,
+	LuckBonus: number,
+}
+	local targetEntries = math.max(1, GameConfig.CollectionIndex.TargetEntries)
+	local totalSpecies = #RelicConfig.Relics
+	local unlockedCombos = 0
+	local speciesSeen: {[string]: boolean} = {}
+	local unlockedSpecies = 0
+
+	if unlockedRelics then
+		for key, unlocked in unlockedRelics do
+			if unlocked == true then
+				unlockedCombos += 1
+				local relicId = FormatUtil.ParseRelicComboKey(key)
+				if RelicConfig.ById[relicId] and not speciesSeen[relicId] then
+					speciesSeen[relicId] = true
+					unlockedSpecies += 1
+				end
+			end
+		end
+	end
+
+	local percent = math.min(100, math.floor((unlockedCombos / targetEntries) * 100 + 1e-6))
+	local incomeBonus = 0
+	local luckBonus = 0
+	for _, ms in GameConfig.CollectionIndex.Milestones do
+		local achieved = (collectionMilestones ~= nil and collectionMilestones[ms.Id] == true) or percent >= ms.Percent
+		if achieved then
+			incomeBonus += ms.IncomeDelta
+			if ms.LuckBonus > luckBonus then
+				luckBonus = ms.LuckBonus
+			end
+		end
+	end
+	incomeBonus = math.min(GameConfig.CollectionIndex.MaxIncomeBonus, incomeBonus)
+
+	return {
+		UnlockedCombos = unlockedCombos,
+		TargetEntries = targetEntries,
+		UnlockedSpecies = unlockedSpecies,
+		TotalSpecies = totalSpecies,
+		Percent = percent,
+		IncomeBonus = incomeBonus,
+		LuckBonus = luckBonus,
+	}
+end
+
+function FormatUtil.GetIndexBonuses(indexCount: number, collectionMilestones: {[string]: boolean}?): (number, number)
+	local targetEntries = math.max(1, GameConfig.CollectionIndex.TargetEntries)
+	local percent = math.min(100, math.floor((indexCount / targetEntries) * 100 + 1e-6))
+	local incomeBonus = 0
+	local luckBonus = 0
+	for _, ms in GameConfig.CollectionIndex.Milestones do
+		local achieved = (collectionMilestones ~= nil and collectionMilestones[ms.Id] == true) or percent >= ms.Percent
+		if achieved then
+			incomeBonus += ms.IncomeDelta
+			if ms.LuckBonus > luckBonus then
+				luckBonus = ms.LuckBonus
+			end
+		end
+	end
+	incomeBonus = math.min(GameConfig.CollectionIndex.MaxIncomeBonus, incomeBonus)
 	return incomeBonus, luckBonus
 end
 
@@ -63,13 +177,14 @@ function FormatUtil.GetRelicIncomePerSec(
 	indexCount: number,
 	friendCount: number,
 	hasDoubleCash: boolean,
-	hasVIP: boolean
+	hasVIP: boolean,
+	collectionMilestones: {[string]: boolean}?
 ): number
 	local def = RelicConfig.ById[relicId]
 	if not def then return 0 end
 	local mutMult = MutationConfig.ComputeMultiplier(mutations)
 	local rebMult = FormatUtil.GetRebirthMultiplier(rebirthLevel)
-	local idxIncome, _ = FormatUtil.GetIndexBonuses(indexCount)
+	local idxIncome, _ = FormatUtil.GetIndexBonuses(indexCount, collectionMilestones)
 	local friendMult = 1 + math.min(5, friendCount) * GameConfig.FriendBonusPerFriend
 	local passMult = (hasDoubleCash and 2.0 or 1.0) * (hasVIP and 1.25 or 1.0)
 	return math.max(1, math.floor(def.BaseIncome * mutMult * rebMult * (1 + idxIncome) * friendMult * passMult + 0.5))

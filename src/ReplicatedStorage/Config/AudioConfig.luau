@@ -219,6 +219,9 @@ AudioConfig.VFXToCue = {
 	BreachWindowShatter = "WindowBreach",
 	BreachWindowOwnerPass = "SwishAction",
 	BreachWindowRestore = "RewardChime",
+	CollectionUnlock = "RewardChime",
+	SmugglerWarning = "BountyAlert",
+	SmugglerArrival = "EpicFanfare",
 } :: {[string]: string}
 
 return AudioConfig
