@@ -6,16 +6,20 @@ local PhysicsService = game:GetService("PhysicsService")
 local RS = game:GetService("ReplicatedStorage")
 
 local GameConfig = require(RS.Config.GameConfig)
+local FormatUtil = require(RS.Shared.FormatUtil)
 local DataProfileService = require(script.Parent.DataProfileService)
 local MovementAuthorityService = require(script.Parent.MovementAuthorityService)
 
 local BaseService = {}
+
+local DEFAULT_ALERT_DURATION = 9.0
 
 local baseOwners: {[number]: number} = {} -- BaseIndex -> UserId
 local userToBase: {[number]: number} = {} -- UserId -> BaseIndex
 local baseModels: {[number]: Model} = {}
 local baseIndices: {number} = {}
 local assignOrder: {number} = {}
+local alertUntilByBase: {[number]: number} = {}
 local defaultLintelColors: {[number]: Color3} = {}
 local defaultOwnerLabelColors: {[number]: Color3} = {}
 
@@ -203,6 +207,39 @@ end
 
 function BaseService.GetBaseOwnerUserId(baseIndex: number): number
 	return baseOwners[baseIndex] or 0
+end
+
+function BaseService.SyncHarborVisualState(baseIndex: number, protected: boolean?): string
+	local base = baseModels[baseIndex]
+	if not base then
+		return "AVAILABLE"
+	end
+	local nextState: string
+	if (baseOwners[baseIndex] or 0) == 0 then
+		nextState = "AVAILABLE"
+	elseif workspace:GetServerTimeNow() < (alertUntilByBase[baseIndex] or 0) then
+		nextState = "ALERT"
+	else
+		local isProt = if protected ~= nil then protected else (base:GetAttribute("ShieldProtected") == true)
+		nextState = isProt and "SHIELDED" or "UNLOCKED"
+	end
+	if base:GetAttribute("HarborVisualState") ~= nextState then
+		base:SetAttribute("HarborVisualState", nextState)
+	end
+	return nextState
+end
+
+function BaseService.TriggerBaseAlert(baseIndex: number, durationSec: number?)
+	if (baseOwners[baseIndex] or 0) == 0 then return end
+	local dur = math.clamp(durationSec or DEFAULT_ALERT_DURATION, 8.0, 10.0)
+	local targetUntil = workspace:GetServerTimeNow() + dur
+	alertUntilByBase[baseIndex] = math.max(alertUntilByBase[baseIndex] or 0, targetUntil)
+	BaseService.SyncHarborVisualState(baseIndex)
+end
+
+function BaseService.ClearBaseAlert(baseIndex: number)
+	alertUntilByBase[baseIndex] = 0
+	BaseService.SyncHarborVisualState(baseIndex)
 end
 
 function BaseService.GetUnlockedSlotCount(prof: DataProfileService.PlayerProfile): number
@@ -413,8 +450,42 @@ function BaseService.AssignBase(player: Player): number
 		meta.BaseIndex = chosen
 	end
 
+	local prof = DataProfileService.GetProfile(player)
+	local newbieActivated = false
+	if meta and prof and not prof.FirstDeRustDone then
+		local now = workspace:GetServerTimeNow()
+		local dur = GameConfig.NewbieShieldSeconds
+		meta.NewbieEndTime = now + dur
+		meta.ShieldManualOff = false
+		newbieActivated = true
+	end
+
 	BaseService.RefreshBaseVisuals(player)
 	BaseService.SetCharacterCollisionGroup(player, chosen)
+
+	local base = baseModels[chosen]
+	if base then
+		if newbieActivated and meta then
+			base:SetAttribute("NewbieEndTime", meta.NewbieEndTime)
+			base:SetAttribute("ShieldProtected", true)
+			local wall = BaseService.GetBaseShieldWall(base)
+			if wall then
+				wall.CanCollide = true
+				wall.Color = Color3.fromRGB(72, 196, 255)
+				wall.Transparency = 0.45
+			end
+			local _, shieldLbl = BaseService.GetHeaderLabels(base)
+			if shieldLbl then
+				shieldLbl.Text = "NEWBIE: " .. FormatUtil.Time(GameConfig.NewbieShieldSeconds)
+				shieldLbl.TextColor3 = Color3.fromRGB(70, 225, 255)
+			end
+			DataProfileService.Notify(player, "NEWBIE SHIELD ACTIVE (3:00)! Your base is protected while you start out!", "Success", 4.5)
+		else
+			base:SetAttribute("NewbieEndTime", 0)
+			base:SetAttribute("ShieldProtected", false)
+		end
+		BaseService.SyncHarborVisualState(chosen, newbieActivated)
+	end
 	return chosen
 end
 
@@ -427,6 +498,7 @@ function BaseService.ReleaseBase(player: Player)
 	if not idx then return end
 	baseOwners[idx] = 0
 	userToBase[player.UserId] = nil
+	alertUntilByBase[idx] = 0
 
 	local base = baseModels[idx]
 	if not base then return end
@@ -435,6 +507,8 @@ function BaseService.ReleaseBase(player: Player)
 	base:SetAttribute("RebirthLevel", 0)
 	base:SetAttribute("ShieldEndTime", 0)
 	base:SetAttribute("NewbieEndTime", 0)
+	base:SetAttribute("ShieldProtected", false)
+	base:SetAttribute("HarborVisualState", "AVAILABLE")
 
 	local ltrim = findPart(base, "LintelTrim")
 	if ltrim and defaultLintelColors[idx] then
@@ -491,6 +565,10 @@ function BaseService.Start()
 	for _, idx in baseIndices do
 		local b = baseModels[idx]
 		if b then
+			alertUntilByBase[idx] = 0
+			b:SetAttribute("ShieldProtected", false)
+			b:SetAttribute("NewbieEndTime", 0)
+			b:SetAttribute("HarborVisualState", "AVAILABLE")
 			local wall = BaseService.GetBaseShieldWall(b)
 			if wall then
 				wall.CollisionGroup = "BaseShield_" .. idx

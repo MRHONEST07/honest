@@ -4,7 +4,7 @@
 local GameConfig = {}
 
 GameConfig.GameTitle = "ABYSS STEAL: NEON BLACK MARKET"
-GameConfig.NewbieShieldSeconds = 300 -- 5 minutes absolute protection
+GameConfig.NewbieShieldSeconds = 180 -- 3 minutes FTUE newbie protection
 GameConfig.DeRustDuration = 3.0 -- 3-second laser de-rust hatch
 GameConfig.CashInsuranceRate = 0.25 -- 25% Cash guaranteed insurance on PvE loss / completed raid steal
 GameConfig.FriendBonusPerFriend = 0.10 -- +10% per friend in server
