@@ -68,7 +68,7 @@ function BlackMarketService.RefreshHotList()
 	BlackMarketService.BroadcastMarketState()
 end
 
-function BlackMarketService.GetSellPrice(item: DataProfileService.RelicItem): (number, number)
+function BlackMarketService.GetSellPrice(item: DataProfileService.RelicItem, player: Player?): (number, number)
 	local baseVal = FormatUtil.GetRelicMarketValue(item.RelicId, item.Mutations)
 	local def = RelicConfig.ById[item.RelicId]
 	local bestHot = 1.0
@@ -86,7 +86,16 @@ function BlackMarketService.GetSellPrice(item: DataProfileService.RelicItem): (n
 		end
 	end
 	local smugglerMult = WorldCycleService.GetSmugglerMarketMultiplier()
-	return math.floor(baseVal * bestHot * smugglerMult + 0.5), bestHot * smugglerMult
+	local globalCashMult = WorldCycleService.GetGlobalCashMultiplier()
+	local passMult = 1.0
+	if player ~= nil then
+		local prof = DataProfileService.GetProfile(player)
+		if prof then
+			passMult = FormatUtil.GetPassCashMultiplier(prof.OwnedPasses.DoubleCash == true, prof.OwnedPasses.VIP == true)
+		end
+	end
+	local totalMult = bestHot * smugglerMult * globalCashMult * passMult
+	return math.floor(baseVal * totalMult + 0.5), totalMult
 end
 
 function BlackMarketService.UpdateWorldBoards()
@@ -121,6 +130,7 @@ function BlackMarketService.GetSnapshot()
 		RefreshAt = hotListRefreshAt,
 		RefreshRemaining = math.max(0, hotListRefreshAt - os.time()),
 		SmugglerSellMult = WorldCycleService.GetSmugglerMarketMultiplier(),
+		GlobalCashMult = WorldCycleService.GetGlobalCashMultiplier(),
 	}
 end
 
@@ -154,7 +164,7 @@ function BlackMarketService.HandleInstantSell(player: Player, itemUid: string): 
 		return false
 	end
 
-	local price, mult = BlackMarketService.GetSellPrice(item)
+	local price, mult = BlackMarketService.GetSellPrice(item, player)
 	local streetCut = BountyService.GetStreetCutBonus(player)
 	local finalPrice = math.floor(price * (1 + streetCut) + 0.5)
 	table.remove(prof.Inventory, foundIdx)

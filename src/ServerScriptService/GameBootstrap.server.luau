@@ -321,9 +321,9 @@ local function onPlayerReady(player: Player)
 	end
 	DataProfileService.SyncClient(player)
 
-	-- Private Server welcome notice
-	if game.PrivateServerId ~= "" and game.PrivateServerOwnerId ~= 0 then
-		DataProfileService.Notify(player, "PRIVATE NEON SERVER - Safe PvE Salvage & Fusion Mode!", "Success", 5)
+	-- Private Server balance notice
+	if game.PrivateServerId ~= "" then
+		DataProfileService.Notify(player, "PRIVATE SERVER — Safe Salvage Mode (Smuggler Overload disabled for balance).", "Info", 5.5)
 	end
 end
 

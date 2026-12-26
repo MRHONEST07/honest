@@ -6,6 +6,15 @@ local GameConfig = {}
 GameConfig.GameTitle = "ABYSS STEAL: NEON BLACK MARKET"
 GameConfig.NewbieShieldSeconds = 180 -- 3 minutes FTUE newbie protection
 GameConfig.DeRustDuration = 3.0 -- 3-second laser de-rust hatch
+GameConfig.InstantDeRustDuration = 0.5 -- InstantDeRust GamePass laser scan duration
+GameConfig.EmergencyShieldDuration = 30 -- Remote EmergencyShield DevProduct lock duration
+GameConfig.KeepRelicsWindowSeconds = 5.0 -- KeepRelics rescue countdown window on PvE/Wave KO
+GameConfig.KeepRelicsMinRarityRank = 3 -- Epic (3), Legendary (4), Mythic (5), Secret (6)
+GameConfig.GlobalDoubleCashDuration = 900 -- 15-minute server-wide 2x cash boost
+GameConfig.StarterPackCashGrant = 5000 -- One-time deterministic StarterPack cash grant
+GameConfig.StarterPackShieldBonus = 15 -- +15s base shield duration for StarterPack owners
+GameConfig.VIPShieldBonus = 10 -- +10s base shield duration for VIP owners
+GameConfig.VIPIncomeBonus = 0.5 -- +0.5x permanent cash multiplier for VIP owners
 GameConfig.CashInsuranceRate = 0.25 -- 25% Cash guaranteed insurance on PvE loss / completed raid steal
 GameConfig.FriendBonusPerFriend = 0.10 -- +10% per friend in server
 GameConfig.DayDuration = 180
@@ -123,22 +132,29 @@ GameConfig.SpinWheelPrizes = {
 	{Id = "leg_glitch", Label = "Glitch Legendary Relic!", Type = "Relic", RelicId = "l_solar_crown", Mutations = {"Glitch"}, Weight = 2, Percent = 2},
 }
 
--- Monetization Catalog (Replace 0 IDs with your published Creator Hub Pass/Product IDs!)
--- Studio Sandbox Mode allows safe testing of every perk when ID == 0 in RunService:IsStudio()!
+-- 100% Deterministic (Non-PRI) Monetization Catalog (Replace 0 IDs with published Creator Hub IDs!)
+-- Studio Sandbox Mode allows safe testing of every perk when ID == 0 in RunService:IsStudio().
+GameConfig.GamePassOrder = {
+	"StarterPack", "AutoCollect", "DoubleCash", "ExtraCarry", "InstantDeRust", "VIP", "RaidUtility",
+}
 GameConfig.GamePasses = {
-	StarterPack = {Id = 0, Key = "StarterPack", Name = "Starter Boost Pack", PriceRobux = 49, IsRandomItem = false, Description = "+$1,500 Cash, +15% Permanent Speed & Starter Neon Relic!"},
-	AutoCollect = {Id = 0, Key = "AutoCollect", Name = "Auto-Collect Base", PriceRobux = 99, IsRandomItem = false, Description = "Automatically banks pedestal cash every second - no pad stepping needed!"},
-	ExtraCarry = {Id = 0, Key = "ExtraCarry", Name = "+1 Extra Carry Slot", PriceRobux = 149, IsRandomItem = false, Description = "Carry an extra relic at once (stacks with Carry Capacity Rig up to 5!)."},
-	LuckScanner = {Id = 0, Key = "LuckScanner", Name = "Lucky Laser Scanner", PriceRobux = 199, IsRandomItem = true, Description = "Permanent 2x higher chance of rare & mutated relics during 3s De-Rust!"},
-	DoubleCash = {Id = 0, Key = "DoubleCash", Name = "2x Pedestal Income", PriceRobux = 349, IsRandomItem = false, Description = "Permanent 2x multiplier on ALL base pedestal cash generation!"},
-	VIP = {Id = 0, Key = "VIP", Name = "VIP Neon Tycoon", PriceRobux = 499, IsRandomItem = false, Description = "Golden VIP Base Trim, [VIP] Tag, +25% Cash & Daily Bonus Spin!"},
+	StarterPack = {Id = 0, Key = "StarterPack", Name = "Starter Boost Pack", PriceRobux = 149, IsRandomItem = false, Description = "+$5,000 One-Time Cash, +15% Permanent Speed, +15s Base Shield & -15% Stun Baton CD (No random items)."},
+	AutoCollect = {Id = 0, Key = "AutoCollect", Name = "Auto-Collect Base", PriceRobux = 149, IsRandomItem = false, Description = "All 24 pedestals auto-bank cash directly to your wallet every second."},
+	DoubleCash = {Id = 0, Key = "DoubleCash", Name = "2x Cash Empire", PriceRobux = 299, IsRandomItem = false, Description = "Permanent 2x multiplier on ALL Base Pedestals AND Black Market instant sells!"},
+	ExtraCarry = {Id = 0, Key = "ExtraCarry", Name = "+2 Extra Carry Slots", PriceRobux = 199, IsRandomItem = false, Description = "Permanently adds +2 Relic Carry Slots for field runs (stacks up to 6 slots!)."},
+	InstantDeRust = {Id = 0, Key = "InstantDeRust", Name = "Instant Laser De-Rust", PriceRobux = 149, IsRandomItem = false, Description = "Cuts Base Laser De-Rust scan time from 3.0s down to 0.5s permanently."},
+	VIP = {Id = 0, Key = "VIP", Name = "VIP Neon Tycoon", PriceRobux = 449, IsRandomItem = false, Description = "+0.5x Permanent Cash (Pedestals & Market), +10s Vault Shield, Gilded Door Trim & [VIP] Overhead Tag!"},
+	RaidUtility = {Id = 0, Key = "RaidUtility", Name = "Tactical Raid Utility", PriceRobux = 249, IsRandomItem = false, Description = "Cuts 2F Breach tracking 4.0s -> 2.5s, -20% Gadget CDs, +1.5s Cloak, +2.5m Intercept & faster Shove!"},
 }
 
+GameConfig.DevProductOrder = {
+	"GlobalDoubleCash", "SummonSmuggler", "EmergencyShield", "KeepRelics",
+}
 GameConfig.DevProducts = {
-	SaveMyLoot = {Id = 0, Key = "SaveMyLoot", Name = "Save My Loot!", PriceRobux = 29, IsRandomItem = false, Description = "Instantly rescue your dropped relic & teleport safely back to your base!"},
-	ShieldExtend = {Id = 0, Key = "ShieldExtend", Name = "Mega Shield (+180s)", PriceRobux = 39, IsRandomItem = false, Description = "Instantly lock & extend your base laser shield by +3 minutes!"},
-	ServerLuck2x = {Id = 0, Key = "ServerLuck2x", Name = "Server 2x Luck (15m)", PriceRobux = 99, IsRandomItem = true, Description = "Boosts Luck 2x for EVERY player in the server for 15 minutes with global shoutout!"},
-	ShieldBreaker = {Id = 0, Key = "ShieldBreaker", Name = "Tactical Shield Pulse", PriceRobux = 59, IsRandomItem = false, Description = "Disables nearest non-newbie rival shield (15m target immunity enforced for fairness!)."},
+	GlobalDoubleCash = {Id = 0, Key = "GlobalDoubleCash", Name = "Global 2x Cash (15m)", PriceRobux = 249, IsRandomItem = false, Description = "2x Pedestal & Black Market Cash for the ENTIRE server for 15 minutes + Global Shoutout!"},
+	SummonSmuggler = {Id = 0, Key = "SummonSmuggler", Name = "Summon Smuggler Barge", PriceRobux = 499, IsRandomItem = false, Description = "Instantly triggers a deterministic Smuggler Overload (90s, 3 Guaranteed Cargo, 2x Cash) + Global Shoutout! (Public Servers)"},
+	EmergencyShield = {Id = 0, Key = "EmergencyShield", Name = "Emergency Remote Shield", PriceRobux = 39, IsRandomItem = false, Description = "Remotely locks your Vault Shield for 30s from anywhere, evicts intruders & seals shattered 2F windows!"},
+	KeepRelics = {Id = 0, Key = "KeepRelics", Name = "Keep Relics Rescue", PriceRobux = 49, IsRandomItem = false, Description = "5s rescue window on PvE/Wave KO with Epic+ relics: saves dropped loot & warps it safely to your Harbor!"},
 }
 
 return GameConfig

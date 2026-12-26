@@ -34,12 +34,26 @@ export type CarriedEntry = {
 	BountyAwarded: boolean?,
 }
 
+export type RescueItemEntry = {
+	Item: CarriedEntry,
+	WorldModel: Model?,
+}
+
+export type RescueBatch = {
+	Entries: {RescueItemEntry},
+	BestName: string,
+	BestRarity: string,
+	BestRank: number,
+	DroppedAt: number,
+	ExpiresAt: number,
+}
+
 local CarryAndHatchService = {}
 
 local carriedByUser: {[number]: {CarriedEntry}} = {}
 local hatchingByUser: {[number]: boolean} = {}
 local pendingHatchByUser: {[number]: CarriedEntry} = {}
-local lastDroppedItemByUser: {[number]: {Item: CarriedEntry, WorldModel: Model?, DroppedAt: number}} = {}
+local lastDroppedBatchByUser: {[number]: RescueBatch} = {}
 local raidStealCallback: ((thief: Player, baseIndex: number, slotIndex: number) -> boolean)? = nil
 local stolenCarryCallback: ((thief: Player) -> ())? = nil
 local relicGrabbedCallback: ((player: Player, grabPos: Vector3) -> ())? = nil
@@ -71,7 +85,7 @@ function CarryAndHatchService.GetMaxCarrySlots(prof: DataProfileService.PlayerPr
 	local carryLv = math.clamp(prof.Upgrades.CarryCapacity or 0, 0, 3)
 	local slots = 1 + carryLv
 	if prof.OwnedPasses.ExtraCarry then
-		slots += 1
+		slots += 2
 	end
 	return slots
 end
@@ -99,20 +113,77 @@ function CarryAndHatchService.GetCarrySlowPenalty(player: Player): number
 	return math.min(0.50, penalty)
 end
 
-function CarryAndHatchService.GetLastDroppedForRescue(player: Player)
-	local rec = lastDroppedItemByUser[player.UserId]
+local function recordRescueBatchIfHighRarity(player: Player, entries: {RescueItemEntry})
+	if #entries == 0 then return end
+	local bestDef: any = nil
+	local bestRank = 0
+	for _, rec in entries do
+		local def = RelicConfig.ById[rec.Item.RelicId]
+		if def then
+			local rank = GameConfig.RarityRank[def.Rarity] or 1
+			if rank > bestRank then
+				bestRank = rank
+				bestDef = def
+			end
+		end
+	end
+	if not bestDef or bestRank < GameConfig.KeepRelicsMinRarityRank then
+		return
+	end
+	local now = workspace:GetServerTimeNow()
+	lastDroppedBatchByUser[player.UserId] = {
+		Entries = entries,
+		BestName = bestDef.Name,
+		BestRarity = bestDef.Rarity,
+		BestRank = bestRank,
+		DroppedAt = now,
+		ExpiresAt = now + 15,
+	}
+	local saveRe = RS.Remotes:FindFirstChild("SaveLootPrompt") :: RemoteEvent?
+	if saveRe then
+		saveRe:FireClient(player, {
+			RelicName = bestDef.Name,
+			Rarity = bestDef.Rarity,
+			Count = #entries,
+			Duration = GameConfig.KeepRelicsWindowSeconds,
+			PriceRobux = GameConfig.DevProducts.KeepRelics.PriceRobux,
+			ProductKey = "KeepRelics",
+		})
+	end
+end
+
+function CarryAndHatchService.GetLastDroppedForRescue(player: Player): RescueBatch?
+	local rec = lastDroppedBatchByUser[player.UserId]
 	if not rec then
 		return nil
 	end
-	if not rec.WorldModel or not rec.WorldModel.Parent or (workspace:GetServerTimeNow() - rec.DroppedAt) > 15 then
-		lastDroppedItemByUser[player.UserId] = nil
+	if workspace:GetServerTimeNow() > rec.ExpiresAt then
+		lastDroppedBatchByUser[player.UserId] = nil
+		return nil
+	end
+	local anyAlive = false
+	for _, itemRec in rec.Entries do
+		if itemRec.WorldModel and itemRec.WorldModel.Parent then
+			anyAlive = true
+			break
+		end
+	end
+	if not anyAlive then
+		lastDroppedBatchByUser[player.UserId] = nil
 		return nil
 	end
 	return rec
 end
 
+function CarryAndHatchService.ExtendRescueWindow(player: Player, extraSeconds: number)
+	local rec = lastDroppedBatchByUser[player.UserId]
+	if rec then
+		rec.ExpiresAt = math.max(rec.ExpiresAt, workspace:GetServerTimeNow() + extraSeconds)
+	end
+end
+
 function CarryAndHatchService.ClearLastDroppedForRescue(player: Player)
-	lastDroppedItemByUser[player.UserId] = nil
+	lastDroppedBatchByUser[player.UserId] = nil
 end
 
 function CarryAndHatchService.RefreshOverheadVisuals(player: Player)
@@ -511,19 +582,9 @@ function CarryAndHatchService.DropOneCarriedRelic(
 
 	local def = RelicConfig.ById[entry.RelicId]
 	if offerSaveLoot then
-		lastDroppedItemByUser[player.UserId] = {
-			Item = entry,
-			WorldModel = worldModel,
-			DroppedAt = workspace:GetServerTimeNow(),
-		}
-		local saveRe = RS.Remotes:FindFirstChild("SaveLootPrompt") :: RemoteEvent?
-		if saveRe and def then
-			saveRe:FireClient(player, {
-				RelicName = def.Name,
-				Rarity = def.Rarity,
-				Duration = 3.5,
-			})
-		end
+		recordRescueBatchIfHighRarity(player, {
+			{Item = entry, WorldModel = worldModel},
+		})
 	end
 
 	DataProfileService.Notify(player, "Dropped " .. (def and def.Name or "Relic") .. " (" .. reason .. ")!", "Warning", 3)
@@ -549,34 +610,19 @@ function CarryAndHatchService.DropCarriedRelics(player: Player, reason: string, 
 	local clampedX = (clampedZ < -180) and math.clamp(dropOrigin.X, -102, 102) or math.clamp(dropOrigin.X, -300, 300)
 	dropOrigin = Vector3.new(clampedX, TsunamiConfig.GetFloorYAtZ(clampedZ), clampedZ)
 	local droppedCount = #list
-	local bestDropped: CarriedEntry? = nil
-	local bestWorldModel: Model? = nil
+	local rescueEntries: {RescueItemEntry} = {}
 
 	for idx, entry in list do
 		local spread = Vector3.new(math.cos(idx * 2.1) * 3.5, 0, math.sin(idx * 2.1) * 3.5)
 		local worldModel = RelicSpawnerService.SpawnDroppedRelic(dropOrigin + spread, entry)
-		bestDropped = entry
-		bestWorldModel = worldModel
+		table.insert(rescueEntries, {Item = entry, WorldModel = worldModel})
 	end
 
 	carriedByUser[player.UserId] = {}
 	CarryAndHatchService.RefreshOverheadVisuals(player)
 
-	if offerSaveLoot and bestDropped then
-		lastDroppedItemByUser[player.UserId] = {
-			Item = bestDropped,
-			WorldModel = bestWorldModel,
-			DroppedAt = workspace:GetServerTimeNow(),
-		}
-		local saveRe = RS.Remotes:FindFirstChild("SaveLootPrompt") :: RemoteEvent?
-		local def = RelicConfig.ById[bestDropped.RelicId]
-		if saveRe and def then
-			saveRe:FireClient(player, {
-				RelicName = def.Name,
-				Rarity = def.Rarity,
-				Duration = 3.5,
-			})
-		end
+	if offerSaveLoot and #rescueEntries > 0 then
+		recordRescueBatchIfHighRarity(player, rescueEntries)
 	end
 
 	DataProfileService.Notify(player, "Dropped " .. droppedCount .. " relic(s) (" .. reason .. ")!", "Warning", 3)
@@ -630,10 +676,9 @@ local function resolveAndCommitHatchedRelic(
 		end
 		finalMutations = {"Neon"}
 	else
-		-- Apply player's total Luck multiplier (Index + Lucky Scanner Pass + Active Luck Boost + Server Luck + Smuggler Overload)
+		-- Apply player's total free Luck multiplier (Index Milestones + Free Daily/Wheel Boost + Smuggler Overload)
 		local _, idxLuck = FormatUtil.GetIndexBonuses(prof.IndexCount, prof.CollectionMilestones)
 		local luck = 1 + idxLuck
-		if prof.OwnedPasses.LuckScanner then luck *= 2.0 end
 		if os.time() < prof.LuckBoostUntil then luck *= 2.0 end
 		luck *= RelicSpawnerService.GetServerLuckMultiplier()
 		luck *= WorldCycleService.GetSmugglerLuckMultiplier()
@@ -752,14 +797,25 @@ local function performDeRustHatch(player: Player, base: Model)
 			DataProfileService.FireVFX(nil, "DeRustStart", pad.Position)
 		end
 
-		-- 3.0-second dramatic countdown!
-		for step = 3, 1, -1 do
+		-- 3.0s standard countdown (0.5s with InstantDeRust pass)
+		local isInstant = prof.OwnedPasses.InstantDeRust == true
+		if isInstant then
 			if statusLbl then
-				statusLbl.Text = string.format("LASER DE-RUSTING... %ds", step)
+				statusLbl.Text = string.format("INSTANT DE-RUST... %.1fs", GameConfig.InstantDeRustDuration)
 			end
-			task.wait(GameConfig.DeRustDuration / 3)
+			task.wait(GameConfig.InstantDeRustDuration)
 			if not player.Parent or pendingHatchByUser[uid] ~= entry then
 				return
+			end
+		else
+			for step = 3, 1, -1 do
+				if statusLbl then
+					statusLbl.Text = string.format("LASER DE-RUSTING... %ds", step)
+				end
+				task.wait(GameConfig.DeRustDuration / 3)
+				if not player.Parent or pendingHatchByUser[uid] ~= entry then
+					return
+				end
 			end
 		end
 
@@ -780,7 +836,7 @@ local function performDeRustHatch(player: Player, base: Model)
 				RelicName = def.Name,
 				Rarity = def.Rarity,
 				Mutations = FormatUtil.FormatMutations(item.Mutations),
-				Income = math.max(1, math.floor(FormatUtil.GetRelicIncomePerSec(def.Id, item.Mutations, curProf.RebirthLevel, curProf.IndexCount, curMeta.FriendCount, curProf.OwnedPasses.DoubleCash == true, curProf.OwnedPasses.VIP == true, curProf.CollectionMilestones) * WorldCycleService.GetSmugglerIncomeMultiplier() + 0.5)),
+				Income = math.max(1, math.floor(FormatUtil.GetRelicIncomePerSec(def.Id, item.Mutations, curProf.RebirthLevel, curProf.IndexCount, curMeta.FriendCount, curProf.OwnedPasses.DoubleCash == true, curProf.OwnedPasses.VIP == true, curProf.CollectionMilestones) * WorldCycleService.GetSmugglerIncomeMultiplier() * WorldCycleService.GetGlobalCashMultiplier() + 0.5)),
 				AutoPlacedSlot = autoPlacedSlot,
 			})
 		end
@@ -956,7 +1012,7 @@ function CarryAndHatchService.Start()
 		carriedByUser[player.UserId] = nil
 		hatchingByUser[player.UserId] = nil
 		pendingHatchByUser[player.UserId] = nil
-		lastDroppedItemByUser[player.UserId] = nil
+		lastDroppedBatchByUser[player.UserId] = nil
 	end)
 end
 

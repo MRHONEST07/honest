@@ -4,7 +4,7 @@
 
 ---
 
-## 已完成里程碑（截至 PR #39 / `main` `908948e` + PR #40 分支开发中）
+## 已完成里程碑（截至 PR #40 + Biomes 7–16 / `main` `eb1e011` + PR #41 分支开发中）
 
 - **v2.0 核心重构与场景打磨（PR #21–#23，Cloud `v66`–`v75`）**
   - 完成 1,600-stud 6 区霓虹阶梯长廊、固定分档波次与 `Neon Bounty` 电子通缉。
@@ -21,10 +21,15 @@
 - **PR #39（`908948e`）：屋顶状态灯带、3 分钟新手盾与抢劫/破窗警报**
   - 新增轻量客户端 `HarborRoofStripController.client.luau`（0 光源、0 粒子），按 `HarborVisualState` 切换 `AVAILABLE`/`UNLOCKED`/`SHIELDED`/`ALERT` 红蓝闪烁。
   - 将新手保护盾提升至 **3 分钟（`180s`）** 并加入 30s 倒计时预警；新增高价值偷窃与 2F 破窗全局 `HarborAlertBanner`。
-- **PR #40（分支 `feat/codex-cycle-raid-chase`，待审核未合并）：永久图鉴 + 6 分钟走私船周期事件 + 偷窃追逐补强**
-  - **永久遗物图鉴（Collection Index）**：新增 `UnlockedRelics` 与 `CollectionMilestones` 永久存档（向后兼容旧 `Index` 存档，被偷/重生永不清空）；按 `(种类 + 变异词条)` 组合解锁并弹出轻量 `CollectionUnlockToast`；按 `25% / 50% / 75% / 100%` 发放永久收益加成（累计最高 `+0.50x`）与幸运加成；`Panels.luau` 升级为 Galaxy A06 适配的 2 列图鉴面板（进度条、里程碑徽标、稀有度筛选、未解锁剪影）。
-  - **每 6 分钟「Smuggler Overload / 走私船降临」周期事件**：`WorldCycleService` 每 `360s` 触发（前 `15s` 全服轻量预告，持续 `90s`），`RelicSpawnerService` 刷新 3 件明牌保底高稀有遗物（`Zone1` Legendary / `Zone2` Mythic / `Zone3` 70% Mythic · 30% Secret，0 光源、0 额外粒子），并发放 `2.0x` 收益 / `1.5x` 黑市卖出 / `2.0x` 幸运窗口；HUD 顶部展示 `SmugglerEventPill` 倒计时条。
-  - **偷窃搬运追逐机制补强**：抱起赃物瞬间立即向房主弹窗报警（`OwnerRaidAlert`）并触发目标基地 `ALERT` 红蓝闪烁；携赃施加 `0.72x` 无豁免移速惩罚 + `+0.15/件` 负重减速，并全面禁用攻击/位移道具、喷射背包、跳台、Overdrive 加速与主动推击；房主或路人近战/推击命中（`[1]` 电击棍或 `[F]`/`INTERCEPT` 双模式推击）立即无视免疫把赃物安全传回原金库对应槽位并给予拦截者清晰反馈。
+- **PR #40（`eb1e011`，含 Biomes 7–16 `d647ff2`）：永久图鉴 + 6 分钟走私船周期事件 + 偷窃追逐补强**
+  - **永久遗物图鉴（Collection Index）**：新增 `UnlockedRelics` 与 `CollectionMilestones` 永久存档（向后兼容旧 `Index` 存档，被偷/重生永不清空）；按 `(种类 + 变异词条)` 组合解锁并弹出轻量 `CollectionUnlockToast`；按 `25% / 50% / 75% / 100%` 发放永久收益加成（累计最高 `+0.50x`）与幸运加成；`Panels.luau` 升级为 Galaxy A06 适配的 2 列图鉴面板。
+  - **每 6 分钟「Smuggler Overload / 走私船降临」周期事件**：`WorldCycleService` 每 `360s` 触发（前 `15s` 全服轻量预告，持续 `90s`），`RelicSpawnerService` 刷新 3 件明牌保底高稀有遗物，并发放 `2.0x` 收益 / `1.5x` 黑市卖出 / `2.0x` 幸运窗口；HUD 顶部展示 `SmugglerEventPill` 倒计时条。
+  - **偷窃搬运追逐机制补强**：抱起赃物瞬间触发 `OwnerRaidAlert` 与 `ALERT` 红蓝闪烁；携赃施加 `0.72x` 无豁免移速惩罚 + `+0.15/件` 负重减速并禁用道具/喷射背包/跳台/Overdrive/主动推击；`[1]`/`[F]` 命中无视免疫精准返还原槽。
+- **PR #41（分支 `feat/monetization-nonpri-sessionlock`，待审核未合并）：100% 非 PRI 商业化矩阵 + SessionLock 加固 + 私服平衡 + 商店/警报 UI**
+  - **SessionLock 防复制加固**：`DataProfileService` 补充 `UpdateAsync` 原子 `ActiveJobId` + `SessionHeartbeat`（兼容 Studio `game.JobId == ""`），45s 心跳续租 + 120s 异常断线接管 + `BindToClose` 安全落盘；新增 `ClaimedStarterPackCash` 防重领标记、`FirstFunnelFlags` 与 50 条 `RecentPurchaseIds` 环形幂等缓存（兼容迁移旧 `Receipts`/`ReceiptOrder`）。
+  - **100% 确定性（非 PRI）商业化矩阵**：移除 `LuckScanner` / `SaveMyLoot` / `ShieldExtend` / `ServerLuck2x` / `ShieldBreaker`；重塑为 **7 GamePass**（`StarterPack` / `AutoCollect` / `DoubleCash` / `ExtraCarry` / `InstantDeRust` / `VIP` / `RaidUtility`）+ **4 DevProduct**（`GlobalDoubleCash` / `SummonSmuggler` / `EmergencyShield` / `KeepRelics`），全部 `IsRandomItem = false`、占位 `Id = 0` 严格拦截（绝不调用 `UserOwnsGamePassAsync(uid, 0)`）。
+  - **私服防空城平衡**：检测 `game.PrivateServerId ~= ""` 自动关闭 Smuggler Overload 周期刷新与倍率，并在 `SummonSmuggler` 购买前拦截提示防止玩家白花钱。
+  - **商店 UI、防挫败快捷入口与漏斗埋点**：`Panels.luau` 重构为「PASSES / BOOSTS」两栏确定性商店（Galaxy A06 友好、0 新增光源/粒子）；`HarborAlertBanner` 为房主偷家/破窗警报增加 `LOCK SHIELD 39 R$` 快捷按钮；淘汰保货弹窗改为 5s 倒计时 `KEEP RELICS (49 R$)`；补齐 `FirstRaidOrBreach`、`FirstRebirth`、`FirstPurchase` 漏斗埋点。
 
 *(历史验收明细与技术红线见 `docs/handoff.md`，v2.0 玩法定稿见 `docs/v2-tsunami-redesign.md`。)*
 
@@ -32,20 +37,20 @@
 
 ## 当前目标（Current Goal）
 
-### P0：审核并合并 PR #40，随后在 Studio 同步实测并手动 Save / Publish
+### P0：审核并合并 PR #41，随后在 Creator Hub 创建 Pass/Product 并同步 Studio 实测
 - **要达成什么效果 / 玩家体验**
-  - 完成 PR #40 代码审阅与合并，在本地 Studio（8 座半圆港湾 + `SmoothPlastic` 场景）中同步最新脚本并做完整冒烟与双人联机验证。
+  - 完成 PR #41 代码审阅与合并，在 Roblox Creator Hub 创建 7 个 GamePass + 4 个 DevProduct 并把真实 ID 回填 `GameConfig.luau`，同步到 Studio 完成发布前校验。
 - **验收标准（Acceptance Criteria）**
-  - [ ] 审阅并合并 PR #40（`feat/codex-cycle-raid-chase` → `main`）。
-  - [ ] Studio 同步实测：**永久图鉴**（去锈解锁弹窗、被偷/重生保留、25/50/75/100% 加成）、**6 分钟周期事件**（Studio `SMUGGLER 5s` 调试触发、预告/明牌高稀有掉落/2x 收益/1.5x 卖出）、**偷窃追逐闭环**（红蓝 `ALERT`、携赃减速禁用道具/喷射背包、路人/房主 `[1]`/`[F]` 拦截瞬返原槽）。
-  - [ ] 肉眼确认 8 座半圆港湾（`SmoothPlastic`）+ 屋顶霓虹灯带 + 6 座圆形穹顶视觉后，由人工 **手动 Save / Publish 到 Roblox 云端**。
+  - [ ] 审阅并合并 PR #41（`feat/monetization-nonpri-sessionlock` → `main`）。
+  - [ ] 在 Studio Sandbox 模式实测：7 个确定性 Pass、`GlobalDoubleCash`/`SummonSmuggler`/`EmergencyShield`/`KeepRelics`、私服 Smuggler 自动关闭、SessionLock 无报错及「PASSES / BOOSTS」商店 UI。
+  - [ ] 在 Creator Hub 创建并回填 7 Pass / 4 Product 真实 ID，设置 `Maximum Visitor Count = 8` 与 Avatar 锁死 `R15`，最后手动 **Alt+P Save / Publish 到 Roblox 云端**。
 
 ### P1：双人联机 / 手机真机实测与上线前配置核对
 - **要达成什么效果 / 玩家体验**
   - 在双人联机与真实中低端安卓机（如 Galaxy A06）下实测帧率与小屏 HUD 布局，并核齐上线前商业化与留存配置。
 - **验收标准（Acceptance Criteria）**
   - [ ] Galaxy A06 真机实测：60 FPS 帧率红线、2 列图鉴面板滑动与剪影可读性、`SmugglerEventPill` 与 `HarborAlertBanner`/`ToastStack` 避让、以及追窃 `INTERCEPT` 按钮手感。
-  - [ ] 核对 **商业化与留存上线清单**（`README.md`：API Services、RTBF key、6 GamePass 与 4 DevProduct 正式 ID、6 分钟事件与波次节奏留存数据）。
+  - [ ] 核对 **商业化与留存上线清单**（`README.md`：API Services、RTBF key、7 GamePass 与 4 DevProduct 正式 ID、6 分钟事件与波次节奏留存数据）。
 
 ---
 

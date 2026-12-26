@@ -176,4 +176,17 @@ function UpgradeConfig.GetGadgetCooldown(gadgetId: string, level: number): numbe
 	return math.max(3, base - math.max(0, level - 1) * 1.8)
 end
 
+function UpgradeConfig.GetEffectiveGadgetCooldown(gadgetId: string, level: number, ownedPasses: {[string]: boolean}?): number
+	local cd = UpgradeConfig.GetGadgetCooldown(gadgetId, level)
+	if ownedPasses then
+		if ownedPasses.RaidUtility then
+			cd *= 0.80
+		end
+		if ownedPasses.StarterPack and gadgetId == "StunBaton" then
+			cd *= 0.85
+		end
+	end
+	return math.max(1.8, math.floor(cd * 10 + 0.5) / 10)
+end
+
 return UpgradeConfig

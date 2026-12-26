@@ -73,6 +73,10 @@ function RelicSpawnerService.GetMeteorBoostEndsAt(): number
 end
 
 function RelicSpawnerService.SetSmugglerBoost(enabled: boolean, durationSec: number?)
+	if game.PrivateServerId ~= "" then
+		smugglerBoostUntil = 0
+		return
+	end
 	if enabled then
 		smugglerBoostUntil = workspace:GetServerTimeNow() + (durationSec or GameConfig.SmugglerEvent.DurationSeconds)
 	else
@@ -81,6 +85,9 @@ function RelicSpawnerService.SetSmugglerBoost(enabled: boolean, durationSec: num
 end
 
 function RelicSpawnerService.IsSmugglerBoostActive(): boolean
+	if game.PrivateServerId ~= "" then
+		return false
+	end
 	return workspace:GetServerTimeNow() < smugglerBoostUntil
 end
 
@@ -712,6 +719,9 @@ function RelicSpawnerService.ClearSmugglerDrops()
 end
 
 function RelicSpawnerService.SpawnSmugglerCargoDrops(durationSec: number?): {string}
+	if game.PrivateServerId ~= "" then
+		return {}
+	end
 	ensureFolders()
 	local dur = durationSec or GameConfig.SmugglerEvent.DurationSeconds
 	local zones = GameConfig.SmugglerEvent.DropZones

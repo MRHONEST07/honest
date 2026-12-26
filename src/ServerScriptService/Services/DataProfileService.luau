@@ -42,14 +42,19 @@ export type PlayerProfile = {
 	UnlockedRelics: {[string]: boolean},
 	CollectionMilestones: {[string]: boolean},
 	OwnedPasses: {[string]: boolean},
+	ClaimedStarterPackCash: boolean,
+	FirstFunnelFlags: {[string]: boolean},
 	LuckBoostUntil: number,
 	DailyStreak: number,
 	LastDailyClaim: number,
 	SessionPlaySeconds: number,
 	ClaimedWheelMilestones: {[string]: boolean},
 	FreeSpins: number,
-	Receipts: {[string]: boolean},
-	ReceiptOrder: {string},
+	RecentPurchaseIds: {string},
+	Receipts: {[string]: boolean}?,
+	ReceiptOrder: {string}?,
+	ActiveJobId: string?,
+	SessionHeartbeat: number?,
 	SessionLock: string?,
 	SessionTimestamp: number?,
 }
@@ -58,10 +63,12 @@ local DataProfileService = {}
 
 local PROFILE_STORE_NAME = "AbyssSteal_Profiles_v1"
 local LB_COINS_NAME = "AbyssSteal_TopCoins_v1"
-local SESSION_ID = HttpService:GenerateGUID(false)
+local SESSION_GUID = HttpService:GenerateGUID(false)
+local ACTIVE_JOB_ID = if game.JobId ~= "" then game.JobId else ("Studio_" .. SESSION_GUID)
 local MAX_LOAD_RETRIES = 4
-local SESSION_LOCK_STALE_SECONDS = 180
-local MAX_RECEIPT_HISTORY = 200
+local SESSION_LOCK_STALE_SECONDS = 120
+local SESSION_HEARTBEAT_INTERVAL = 45
+local MAX_RECENT_PURCHASE_IDS = 50
 
 local profileStore: GlobalDataStore? = nil
 local topCoinsStore: OrderedDataStore? = nil
@@ -132,15 +139,20 @@ local function createDefaultProfile(): PlayerProfile
 		UnlockedRelics = {},
 		CollectionMilestones = {},
 		OwnedPasses = {},
+		ClaimedStarterPackCash = false,
+		FirstFunnelFlags = {},
 		LuckBoostUntil = 0,
 		DailyStreak = 0,
 		LastDailyClaim = 0,
 		SessionPlaySeconds = 0,
 		ClaimedWheelMilestones = {},
 		FreeSpins = 1,
+		RecentPurchaseIds = {},
 		Receipts = {},
 		ReceiptOrder = {},
-		SessionLock = SESSION_ID,
+		ActiveJobId = ACTIVE_JOB_ID,
+		SessionHeartbeat = os.time(),
+		SessionLock = ACTIVE_JOB_ID,
 		SessionTimestamp = os.time(),
 	}
 end
@@ -178,9 +190,44 @@ local function reconcileProfile(raw: any): PlayerProfile
 	if typeof(raw.UnlockedRelics) ~= "table" then raw.UnlockedRelics = {} end
 	if typeof(raw.CollectionMilestones) ~= "table" then raw.CollectionMilestones = {} end
 	if typeof(raw.OwnedPasses) ~= "table" then raw.OwnedPasses = {} end
+	if typeof(raw.FirstFunnelFlags) ~= "table" then raw.FirstFunnelFlags = {} end
+	if raw.ClaimedStarterPackCash == nil then
+		raw.ClaimedStarterPackCash = (raw.OwnedPasses.StarterPack == true)
+	end
 	if typeof(raw.ClaimedWheelMilestones) ~= "table" then raw.ClaimedWheelMilestones = {} end
-	if typeof(raw.Receipts) ~= "table" then raw.Receipts = {} end
-	if typeof(raw.ReceiptOrder) ~= "table" then raw.ReceiptOrder = {} end
+
+	-- Backward-compatible migration to 50-entry RecentPurchaseIds ring buffer
+	local recentIds: {string} = {}
+	local seenIds: {[string]: boolean} = {}
+	local function pushUniqueId(idVal: any)
+		if typeof(idVal) == "string" and idVal ~= "" and not seenIds[idVal] then
+			seenIds[idVal] = true
+			table.insert(recentIds, idVal)
+		end
+	end
+	if typeof(raw.RecentPurchaseIds) == "table" then
+		for _, idVal in raw.RecentPurchaseIds do
+			pushUniqueId(idVal)
+		end
+	end
+	if typeof(raw.ReceiptOrder) == "table" then
+		for _, idVal in raw.ReceiptOrder do
+			pushUniqueId(idVal)
+		end
+	end
+	if typeof(raw.Receipts) == "table" then
+		for idVal, recorded in raw.Receipts do
+			if recorded == true then
+				pushUniqueId(idVal)
+			end
+		end
+	end
+	while #recentIds > MAX_RECENT_PURCHASE_IDS do
+		table.remove(recentIds, 1)
+	end
+	raw.RecentPurchaseIds = recentIds
+	raw.Receipts = {}
+	raw.ReceiptOrder = {}
 
 	-- Backward-compatible migration: legacy Index -> permanent UnlockedRelics (combo keys)
 	local speciesHasVariant: {[string]: boolean} = {}
@@ -288,22 +335,62 @@ function DataProfileService.IsUnsaved(player: Player): boolean
 	return not meta or meta.Unsaved == true
 end
 
+local function readLockOwner(oldData: any): (string?, number)
+	if typeof(oldData) ~= "table" then
+		return nil, 0
+	end
+	local owner: string? = nil
+	if typeof(oldData.ActiveJobId) == "string" and oldData.ActiveJobId ~= "" then
+		owner = oldData.ActiveJobId
+	elseif typeof(oldData.SessionLock) == "string" and oldData.SessionLock ~= "" then
+		owner = oldData.SessionLock
+	end
+	local hb = tonumber(oldData.SessionHeartbeat) or tonumber(oldData.SessionTimestamp) or 0
+	return owner, hb
+end
+
 function DataProfileService.HasReceipt(player: Player, purchaseId: string): boolean
 	local prof = profiles[player.UserId]
-	return prof ~= nil and prof.Receipts[purchaseId] == true
+	if not prof or typeof(prof.RecentPurchaseIds) ~= "table" then
+		return false
+	end
+	for _, existingId in prof.RecentPurchaseIds do
+		if existingId == purchaseId then
+			return true
+		end
+	end
+	return false
 end
 
 function DataProfileService.RecordReceipt(player: Player, purchaseId: string)
 	local prof = profiles[player.UserId]
-	if not prof or prof.Receipts[purchaseId] then return end
-	prof.Receipts[purchaseId] = true
-	table.insert(prof.ReceiptOrder, purchaseId)
-	while #prof.ReceiptOrder > MAX_RECEIPT_HISTORY do
-		local oldId = table.remove(prof.ReceiptOrder, 1)
-		if oldId then
-			prof.Receipts[oldId] = nil
+	if not prof then return end
+	if typeof(prof.RecentPurchaseIds) ~= "table" then
+		prof.RecentPurchaseIds = {}
+	end
+	for _, existingId in prof.RecentPurchaseIds do
+		if existingId == purchaseId then
+			return
 		end
 	end
+	table.insert(prof.RecentPurchaseIds, purchaseId)
+	while #prof.RecentPurchaseIds > MAX_RECENT_PURCHASE_IDS do
+		table.remove(prof.RecentPurchaseIds, 1)
+	end
+end
+
+function DataProfileService.RecordFunnelMilestone(player: Player, milestoneName: string, detail: string?): boolean
+	local prof = profiles[player.UserId]
+	if not prof then return false end
+	if typeof(prof.FirstFunnelFlags) ~= "table" then
+		prof.FirstFunnelFlags = {}
+	end
+	if prof.FirstFunnelFlags[milestoneName] then
+		return false
+	end
+	prof.FirstFunnelFlags[milestoneName] = true
+	Analytics.LogFunnelMilestone(player, milestoneName, detail)
+	return true
 end
 
 local function setStat(ls: Instance, className: "StringValue" | "IntValue", name: string, value: any)
@@ -371,6 +458,7 @@ function DataProfileService.SyncClient(player: Player)
 			NewbieRemaining = meta.ShieldManualOff and 0 or math.max(0, meta.NewbieEndTime - workspace:GetServerTimeNow()),
 			ShieldManualOff = meta.ShieldManualOff == true,
 			PolicyRestrictedRandom = meta.PolicyRestrictedRandom,
+			IsPrivateServer = game.PrivateServerId ~= "",
 			IsStudio = RunService:IsStudio(),
 		})
 	end
@@ -468,17 +556,18 @@ function DataProfileService.LoadPlayer(player: Player): PlayerProfile?
 				return profileStore:UpdateAsync(key, function(oldData)
 					lockConflict = false
 					local now = os.time()
-					if typeof(oldData) == "table"
-						and typeof(oldData.SessionLock) == "string"
-						and oldData.SessionLock ~= ""
-						and oldData.SessionLock ~= SESSION_ID
-						and (now - (tonumber(oldData.SessionTimestamp) or 0)) < SESSION_LOCK_STALE_SECONDS
+					local owner, hb = readLockOwner(oldData)
+					if owner ~= nil
+						and owner ~= ACTIVE_JOB_ID
+						and (now - hb) < SESSION_LOCK_STALE_SECONDS
 					then
 						lockConflict = true
 						return nil
 					end
 					local data = reconcileProfile(oldData)
-					data.SessionLock = SESSION_ID
+					data.ActiveJobId = ACTIVE_JOB_ID
+					data.SessionHeartbeat = now
+					data.SessionLock = ACTIVE_JOB_ID
 					data.SessionTimestamp = now
 					return data, {userId}
 				end)
@@ -500,9 +589,13 @@ function DataProfileService.LoadPlayer(player: Player): PlayerProfile?
 			task.spawn(function()
 				pcall(function()
 					profileStore:UpdateAsync(key, function(oldData)
-						if typeof(oldData) == "table" and oldData.SessionLock == SESSION_ID then
+						local owner = readLockOwner(oldData)
+						if typeof(oldData) == "table" and owner == ACTIVE_JOB_ID then
+							local now = os.time()
+							oldData.ActiveJobId = nil
+							oldData.SessionHeartbeat = now
 							oldData.SessionLock = nil
-							oldData.SessionTimestamp = os.time()
+							oldData.SessionTimestamp = now
 							return oldData, {userId}
 						end
 						return nil
@@ -595,20 +688,21 @@ function DataProfileService.SavePlayer(player: Player, releaseLock: boolean?): b
 		local ok, err = pcall(function()
 			profileStore:UpdateAsync(key, function(oldData)
 				lockLost = false
-				if typeof(oldData) == "table"
-					and typeof(oldData.SessionLock) == "string"
-					and oldData.SessionLock ~= ""
-					and oldData.SessionLock ~= SESSION_ID
-				then
+				local owner = readLockOwner(oldData)
+				if owner ~= nil and owner ~= ACTIVE_JOB_ID then
 					lockLost = true
 					return nil
 				end
+				local now = os.time()
 				local copy = deepClone(snapshot)
-				copy.SessionTimestamp = os.time()
+				copy.SessionHeartbeat = now
+				copy.SessionTimestamp = now
 				if releaseLock then
+					copy.ActiveJobId = nil
 					copy.SessionLock = nil
 				else
-					copy.SessionLock = SESSION_ID
+					copy.ActiveJobId = ACTIVE_JOB_ID
+					copy.SessionLock = ACTIVE_JOB_ID
 				end
 				return copy, {userId}
 			end)
@@ -617,6 +711,9 @@ function DataProfileService.SavePlayer(player: Player, releaseLock: boolean?): b
 		if lockLost then
 			meta.Unsaved = true
 			warn(string.format("[DataProfileService] SessionLock lost while saving user %d; marking session Unsaved.", userId))
+			if not RunService:IsStudio() and player.Parent then
+				player:Kick("Your save session was transferred to another server. Please rejoin.")
+			end
 			saveOk = false
 		elseif not ok then
 			warn(string.format("[DataProfileService] SavePlayer failed for user %d: %s", userId, tostring(err)))
@@ -756,7 +853,7 @@ function DataProfileService.Start()
 			if elapsed % 5 == 0 then
 				DataProfileService.UpdateWorldLeaderboard()
 			end
-			if elapsed % 90 == 0 then
+			if elapsed % SESSION_HEARTBEAT_INTERVAL == 0 then
 				for _, p in Players:GetPlayers() do
 					task.spawn(DataProfileService.SavePlayer, p, false)
 				end

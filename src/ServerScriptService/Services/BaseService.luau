@@ -22,6 +22,14 @@ local assignOrder: {number} = {}
 local alertUntilByBase: {[number]: number} = {}
 local defaultLintelColors: {[number]: Color3} = {}
 local defaultOwnerLabelColors: {[number]: Color3} = {}
+local defaultHeaderStrokeColors: {[number]: Color3} = {}
+
+local function getHeaderFrameStroke(base: Model): UIStroke?
+	local lintel = base:FindFirstChild("DoorLintel") or base:FindFirstChild("DoorLintel", true)
+	local sg = lintel and lintel:FindFirstChild("BaseHeaderSign")
+	local fr = sg and sg:FindFirstChildOfClass("Frame")
+	return fr and fr:FindFirstChildOfClass("UIStroke") or nil
+end
 
 local function findPart(base: Model, name: string): BasePart?
 	local inst = base:FindFirstChild(name) or base:FindFirstChild(name, true)
@@ -290,7 +298,7 @@ function BaseService.UpdateCharacterTitle(player: Player)
 		end
 	end
 	if prof.OwnedPasses.VIP then
-		titleText = "[VIP] " .. titleText
+		titleText = (titleText ~= "") and ("[VIP] " .. titleText) or "[VIP]"
 		if prof.RebirthLevel == 0 then
 			titleColor = Color3.fromRGB(255, 215, 65)
 		end
@@ -338,13 +346,21 @@ function BaseService.RefreshBaseVisuals(player: Player)
 		end
 	end
 
-	-- VIP Gold Trim
+	-- VIP Gold Trim (0 new lights, 0 new particles, 0 Glass)
 	local ltrim = findPart(base, "LintelTrim")
 	if ltrim then
 		if prof.OwnedPasses.VIP then
 			ltrim.Color = Color3.fromRGB(255, 210, 50)
 		elseif defaultLintelColors[idx] then
 			ltrim.Color = defaultLintelColors[idx]
+		end
+	end
+	local hStroke = getHeaderFrameStroke(base)
+	if hStroke then
+		if prof.OwnedPasses.VIP then
+			hStroke.Color = Color3.fromRGB(255, 210, 50)
+		elseif defaultHeaderStrokeColors[idx] then
+			hStroke.Color = defaultHeaderStrokeColors[idx]
 		end
 	end
 
@@ -514,6 +530,10 @@ function BaseService.ReleaseBase(player: Player)
 	if ltrim and defaultLintelColors[idx] then
 		ltrim.Color = defaultLintelColors[idx]
 	end
+	local hStroke = getHeaderFrameStroke(base)
+	if hStroke and defaultHeaderStrokeColors[idx] then
+		hStroke.Color = defaultHeaderStrokeColors[idx]
+	end
 	local shieldWall = BaseService.GetBaseShieldWall(base)
 	if shieldWall then
 		shieldWall.CanCollide = false
@@ -580,6 +600,10 @@ function BaseService.Start()
 			local ol = BaseService.GetHeaderLabels(b)
 			if ol then
 				defaultOwnerLabelColors[idx] = ol.TextColor3
+			end
+			local hStroke = getHeaderFrameStroke(b)
+			if hStroke then
+				defaultHeaderStrokeColors[idx] = hStroke.Color
 			end
 		end
 	end

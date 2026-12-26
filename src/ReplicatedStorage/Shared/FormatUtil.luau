@@ -169,6 +169,10 @@ function FormatUtil.GetIndexBonuses(indexCount: number, collectionMilestones: {[
 	return incomeBonus, luckBonus
 end
 
+function FormatUtil.GetPassCashMultiplier(hasDoubleCash: boolean, hasVIP: boolean): number
+	return (hasDoubleCash and 2.0 or 1.0) + (hasVIP and GameConfig.VIPIncomeBonus or 0.0)
+end
+
 -- Canonical income/sec formula: BaseIncome * MutationMult * RebirthMult * (1 + IndexBonus) * FriendMult * PassMult
 function FormatUtil.GetRelicIncomePerSec(
 	relicId: string,
@@ -186,7 +190,7 @@ function FormatUtil.GetRelicIncomePerSec(
 	local rebMult = FormatUtil.GetRebirthMultiplier(rebirthLevel)
 	local idxIncome, _ = FormatUtil.GetIndexBonuses(indexCount, collectionMilestones)
 	local friendMult = 1 + math.min(5, friendCount) * GameConfig.FriendBonusPerFriend
-	local passMult = (hasDoubleCash and 2.0 or 1.0) * (hasVIP and 1.25 or 1.0)
+	local passMult = FormatUtil.GetPassCashMultiplier(hasDoubleCash, hasVIP)
 	return math.max(1, math.floor(def.BaseIncome * mutMult * rebMult * (1 + idxIncome) * friendMult * passMult + 0.5))
 end
 
