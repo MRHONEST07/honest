@@ -251,6 +251,7 @@ function ProgressionService.HandleRebirth(player: Player): boolean
 
 	Analytics.LogSink(player, "Coins", oldCoins, 0, Enum.AnalyticsEconomyTransactionType.Gameplay.Name, "Rebirth_" .. nextLv)
 	Analytics.LogCustom(player, "RebirthCompleted", nextLv, "Title - " .. tier.Title)
+	DataProfileService.RecordFunnelMilestone(player, "FirstRebirth", "Rebirth_" .. tostring(nextLv))
 
 	-- Keep all 3 Gadgets unlocked; reset base progression tracks
 	for _, k in {"Speed", "Jetpack", "Exoskeleton", "CarryCapacity", "ShieldDuration", "PedestalSlots"} do

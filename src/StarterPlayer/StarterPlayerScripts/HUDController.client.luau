@@ -45,10 +45,10 @@ local state: any = {
 	UnlockedRelics = {}, CollectionMilestones = {}, CollectionPercent = 0, CollectionIncomeBonus = 0, CollectionSpeciesCount = 0,
 	OwnedPasses = {}, LuckBoostRemaining = 0, DailyStreak = 0, CanClaimDaily = true,
 	SessionPlaySeconds = 0, FreeSpins = 1, BaseIndex = 0, FriendCount = 0,
-	ShieldRemaining = 0, NewbieRemaining = 180, PolicyRestrictedRandom = false, IsStudio = false,
+	ShieldRemaining = 0, NewbieRemaining = 180, PolicyRestrictedRandom = false, IsPrivateServer = false, IsStudio = false,
 }
-local marketState: any = {HotList = {}, RefreshAt = 0, RefreshRemaining = 900, SmugglerSellMult = 1}
-local eventState: any = {ServerLuck = 1, GoldBoostEndsAt = 0, Smuggler = nil}
+local marketState: any = {HotList = {}, RefreshAt = 0, RefreshRemaining = 900, SmugglerSellMult = 1, GlobalCashMult = 1}
+local eventState: any = {ServerLuck = 1, GoldBoostEndsAt = 0, GlobalCashMult = 1, GlobalCashEndsAt = 0, GlobalCashSponsor = "", Smuggler = nil}
 local smugglerState: any = nil
 local dayNightState: any = {IsNight = false, DayNumber = 1, Remaining = 180}
 local tsunamiState: any = nil
@@ -61,6 +61,7 @@ local preferredInputMode = "Keyboard"
 local activePanelName: string? = nil
 local activeUpgradeCategory = "Mobility"
 local activeIndexFilter = "All"
+local activeShopTab = "Passes"
 local gadgetCooldownUntil: {[string]: number} = {}
 local isCarryingStolen = false
 local newbieEndsAtClient = 0
@@ -69,6 +70,8 @@ local lastShieldHudTick = 0
 local harborAlertToken = 0
 local lastHarborAlertAt = 0
 local lastHarborAlertBySig: {[string]: number} = {}
+local lastOwnerBreachBannerAt = 0
+local rescueToken = 0
 local collectionToastToken = 0
 local smugglerPillVisible = false
 
@@ -519,10 +522,15 @@ local function renderActiveModal()
 		State = state,
 		MarketState = marketState,
 		SmugglerSellMult = (smugglerState and smugglerState.Phase == "Active" and (tonumber(smugglerState.MarketMult) or 1)) or tonumber(marketState.SmugglerSellMult) or 1,
+		SmugglerPhase = (smugglerState and tostring(smugglerState.Phase or "Idle")) or (state.IsPrivateServer and "Disabled" or "Idle"),
+		GlobalCashMult = tonumber(eventState.GlobalCashMult) or tonumber(marketState.GlobalCashMult) or 1,
+		GlobalCashEndsAt = tonumber(eventState.GlobalCashEndsAt) or 0,
 		ActiveUpgradeCategory = activeUpgradeCategory,
 		SetUpgradeCategory = function(cat: string) activeUpgradeCategory = cat end,
 		ActiveIndexFilter = activeIndexFilter,
 		SetIndexFilter = function(flt: string) activeIndexFilter = flt end,
+		ActiveShopTab = activeShopTab,
+		SetShopTab = function(tab: string) activeShopTab = tab end,
 		RenderActiveModal = renderActiveModal,
 		ShopAction = ShopAction,
 		ActionRequest = ActionRequest,
@@ -595,7 +603,7 @@ for _, g in HOTBAR_GADGETS do
 		UseGadget:FireServer(g.Id, cam and cam.CFrame.LookVector or Vector3.new(0, 0, -1))
 		local lv = (state.Upgrades and state.Upgrades[g.Id]) or 0
 		if not isCarryingStolen and lv >= 1 and os.clock() >= (gadgetCooldownUntil[g.Id] or 0) then
-			gadgetCooldownUntil[g.Id] = os.clock() + UpgradeConfig.GetGadgetCooldown(g.Id, lv)
+			gadgetCooldownUntil[g.Id] = os.clock() + UpgradeConfig.GetEffectiveGadgetCooldown(g.Id, lv, state.OwnedPasses)
 		end
 	end)
 	gadgetCards[g.Id] = {Btn = b, Sub = sub, KeyBadge = keyBadge}
@@ -649,9 +657,11 @@ local function tryTriggerEMPShove()
 	local inWave = st ~= nil and (st.Phase == "Telegraph" or st.Phase == "Active")
 	local nearDome = inWave and (TsunamiConfig.FindNearestDomeWithin(root.Position, TsunamiConfig.Shove.UseRadius) ~= nil)
 	local thiefDist = findNearestStolenThiefDist(root.Position)
-	if not nearDome and thiefDist > 12.5 then return end
+	local hasRaidUtil = (state.OwnedPasses and state.OwnedPasses.RaidUtility == true)
+	local maxInterceptDist = hasRaidUtil and 15.0 or 12.5
+	if not nearDome and thiefDist > maxInterceptDist then return end
 	if os.clock() < shoveCooldownUntil then return end
-	shoveCooldownDuration = TsunamiConfig.Shove.CasterCooldown
+	shoveCooldownDuration = hasRaidUtil and (TsunamiConfig.Shove.CasterCooldown * 0.75) or TsunamiConfig.Shove.CasterCooldown
 	shoveCooldownUntil = os.clock() + shoveCooldownDuration
 	clientBus:Fire("PlaySFX", "UIClick")
 	ActionRequest:FireServer("RequestEMPShove")
@@ -784,21 +794,51 @@ local harborAlertLbl = UIKit.MakeLabel(
 	{Wrapped = true, ZIndex = 27, MinTextSize = 10, MaxTextSize = 21}
 )
 
+local emergencyShieldQuickBtn = UIKit.MakeButton(
+	harborAlertBanner,
+	"LOCK SHIELD\n39 R$",
+	UDim2.fromScale(0.255, 0.78),
+	UDim2.fromScale(0.73, 0.11),
+	C.EMERALD,
+	C.PURE_WHITE,
+	C.OUTLINE,
+	28
+)
+emergencyShieldQuickBtn.Name = "EmergencyShieldQuickBtn"
+emergencyShieldQuickBtn.Visible = false
+emergencyShieldQuickBtn.MouseButton1Click:Connect(function()
+	clientBus:Fire("PlaySFX", "UIClick")
+	emergencyShieldQuickBtn.Visible = false
+	ShopAction:FireServer("BuyProduct", "EmergencyShield")
+end)
+
 local function showHarborAlertBanner(payload: any)
 	if typeof(payload) ~= "table" then return end
 	local kind = tostring(payload.Kind or "")
 	local actor = tostring(payload.Actor or "Raider")
 	local baseIdx = math.floor(tonumber(payload.BaseIndex) or 0)
 	local rarity = tostring(payload.Rarity or "Legendary")
+	local isOwnerAlert = (kind == "OwnerRaidAlert" or kind == "OwnerBreachAlert")
+	local now = os.clock()
+
+	-- Prevent generic BreachWindow broadcast from overwriting owner's EmergencyShield alert
+	if kind == "BreachWindow" and baseIdx > 0 and baseIdx == tonumber(state.BaseIndex) and (now - lastOwnerBreachBannerAt) < 4.5 then
+		return
+	end
 
 	local text = ""
 	local accent = C.CRIMSON
 	local sfxCue = "WindowBreach"
 	if kind == "OwnerRaidAlert" then
 		local rName = tostring(payload.RelicName or "Relic")
-		text = string.format("🚨 VAULT RAID! %s STOLE %s! HIT [1]/[F] TO INTERCEPT!", actor, rName)
+		text = string.format("🚨 VAULT RAID! %s STOLE %s! HIT [1]/[F] OR LOCK!", actor, rName)
 		accent = Color3.fromRGB(255, 42, 68)
 		sfxCue = "ImpactHit"
+	elseif kind == "OwnerBreachAlert" then
+		text = string.format("🚨 2F BREACH! %s SHATTERED YOUR WINDOW! LOCK SHIELD!", actor)
+		accent = Color3.fromRGB(255, 42, 68)
+		sfxCue = "WindowBreach"
+		lastOwnerBreachBannerAt = now
 	elseif kind == "BreachWindow" then
 		text = string.format("🚨 %s SHATTERED BASE #%d 2F WINDOW!", actor, baseIdx)
 		accent = Color3.fromRGB(255, 58, 78)
@@ -811,12 +851,11 @@ local function showHarborAlertBanner(payload: any)
 		return
 	end
 
-	local now = os.clock()
 	local sig = kind .. ":" .. actor .. ":" .. tostring(baseIdx)
 	if (now - (lastHarborAlertBySig[sig] or 0)) < 3.5 then
 		return
 	end
-	if kind ~= "OwnerRaidAlert" and rarity ~= "Secret" and (now - lastHarborAlertAt) < 1.2 then
+	if not isOwnerAlert and rarity ~= "Secret" and (now - lastHarborAlertAt) < 1.2 then
 		return
 	end
 	lastHarborAlertBySig[sig] = now
@@ -824,6 +863,20 @@ local function showHarborAlertBanner(payload: any)
 
 	harborAlertToken += 1
 	local tok = harborAlertToken
+
+	if isOwnerAlert then
+		harborAlertBanner.Size = UDim2.fromScale(0.54, 0.076)
+		harborAlertConstraint.MinSize = Vector2.new(330, 44)
+		harborAlertConstraint.MaxSize = Vector2.new(640, 58)
+		harborAlertLbl.Size = UDim2.fromScale(0.67, 0.84)
+		emergencyShieldQuickBtn.Visible = true
+	else
+		harborAlertBanner.Size = UDim2.fromScale(0.46, 0.072)
+		harborAlertConstraint.MinSize = Vector2.new(310, 40)
+		harborAlertConstraint.MaxSize = Vector2.new(580, 56)
+		harborAlertLbl.Size = UDim2.fromScale(0.93, 0.84)
+		emergencyShieldQuickBtn.Visible = false
+	end
 
 	harborAlertLbl.Text = text
 	harborAlertLbl.TextColor3 = C.PURE_WHITE
@@ -840,7 +893,9 @@ local function showHarborAlertBanner(payload: any)
 	):Play()
 	clientBus:Fire("PlaySFX", sfxCue)
 
-	local dur = math.clamp(tonumber(payload.Duration) or 3.8, 3.5, 4.0)
+	local dur = isOwnerAlert
+		and math.clamp(tonumber(payload.Duration) or 5.0, 4.5, 5.5)
+		or math.clamp(tonumber(payload.Duration) or 3.8, 3.5, 4.0)
 	task.delay(dur, function()
 		if harborAlertToken ~= tok then return end
 		local outTween = TweenService:Create(
@@ -852,6 +907,7 @@ local function showHarborAlertBanner(payload: any)
 		task.wait(0.22)
 		if harborAlertToken == tok then
 			harborAlertBanner.Visible = false
+			emergencyShieldQuickBtn.Visible = false
 			toastStack.Position = getToastTargetPos(false)
 		end
 	end)
@@ -977,25 +1033,70 @@ rescueConstraint.MaxSize = Vector2.new(410, 184)
 rescueConstraint.Parent = rescueCard
 UIKit.StyleCard(rescueCard, C.CRIMSON, 16)
 
-UIKit.MakeLabel(rescueCard, "LOOT DROPPED! SAVE IT NOW!", UDim2.fromScale(0.92, 0.26), UDim2.fromScale(0.04, 0.06), C.CRIMSON, {ZIndex = 36, MaxTextSize = 22})
-local resInfo = UIKit.MakeLabel(rescueCard, "Rescue Relic & Teleport Home (29 R$)", UDim2.fromScale(0.92, 0.24), UDim2.fromScale(0.04, 0.34), C.WHITE, {Bold = false, Wrapped = true, ZIndex = 36, MaxTextSize = 17})
-local resBtn = UIKit.MakeButton(rescueCard, "SAVE MY LOOT (29 R$)", UDim2.fromScale(0.56, 0.32), UDim2.fromScale(0.04, 0.62), C.EMERALD, C.PURE_WHITE, nil, 36)
-local resSkip = UIKit.MakeButton(rescueCard, "SKIP", UDim2.fromScale(0.32, 0.32), UDim2.fromScale(0.64, 0.62), C.CARD_BG, C.WHITE, nil, 36)
+UIKit.MakeLabel(rescueCard, "HIGH-RARITY LOOT DROPPED!", UDim2.fromScale(0.92, 0.22), UDim2.fromScale(0.04, 0.06), C.CRIMSON, {ZIndex = 36, MaxTextSize = 21})
+local resInfo = UIKit.MakeLabel(rescueCard, "Keep Relics & warp to Harbor (49 R$)", UDim2.fromScale(0.92, 0.22), UDim2.fromScale(0.04, 0.30), C.WHITE, {Bold = false, Wrapped = true, ZIndex = 36, MaxTextSize = 16})
+local rescueBarBg = Instance.new("Frame")
+rescueBarBg.Name = "RescueCountdownTrack"
+rescueBarBg.Size = UDim2.fromScale(0.92, 0.065)
+rescueBarBg.Position = UDim2.fromScale(0.04, 0.54)
+rescueBarBg.BackgroundColor3 = Color3.fromRGB(220, 198, 204)
+rescueBarBg.BorderSizePixel = 0
+rescueBarBg.ZIndex = 36
+rescueBarBg.Parent = rescueCard
+Instance.new("UICorner", rescueBarBg).CornerRadius = UDim.new(1, 0)
+local rescueBarFill = Instance.new("Frame")
+rescueBarFill.Name = "RescueCountdownFill"
+rescueBarFill.Size = UDim2.fromScale(1, 1)
+rescueBarFill.BackgroundColor3 = C.CRIMSON
+rescueBarFill.BorderSizePixel = 0
+rescueBarFill.ZIndex = 37
+rescueBarFill.Parent = rescueBarBg
+Instance.new("UICorner", rescueBarFill).CornerRadius = UDim.new(1, 0)
+
+local resBtn = UIKit.MakeButton(rescueCard, "KEEP RELICS (49 R$) · 5s", UDim2.fromScale(0.60, 0.29), UDim2.fromScale(0.04, 0.64), C.EMERALD, C.PURE_WHITE, nil, 36)
+local resSkip = UIKit.MakeButton(rescueCard, "SKIP", UDim2.fromScale(0.28, 0.29), UDim2.fromScale(0.68, 0.64), C.CARD_BG, C.WHITE, nil, 36)
 
 resBtn.MouseButton1Click:Connect(function()
+	rescueToken += 1
 	rescueCard.Visible = false
-	ShopAction:FireServer("BuyProduct", "SaveMyLoot")
+	ShopAction:FireServer("BuyProduct", "KeepRelics")
 end)
 resSkip.MouseButton1Click:Connect(function()
+	rescueToken += 1
 	rescueCard.Visible = false
 end)
 
 SaveLootPrompt.OnClientEvent:Connect(function(info: any)
 	if typeof(info) ~= "table" then return end
-	resInfo.Text = string.format("Rescue %s (%s) & warp to Base!", tostring(info.RelicName), tostring(info.Rarity))
+	local dur = math.max(1.0, tonumber(info.Duration) or GameConfig.KeepRelicsWindowSeconds)
+	local price = math.floor(tonumber(info.PriceRobux) or GameConfig.DevProducts.KeepRelics.PriceRobux)
+	local count = math.max(1, math.floor(tonumber(info.Count) or 1))
+	local rarity = tostring(info.Rarity or "Epic")
+	local rName = tostring(info.RelicName or "Relic")
+	if count > 1 then
+		resInfo.Text = string.format("Keep %d relics (incl. %s %s) & warp to Harbor!", count, rarity, rName)
+	else
+		resInfo.Text = string.format("Keep %s (%s) & warp to Harbor!", rName, rarity)
+	end
+
+	rescueToken += 1
+	local tok = rescueToken
+	local deadline = os.clock() + dur
+	rescueBarFill.Size = UDim2.fromScale(1, 1)
+	resBtn.Text = string.format("KEEP RELICS (%d R$) · %ds", price, math.ceil(dur))
 	rescueCard.Visible = true
-	task.delay(info.Duration or 4.0, function()
-		rescueCard.Visible = false
+
+	task.spawn(function()
+		while rescueToken == tok do
+			local rem = deadline - os.clock()
+			if rem <= 0 then
+				rescueCard.Visible = false
+				break
+			end
+			rescueBarFill.Size = UDim2.fromScale(math.clamp(rem / dur, 0, 1), 1)
+			resBtn.Text = string.format("KEEP RELICS (%d R$) · %ds", price, math.max(1, math.ceil(rem)))
+			task.wait(0.1)
+		end
 	end)
 end)
 
@@ -1092,7 +1193,7 @@ GlobalEventSync.OnClientEvent:Connect(function(ev: any)
 	if typeof(ev.Smuggler) == "table" then
 		smugglerState = ev.Smuggler
 	end
-	if activePanelName == "BlackMarket" and modalBackdrop.Visible then
+	if (activePanelName == "BlackMarket" or activePanelName == "Shop") and modalBackdrop.Visible then
 		renderActiveModal()
 	end
 end)
@@ -1234,7 +1335,8 @@ RunService.RenderStepped:Connect(function()
 			shoveSubLbl.Text = string.format("CD %.1fs", shoveCdRem)
 			shoveSubLbl.TextColor3 = C.GOLD
 		elseif nearThief and not nearDome then
-			local inHitRange = thiefDist <= 11.0
+			local hitRange = (state.OwnedPasses and state.OwnedPasses.RaidUtility == true) and 13.5 or 11.0
+			local inHitRange = thiefDist <= hitRange
 			shoveBtn.BackgroundColor3 = inHitRange and Color3.fromRGB(72, 18, 28) or Color3.fromRGB(36, 20, 32)
 			if shoveStroke then shoveStroke.Color = inHitRange and C.GOLD or C.CRIMSON end
 			shoveTitleLbl.Text = "INTERCEPT"
@@ -1328,8 +1430,9 @@ RunService.RenderStepped:Connect(function()
 					tsunamiSubLbl.Text = STEP_HINTS[step]
 				else
 					local boostTag = ""
-					if (eventState.ServerLuck or 1) > 1 then
-						boostTag = " | 2x LUCK"
+					local gCashEnds = tonumber(eventState.GlobalCashEndsAt) or 0
+					if (tonumber(eventState.GlobalCashMult) or 1) > 1 and gCashEnds > sNow then
+						boostTag = " | 2x CASH " .. FormatUtil.Time(gCashEnds - sNow)
 					elseif (eventState.GoldBoostEndsAt or 0) > sNow then
 						boostTag = " | OVERDRIVE BOOST!"
 					end

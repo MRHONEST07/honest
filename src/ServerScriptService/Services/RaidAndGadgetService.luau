@@ -8,6 +8,7 @@ local SSS = game:GetService("ServerScriptService")
 local ProximityPromptService = game:GetService("ProximityPromptService")
 
 local RelicConfig = require(RS.Config.RelicConfig)
+local GameConfig = require(RS.Config.GameConfig)
 local UpgradeConfig = require(RS.Config.UpgradeConfig)
 local BountyConfig = require(RS.Config.BountyConfig)
 local TsunamiConfig = require(RS.Config.TsunamiConfig)
@@ -28,6 +29,7 @@ local SHIELD_TOGGLE_COOLDOWN = 3
 local BREACH_HOLD_SECONDS = 0.25
 local BREACH_SHATTER_DURATION = 15.0
 local BREACH_TRACK_DURATION = 4.0
+local BREACH_TRACK_DURATION_UTILITY = 2.5
 local BREACH_OWNER_PASS_DURATION = 3.0
 local BASE_ALERT_DURATION = 9.0
 local NEWBIE_WARN_SECONDS = 30
@@ -147,6 +149,45 @@ local function setShieldWallState(base: Model?, locked: boolean)
 	end
 end
 
+local function evictIntrudersFromBase(
+	baseIdx: number,
+	base: Model,
+	ownerId: number,
+	wall: BasePart?,
+	ownerPlayer: Player?,
+	returnStolen: boolean
+): number
+	local floor = BaseService.GetBaseFloor(base)
+	if not floor then return 0 end
+	local outDir = BaseService.GetBaseOutwardDir(base)
+	local baseY = floor.Position.Y + floor.Size.Y * 0.5
+	local pushOrigin = wall
+		and (Vector3.new(wall.Position.X, baseY, wall.Position.Z) + outDir * 6.5)
+		or (Vector3.new(floor.Position.X, baseY, floor.Position.Z) + outDir * (floor.Size.Z * 0.5 + 6.5))
+	local pushPos = pushOrigin + Vector3.new(0, 3.5, 0)
+	local evicted = 0
+	for _, p in Players:GetPlayers() do
+		if p.UserId == ownerId then continue end
+		local root = p.Character and p.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if root and BaseService.IsPointInsideBase(baseIdx, root.Position) then
+			if returnStolen then
+				CarryAndHatchService.ReturnStolenRelics(p, "Emergency Shield", ownerPlayer)
+			end
+			MovementAuthorityService.AllowTeleport(p, pushPos)
+			root.CFrame = CFrame.lookAt(pushPos, pushPos + outDir * 10)
+			root.AssemblyLinearVelocity = outDir * 32 + Vector3.new(0, 12, 0)
+			DataProfileService.Notify(
+				p,
+				returnStolen and "EVICTED! Owner triggered Emergency Laser Shield!" or "Blocked by Laser Shield!",
+				"Warning",
+				returnStolen and 3.0 or 2.0
+			)
+			evicted += 1
+		end
+	end
+	return evicted
+end
+
 function RaidAndGadgetService.ActivateShield(player: Player, extraSeconds: number?): boolean
 	local prof = DataProfileService.GetProfile(player)
 	local meta = DataProfileService.GetMeta(player)
@@ -163,6 +204,12 @@ function RaidAndGadgetService.ActivateShield(player: Player, extraSeconds: numbe
 			return false
 		end
 		local baseDur = UpgradeConfig.GetShieldDuration(prof.Upgrades.ShieldDuration or 0, prof.RebirthLevel or 0)
+		if prof.OwnedPasses.VIP then
+			baseDur += GameConfig.VIPShieldBonus
+		end
+		if prof.OwnedPasses.StarterPack then
+			baseDur += GameConfig.StarterPackShieldBonus
+		end
 		meta.ShieldManualOff = false
 		meta.ShieldEndTime = now + baseDur
 		meta.ShieldCooldownUntil = meta.ShieldEndTime + SHIELD_REARM_COOLDOWN
@@ -171,6 +218,33 @@ function RaidAndGadgetService.ActivateShield(player: Player, extraSeconds: numbe
 	local remaining = math.floor(math.max(meta.ShieldEndTime, meta.NewbieEndTime) - now + 0.5)
 	DataProfileService.Notify(player, string.format("LASER SHIELD ON (%ds)! You can walk right through; rivals are blocked!", remaining), "Success", 3)
 	setShieldWallState(BaseService.GetPlayerBaseModel(player), true)
+	DataProfileService.SyncClient(player)
+	return true
+end
+
+function RaidAndGadgetService.ForceActivateEmergencyShield(player: Player, durationSec: number?): boolean
+	local meta = DataProfileService.GetMeta(player)
+	local baseIdx = BaseService.GetPlayerBaseIndex(player)
+	local base = (baseIdx > 0) and BaseService.GetBaseModel(baseIdx) or nil
+	if not meta or baseIdx <= 0 or not base then
+		DataProfileService.Notify(player, "No assigned harbor base to shield right now!", "Warning", 3)
+		return false
+	end
+
+	local dur = durationSec or GameConfig.EmergencyShieldDuration
+	local now = workspace:GetServerTimeNow()
+	meta.ShieldManualOff = false
+	meta.ShieldEndTime = math.max(now, meta.ShieldEndTime) + dur
+	meta.ShieldCooldownUntil = meta.ShieldEndTime + SHIELD_REARM_COOLDOWN
+
+	setShieldWallState(base, true)
+	local wall = BaseService.GetBaseShieldWall(base)
+	local evicted = evictIntrudersFromBase(baseIdx, base, player.UserId, wall, player, true)
+	BaseService.ClearBaseAlert(baseIdx)
+	BaseService.SyncHarborVisualState(baseIdx, true)
+
+	local extraMsg = evicted > 0 and string.format(" (%d intruder(s) evicted!)", evicted) or ""
+	DataProfileService.Notify(player, string.format("EMERGENCY SHIELD LOCKED (+%ds)! Intruders evicted & 2F window sealed!%s", math.floor(dur), extraMsg), "Success", 5)
 	DataProfileService.SyncClient(player)
 	return true
 end
@@ -219,49 +293,6 @@ function RaidAndGadgetService.HandleQuickLockShield(player: Player)
 	else
 		DataProfileService.Notify(player, "Get closer to your Base to toggle the Laser Shield!", "Info", 2.5)
 	end
-end
-
-function RaidAndGadgetService.BreakNearestRivalShield(attacker: Player): boolean
-	local root = attacker.Character and attacker.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
-	if not root then return false end
-
-	local now = workspace:GetServerTimeNow()
-	local bestTarget: Player? = nil
-	local bestDist = math.huge
-
-	for _, rival in Players:GetPlayers() do
-		if rival == attacker then continue end
-		local rMeta = DataProfileService.GetMeta(rival)
-		if not rMeta or rMeta.BaseIndex == 0 then continue end
-		if now < rMeta.NewbieEndTime or now < rMeta.ShieldBreakImmunityUntil or now >= rMeta.ShieldEndTime then continue end
-		local base = BaseService.GetBaseModel(rMeta.BaseIndex)
-		local floor = base and BaseService.GetBaseFloor(base)
-		if floor then
-			local d = (floor.Position - root.Position).Magnitude
-			if d < bestDist then
-				bestDist = d
-				bestTarget = rival
-			end
-		end
-	end
-
-	if not bestTarget then
-		DataProfileService.Notify(attacker, "No eligible shielded rival base nearby (Newbie & 15m immunity active)!", "Warning", 4)
-		return false
-	end
-
-	local tMeta = DataProfileService.GetMeta(bestTarget)
-	if tMeta then
-		tMeta.ShieldEndTime = 0
-		tMeta.ShieldCooldownUntil = now + SHIELD_REARM_COOLDOWN
-		tMeta.ShieldBreakImmunityUntil = now + 900
-		setShieldWallState(BaseService.GetBaseModel(tMeta.BaseIndex), false)
-		DataProfileService.Notify(attacker, "SHIELD BROKEN! " .. bestTarget.DisplayName .. "'s base is wide open!", "Success", 4.5)
-		DataProfileService.Notify(bestTarget, "WARNING! " .. attacker.DisplayName .. " pulsed your shield! (15m pulse immunity granted!)", "Warning", 5)
-		DataProfileService.SyncClient(bestTarget)
-		return true
-	end
-	return false
 end
 
 local function handleRaidSteal(thief: Player, baseIndex: number, slotIndex: number): boolean
@@ -320,9 +351,10 @@ local function handleRaidSteal(thief: Player, baseIndex: number, slotIndex: numb
 			Kind = "OwnerRaidAlert",
 			Actor = thief.DisplayName,
 			BaseIndex = baseIndex,
+			OwnerUserId = ownerId,
 			Rarity = rarity,
 			RelicName = relicName,
-			Duration = 4.0,
+			Duration = 5.0,
 		})
 		DataProfileService.Notify(
 			victim,
@@ -345,6 +377,7 @@ local function handleRaidSteal(thief: Player, baseIndex: number, slotIndex: numb
 	end
 	BountyService.AddBounty(thief, BountyConfig.RaidStealAmount, "Base Heist")
 	Analytics.LogCustom(thief, "BaseRaidSteal", 1, "Rarity - " .. rarity)
+	DataProfileService.RecordFunnelMilestone(thief, "FirstRaidOrBreach", "RaidSteal")
 	DataProfileService.AdvanceOnboarding(thief, 7)
 	return true
 end
@@ -389,7 +422,8 @@ local function setCooldown(player: Player, gadgetId: string, level: number)
 		map = {}
 		cooldowns[player.UserId] = map
 	end
-	map[gadgetId] = workspace:GetServerTimeNow() + UpgradeConfig.GetGadgetCooldown(gadgetId, level)
+	local prof = DataProfileService.GetProfile(player)
+	map[gadgetId] = workspace:GetServerTimeNow() + UpgradeConfig.GetEffectiveGadgetCooldown(gadgetId, level, prof and prof.OwnedPasses)
 end
 
 local function restoreStealthParts(uid: number)
@@ -494,7 +528,7 @@ local function useStunBaton(player: Player)
 
 			local targetBountyBefore = BountyService.GetBounty(bestTarget)
 			local returned, details = CarryAndHatchService.ReturnStolenRelics(bestTarget, player.DisplayName, player)
-			local droppedEntry = (returned == 0) and CarryAndHatchService.DropOneCarriedRelic(bestTarget, "Zapped by " .. player.DisplayName, true) or nil
+			local droppedEntry = (returned == 0) and CarryAndHatchService.DropOneCarriedRelic(bestTarget, "Zapped by " .. player.DisplayName, false) or nil
 			local dropped = droppedEntry and 1 or 0
 			DataProfileService.FireVFX(nil, "StunHit", tRoot.Position)
 
@@ -569,6 +603,11 @@ function RaidAndGadgetService.HandleEMPShove(player: Player)
 	end
 
 	local cfg = TsunamiConfig.Shove
+	local prof = DataProfileService.GetProfile(player)
+	local hasRaidUtil = prof ~= nil and prof.OwnedPasses.RaidUtility == true
+	local casterCd = hasRaidUtil and (cfg.CasterCooldown * 0.75) or cfg.CasterCooldown
+	local interceptRange = hasRaidUtil and (INTERCEPT_SHOVE_RANGE + 2.5) or INTERCEPT_SHOVE_RANGE
+	local domeShoveRange = hasRaidUtil and (cfg.Range + 2.0) or cfg.Range
 	local uid = player.UserId
 	if now < (shoveCasterCdUntil[uid] or 0) then
 		return
@@ -582,7 +621,7 @@ function RaidAndGadgetService.HandleEMPShove(player: Player)
 	if not dome then
 		local bestThief: Player? = nil
 		local bestThiefRoot: BasePart? = nil
-		local bestDistSq = INTERCEPT_SHOVE_RANGE * INTERCEPT_SHOVE_RANGE
+		local bestDistSq = interceptRange * interceptRange
 		for _, other in Players:GetPlayers() do
 			if other == player then continue end
 			if not CarryAndHatchService.IsCarryingStolen(other) then continue end
@@ -602,7 +641,7 @@ function RaidAndGadgetService.HandleEMPShove(player: Player)
 			return
 		end
 
-		shoveCasterCdUntil[uid] = now + cfg.CasterCooldown
+		shoveCasterCdUntil[uid] = now + casterCd
 		local delta = Vector3.new(bestThiefRoot.Position.X - root.Position.X, 0, bestThiefRoot.Position.Z - root.Position.Z)
 		local outDir = (delta.Magnitude >= 0.1) and delta.Unit or root.CFrame.LookVector
 		if outDir.Magnitude < 0.1 then outDir = Vector3.new(0, 0, -1) end
@@ -618,7 +657,7 @@ function RaidAndGadgetService.HandleEMPShove(player: Player)
 
 		DataProfileService.FireVFX(nil, "EMPShove", bestThiefRoot.Position, outDir, root.Position)
 		DataProfileService.FireVFX(bestThief, "EMPShoveVictim", outDir, INTERCEPT_SHOVE_SPEED, 10)
-		DataProfileService.FireVFX(player, "EMPShoveCooldown", cfg.CasterCooldown)
+		DataProfileService.FireVFX(player, "EMPShoveCooldown", casterCd)
 
 		local first = details[1]
 		local slotText = (first and first.SlotIndex) and ("Slot #" .. tostring(first.SlotIndex)) or "Vault"
@@ -635,7 +674,7 @@ function RaidAndGadgetService.HandleEMPShove(player: Player)
 	local targetMap = shoveTargetCdUntil[uid]
 	local bestTarget: Player? = nil
 	local bestRoot: BasePart? = nil
-	local bestDistSq = cfg.Range * cfg.Range
+	local bestDistSq = domeShoveRange * domeShoveRange
 	local sawOnTargetCd = false
 	local sawVictimImmune = false
 
@@ -679,8 +718,8 @@ function RaidAndGadgetService.HandleEMPShove(player: Player)
 		return
 	end
 
-	-- Apply cooldowns (caster 0.8s, per-target 4.0s, victim immunity 0.8s)
-	shoveCasterCdUntil[uid] = now + cfg.CasterCooldown
+	-- Apply cooldowns (caster 0.8s [0.6s RaidUtility], per-target 4.0s, victim immunity 0.8s)
+	shoveCasterCdUntil[uid] = now + casterCd
 	if not targetMap then
 		targetMap = {}
 		shoveTargetCdUntil[uid] = targetMap
@@ -706,7 +745,7 @@ function RaidAndGadgetService.HandleEMPShove(player: Player)
 
 	DataProfileService.FireVFX(nil, "EMPShove", bestRoot.Position, outDir, dome.Center)
 	DataProfileService.FireVFX(bestTarget, "EMPShoveVictim", outDir, cfg.KnockbackSpeed, cfg.KnockbackY)
-	DataProfileService.FireVFX(player, "EMPShoveCooldown", cfg.CasterCooldown)
+	DataProfileService.FireVFX(player, "EMPShoveCooldown", casterCd)
 	if returned > 0 then
 		local first = details[1]
 		local slotText = (first and first.SlotIndex) and ("Slot #" .. tostring(first.SlotIndex)) or "Vault"
@@ -748,11 +787,14 @@ local function isPlayerInsideFloor2ForBreach(base: Model, baseIdx: number, pane:
 	return true
 end
 
-local function applyBreachTrackingHighlight(thief: Player)
+local function applyBreachTrackingHighlight(thief: Player): number
 	local uid = thief.UserId
 	local char = thief.Character
 	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
-	if not char or not root then return end
+	if not char or not root then return BREACH_TRACK_DURATION end
+
+	local prof = DataProfileService.GetProfile(thief)
+	local trackDur = (prof and prof.OwnedPasses.RaidUtility) and BREACH_TRACK_DURATION_UTILITY or BREACH_TRACK_DURATION
 
 	local token = (breachTrackTokenByUser[uid] or 0) + 1
 	breachTrackTokenByUser[uid] = token
@@ -769,15 +811,16 @@ local function applyBreachTrackingHighlight(thief: Player)
 	hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
 	hl.Parent = char
 
-	root:SetAttribute("BreachTrackedUntil", workspace:GetServerTimeNow() + BREACH_TRACK_DURATION)
+	root:SetAttribute("BreachTrackedUntil", workspace:GetServerTimeNow() + trackDur)
 
-	task.delay(BREACH_TRACK_DURATION, function()
+	task.delay(trackDur, function()
 		if breachTrackTokenByUser[uid] ~= token then return end
 		if hl.Parent then hl:Destroy() end
 		if root.Parent then
 			root:SetAttribute("BreachTrackedUntil", 0)
 		end
 	end)
+	return trackDur
 end
 
 local function setupBreachWindows()
@@ -894,16 +937,24 @@ local function handleBreachWindowPrompt(prompt: ProximityPrompt, player: Player)
 		rec.Prompt.Enabled = false
 
 		RaidAndGadgetService.CancelStealth(player)
-		applyBreachTrackingHighlight(player)
+		local trackDur = applyBreachTrackingHighlight(player)
 		MovementAuthorityService.GrantLaunchGrace(player, 1.5)
 
 		local outDir = BaseService.GetBaseOutwardDir(base)
 		DataProfileService.FireVFX(nil, "BreachWindowShatter", rec.GlassPane.Position, outDir, player.UserId, baseIdx)
 		BaseService.TriggerBaseAlert(baseIdx, BASE_ALERT_DURATION)
 		broadcastHarborAlert("BreachWindow", player, baseIdx, nil, nil)
+		DataProfileService.RecordFunnelMilestone(player, "FirstRaidOrBreach", "Breach2F")
 
 		local owner = Players:GetPlayerByUserId(ownerId)
 		if owner then
+			DataProfileService.FireVFX(owner, "HarborAlertBanner", {
+				Kind = "OwnerBreachAlert",
+				Actor = player.DisplayName,
+				BaseIndex = baseIdx,
+				OwnerUserId = ownerId,
+				Duration = 5.0,
+			})
 			DataProfileService.Notify(
 				owner,
 				string.format("BREACH ALARM! %s shattered your 2F window! Follow them out to intercept!", player.DisplayName),
@@ -911,7 +962,7 @@ local function handleBreachWindowPrompt(prompt: ProximityPrompt, player: Player)
 				5.0
 			)
 		end
-		DataProfileService.Notify(player, "2F WINDOW SHATTERED! Alarm triggered — tracked for 4s!", "Warning", 3.5)
+		DataProfileService.Notify(player, string.format("2F WINDOW SHATTERED! Alarm triggered — tracked for %.1fs!", trackDur), "Warning", 3.5)
 
 		task.delay(BREACH_SHATTER_DURATION, function()
 			if rec.Token == tok then
@@ -969,8 +1020,9 @@ function RaidAndGadgetService.Start()
 		if gadgetId == "StunBaton" then
 			useStunBaton(player)
 		elseif gadgetId == "OpticalCloak" then
-			setCharacterStealth(player, 0.88, 5.0)
-			DataProfileService.Notify(player, "OPTICAL CLOAK active for 5s! Guards & rivals can barely see you!", "Success", 3)
+			local cloakDur = prof.OwnedPasses.RaidUtility and 6.5 or 5.0
+			setCharacterStealth(player, 0.88, cloakDur)
+			DataProfileService.Notify(player, string.format("OPTICAL CLOAK active for %.1fs! Guards & rivals can barely see you!", cloakDur), "Success", 3)
 		elseif gadgetId == "QuantumGrapple" then
 			useQuantumGrapple(player, typeof(aimDir) == "Vector3" and aimDir or nil)
 		end
@@ -1062,25 +1114,7 @@ function RaidAndGadgetService.Start()
 				if protected then
 					-- Shield red line: immediately restore any shattered 2F breach window while shield is active
 					restoreShatteredBreachForBase(base)
-					local floor = BaseService.GetBaseFloor(base)
-					if floor then
-						local outDir = BaseService.GetBaseOutwardDir(base)
-						local baseY = floor.Position.Y + floor.Size.Y * 0.5
-						local pushOrigin = wall
-							and (Vector3.new(wall.Position.X, baseY, wall.Position.Z) + outDir * 6.5)
-							or (Vector3.new(floor.Position.X, baseY, floor.Position.Z) + outDir * (floor.Size.Z * 0.5 + 6.5))
-						local pushPos = pushOrigin + Vector3.new(0, 3.5, 0)
-						for _, p in Players:GetPlayers() do
-							if p.UserId == ownerId then continue end
-							local root = p.Character and p.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
-							if root and BaseService.IsPointInsideBase(idx, root.Position) then
-								MovementAuthorityService.AllowTeleport(p, pushPos)
-								root.CFrame = CFrame.lookAt(pushPos, pushPos + outDir * 10)
-								root.AssemblyLinearVelocity = outDir * 32 + Vector3.new(0, 12, 0)
-								DataProfileService.Notify(p, "Blocked by Laser Shield!", "Warning", 2)
-							end
-						end
-					end
+					evictIntrudersFromBase(idx, base, ownerId, wall, nil, false)
 				end
 			end
 		end

@@ -13,6 +13,15 @@ Analytics.STEPS = {
 	[5] = "FirstCashCollected",
 	[6] = "FirstSpeedUpgradeBought",
 	[7] = "FirstMidZoneOrRaid",
+	[8] = "FirstRaidOrBreach",
+	[9] = "FirstRebirth",
+	[10] = "FirstPurchase",
+}
+
+Analytics.MILESTONE_STEP_BY_NAME = {
+	FirstRaidOrBreach = 8,
+	FirstRebirth = 9,
+	FirstPurchase = 10,
 }
 
 local completedByUser: {[number]: {[number]: boolean}} = {}
@@ -104,6 +113,14 @@ function Analytics.LogOnboardingStep(player: Player, step: number)
 	pcall(function()
 		AnalyticsService:LogOnboardingFunnelStepEvent(player, step, name)
 	end)
+end
+
+function Analytics.LogFunnelMilestone(player: Player, milestoneName: string, detail: string?)
+	local step = Analytics.MILESTONE_STEP_BY_NAME[milestoneName]
+	if step then
+		Analytics.LogOnboardingStep(player, step)
+	end
+	Analytics.LogCustom(player, milestoneName, 1, detail)
 end
 
 function Analytics.ClearPlayer(userId: number)

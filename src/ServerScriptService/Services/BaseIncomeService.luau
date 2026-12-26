@@ -48,10 +48,42 @@ local function collectSlot(player: Player, base: Model, slotIndex: number, silen
 	DataProfileService.SyncClient(player)
 end
 
+function BaseIncomeService.SweepAllStoredCash(player: Player): number
+	local prof = DataProfileService.GetProfile(player)
+	if not prof then return 0 end
+	local base = BaseService.GetPlayerBaseModel(player)
+	local peds = base and base:FindFirstChild("Pedestals")
+	local total = 0
+	for slotKey, pData in prof.Pedestals do
+		if pData and pData.StoredCash > 0 then
+			local amt = math.floor(pData.StoredCash)
+			if amt > 0 then
+				pData.StoredCash = 0
+				total += amt
+			end
+			if peds then
+				local ped = peds:FindFirstChild("Pedestal_" .. slotKey)
+				if ped then
+					local _, _, bl = BaseService.GetPedestalLabels(ped)
+					if bl then bl.Text = "AUTO-BANKED" end
+				end
+			end
+		end
+	end
+	if total > 0 then
+		prof.Coins += total
+		prof.TotalEarned += total
+		Analytics.LogSource(player, "Coins", total, prof.Coins, Enum.AnalyticsEconomyTransactionType.Gameplay.Name, "AutoCollectSweep")
+	end
+	return total
+end
+
 -- Native-accelerated per-second pedestal calculation across all active players
 local function tickAllPedestals()
 	local players = Players:GetPlayers()
 	local smugglerMult = WorldCycleService.GetSmugglerIncomeMultiplier()
+	local globalCashMult = WorldCycleService.GetGlobalCashMultiplier()
+	local eventMult = smugglerMult * globalCashMult
 	for i = 1, #players do
 		local player = players[i]
 		local prof = DataProfileService.GetProfile(player)
@@ -80,8 +112,8 @@ local function tickAllPedestals()
 					hasVIP,
 					prof.CollectionMilestones
 				)
-				if smugglerMult > 1 then
-					rate = math.max(1, math.floor(rate * smugglerMult + 0.5))
+				if eventMult > 1 then
+					rate = math.max(1, math.floor(rate * eventMult + 0.5))
 				end
 				totalRate += rate
 				if autoCollect then

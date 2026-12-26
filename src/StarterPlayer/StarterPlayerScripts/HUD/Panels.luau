@@ -3,7 +3,6 @@
 
 local RS = game:GetService("ReplicatedStorage")
 local RelicConfig = require(RS:WaitForChild("Config"):WaitForChild("RelicConfig"))
-local MutationConfig = require(RS.Config:WaitForChild("MutationConfig"))
 local UpgradeConfig = require(RS.Config:WaitForChild("UpgradeConfig"))
 local GameConfig = require(RS.Config:WaitForChild("GameConfig"))
 local FormatUtil = require(RS:WaitForChild("Shared"):WaitForChild("FormatUtil"))
@@ -21,11 +20,21 @@ function Panels.RenderBlackMarket(ctx: any)
 	local hotCard = UIKit.MakeRowCard(ctx.ModalBody, nextOrder, 92, C.GOLD)
 	local rem = marketState.RefreshAt and math.max(0, marketState.RefreshAt - os.time()) or (marketState.RefreshRemaining or 0)
 	local smugglerSellMult = tonumber(ctx.SmugglerSellMult) or tonumber(marketState.SmugglerSellMult) or 1.0
+	local globalCashMult = tonumber(ctx.GlobalCashMult) or tonumber(marketState.GlobalCashMult) or 1.0
+	local hasDoubleCash = state.OwnedPasses and state.OwnedPasses.DoubleCash == true
+	local hasVIP = state.OwnedPasses and state.OwnedPasses.VIP == true
+	local passMult = FormatUtil.GetPassCashMultiplier(hasDoubleCash, hasVIP)
 	local hotHeader = string.format("15-MIN HOT DEMAND (Refreshes in %s)", FormatUtil.Time(rem))
 	if smugglerSellMult > 1.01 then
-		hotHeader ..= string.format("  |  ★ SMUGGLER OVERLOAD: %.1fx SELL!", smugglerSellMult)
+		hotHeader ..= string.format("  |  ★ SMUGGLER: %.1fx SELL!", smugglerSellMult)
 	end
-	UIKit.MakeLabel(hotCard, hotHeader, UDim2.new(0.96, 0, 0.34, 0), UDim2.new(0.02, 0, 0.06, 0), C.GOLD, {AlignLeft = true, ZIndex = 13})
+	if globalCashMult > 1.01 then
+		hotHeader ..= "  |  ★ GLOBAL 2x CASH!"
+	end
+	if passMult > 1.01 then
+		hotHeader ..= string.format("  |  PASS x%.1f", passMult)
+	end
+	UIKit.MakeLabel(hotCard, hotHeader, UDim2.new(0.96, 0, 0.34, 0), UDim2.new(0.02, 0, 0.06, 0), C.GOLD, {AlignLeft = true, Wrapped = true, ZIndex = 13, MinTextSize = 7, MaxTextSize = 15})
 
 	local hotTexts = {}
 	for _, h in (marketState.HotList or {}) do
@@ -57,7 +66,7 @@ function Panels.RenderBlackMarket(ctx: any)
 				end
 			end
 		end
-		local multShown = hotMult * smugglerSellMult
+		local multShown = hotMult * smugglerSellMult * globalCashMult * passMult
 		local sellPrice = math.floor(baseVal * multShown + 0.5)
 
 		local row = UIKit.MakeRowCard(ctx.ModalBody, nextOrder, 68, rCol)
@@ -515,43 +524,124 @@ end
 
 function Panels.RenderShop(ctx: any)
 	local state = ctx.State
-	ctx.ModalTitleLbl.Text = "ROBUX SHOP - FAIR PERKS & SERVER BOOSTS" .. (state.IsStudio and " (STUDIO SANDBOX)" or "")
+	local activeShopTab = tostring(ctx.ActiveShopTab or "Passes")
+	local smugglerPhase = tostring(ctx.SmugglerPhase or "Idle")
+	local globalCashMult = tonumber(ctx.GlobalCashMult) or 1.0
+	local globalCashEndsAt = tonumber(ctx.GlobalCashEndsAt) or 0
+	local isPrivateServer = (state.IsPrivateServer == true)
+	local sNow = workspace:GetServerTimeNow()
+
+	ctx.ModalTitleLbl.Text = "ROBUX SHOP · 100% DETERMINISTIC PERKS" .. (state.IsStudio and " (STUDIO SANDBOX)" or "")
 	local nextOrder = UIKit.ClearModalBody(ctx.ModalBody)
 
-	local oddsCard = UIKit.MakeRowCard(ctx.ModalBody, nextOrder, 68, C.CYAN)
-	local oStr = {}
-	for _, o in MutationConfig.GetDisplayedOdds(2.0) do
-		table.insert(oStr, string.format("%s: %.1f%%", o.Name, o.Percent))
-	end
-	UIKit.MakeLabel(oddsCard, "2x LUCK MUTATION ODDS (100% Transparent): " .. table.concat(oStr, " | "), UDim2.new(0.96, 0, 0.84, 0), UDim2.new(0.02, 0, 0.08, 0), C.CYAN, {Bold = false, Wrapped = true, ZIndex = 13})
+	-- Two-tab header bar: PASSES / BOOSTS (Galaxy A06 clean, zero overlap, 0 lights/particles)
+	local tabBar = Instance.new("Frame")
+	tabBar.LayoutOrder = nextOrder()
+	tabBar.Size = UDim2.new(0.98, 0, 0, 38)
+	tabBar.BackgroundTransparency = 1
+	tabBar.ZIndex = 12
+	tabBar.Parent = ctx.ModalBody
+	local tabLayout = Instance.new("UIListLayout")
+	tabLayout.FillDirection = Enum.FillDirection.Horizontal
+	tabLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	tabLayout.Padding = UDim.new(0.02, 0)
+	tabLayout.Parent = tabBar
 
-	for _, passKey in {"StarterPack", "AutoCollect", "ExtraCarry", "LuckScanner", "DoubleCash", "VIP"} do
-		local def = GameConfig.GamePasses[passKey]
-		if not def or (def.IsRandomItem and state.PolicyRestrictedRandom) then continue end
-		local owned = state.OwnedPasses and state.OwnedPasses[passKey] == true
-		local row = UIKit.MakeRowCard(ctx.ModalBody, nextOrder, 66, owned and C.EMERALD or C.GOLD)
-		UIKit.MakeLabel(row, def.Name .. "  (Permanent Pass)", UDim2.new(0.68, 0, 0.44, 0), UDim2.new(0.02, 0, 0.08, 0), C.GOLD, {AlignLeft = true, ZIndex = 13})
-		UIKit.MakeLabel(row, def.Description, UDim2.new(0.68, 0, 0.40, 0), UDim2.new(0.02, 0, 0.54, 0), C.WHITE, {AlignLeft = true, Bold = false, Wrapped = true, ZIndex = 13})
+	local passOrderList = GameConfig.GamePassOrder or {"StarterPack", "AutoCollect", "DoubleCash", "ExtraCarry", "InstantDeRust", "VIP", "RaidUtility"}
+	local prodOrderList = GameConfig.DevProductOrder or {"GlobalDoubleCash", "SummonSmuggler", "EmergencyShield", "KeepRelics"}
 
-		local b = UIKit.MakeButton(row, owned and "OWNED" or (def.PriceRobux .. " R$"), UDim2.new(0.24, 0, 0.66, 0), UDim2.new(0.74, 0, 0.17, 0), owned and C.EMERALD or C.GOLD, C.PURE_WHITE, nil, 13)
-		if not owned then
-			b.MouseButton1Click:Connect(function()
-				ctx.ShopAction:FireServer("BuyPass", passKey)
-			end)
+	local isPassesTab = (activeShopTab == "Passes")
+	local passesTabBtn = UIKit.MakeButton(
+		tabBar,
+		string.format("PASSES (%d)", #passOrderList),
+		UDim2.new(0.49, 0, 1, 0),
+		UDim2.new(),
+		isPassesTab and C.CYAN or C.CARD_BG,
+		isPassesTab and C.PURE_WHITE or C.WHITE,
+		C.OUTLINE,
+		13
+	)
+	passesTabBtn.MouseButton1Click:Connect(function()
+		if ctx.SetShopTab then ctx.SetShopTab("Passes") end
+		ctx.RenderActiveModal()
+	end)
+
+	local boostsTabBtn = UIKit.MakeButton(
+		tabBar,
+		string.format("BOOSTS (%d)", #prodOrderList),
+		UDim2.new(0.49, 0, 1, 0),
+		UDim2.new(),
+		(not isPassesTab) and C.MAGENTA or C.CARD_BG,
+		(not isPassesTab) and C.PURE_WHITE or C.WHITE,
+		C.OUTLINE,
+		13
+	)
+	boostsTabBtn.MouseButton1Click:Connect(function()
+		if ctx.SetShopTab then ctx.SetShopTab("Boosts") end
+		ctx.RenderActiveModal()
+	end)
+
+	-- Deterministic guarantee banner (Non-PRI compliance)
+	local infoCard = UIKit.MakeRowCard(ctx.ModalBody, nextOrder, 40, isPassesTab and C.CYAN or C.MAGENTA)
+	local infoText = "100% DETERMINISTIC PERKS · EXACT PRICES · ZERO RANDOM LOOTBOXES" .. (state.IsStudio and " · STUDIO SANDBOX" or "")
+	UIKit.MakeLabel(infoCard, infoText, UDim2.new(0.96, 0, 0.80, 0), UDim2.new(0.02, 0, 0.10, 0), isPassesTab and C.CYAN or C.MAGENTA, {Wrapped = true, ZIndex = 13, MinTextSize = 7, MaxTextSize = 14})
+
+	if isPassesTab then
+		for _, passKey in passOrderList do
+			local def = GameConfig.GamePasses[passKey]
+			if not def then continue end
+			local owned = state.OwnedPasses and state.OwnedPasses[passKey] == true
+			local row = UIKit.MakeRowCard(ctx.ModalBody, nextOrder, 72, owned and C.EMERALD or C.GOLD)
+			UIKit.MakeLabel(row, def.Name .. "  ·  PERMANENT", UDim2.new(0.68, 0, 0.36, 0), UDim2.new(0.02, 0, 0.08, 0), owned and C.EMERALD or C.GOLD, {AlignLeft = true, ZIndex = 13, MinTextSize = 8, MaxTextSize = 16})
+			UIKit.MakeLabel(row, def.Description, UDim2.new(0.68, 0, 0.48, 0), UDim2.new(0.02, 0, 0.46, 0), C.WHITE, {AlignLeft = true, Bold = false, Wrapped = true, ZIndex = 13, MinTextSize = 7, MaxTextSize = 14})
+
+			local b = UIKit.MakeButton(row, owned and "OWNED ✓" or (def.PriceRobux .. " R$"), UDim2.new(0.26, 0, 0.64, 0), UDim2.new(0.72, 0, 0.18, 0), owned and C.EMERALD or C.GOLD, C.PURE_WHITE, nil, 13)
+			if not owned then
+				b.MouseButton1Click:Connect(function()
+					ctx.ShopAction:FireServer("BuyPass", passKey)
+				end)
+			end
 		end
-	end
+	else
+		for _, prodKey in prodOrderList do
+			local def = GameConfig.DevProducts[prodKey]
+			if not def then continue end
 
-	for _, prodKey in {"ShieldExtend", "ServerLuck2x", "ShieldBreaker"} do
-		local def = GameConfig.DevProducts[prodKey]
-		if not def or (def.IsRandomItem and state.PolicyRestrictedRandom) then continue end
-		local row = UIKit.MakeRowCard(ctx.ModalBody, nextOrder, 66, C.MAGENTA)
-		UIKit.MakeLabel(row, def.Name .. "  (Instant Boost)", UDim2.new(0.68, 0, 0.44, 0), UDim2.new(0.02, 0, 0.08, 0), C.MAGENTA, {AlignLeft = true, ZIndex = 13})
-		UIKit.MakeLabel(row, def.Description, UDim2.new(0.68, 0, 0.40, 0), UDim2.new(0.02, 0, 0.54, 0), C.WHITE, {AlignLeft = true, Bold = false, Wrapped = true, ZIndex = 13})
+			local descText = def.Description
+			local btnText = def.PriceRobux .. " R$"
+			local btnCol = C.MAGENTA
+			local btnDisabled = false
 
-		local b = UIKit.MakeButton(row, def.PriceRobux .. " R$", UDim2.new(0.24, 0, 0.66, 0), UDim2.new(0.74, 0, 0.17, 0), C.MAGENTA, C.PURE_WHITE, nil, 13)
-		b.MouseButton1Click:Connect(function()
-			ctx.ShopAction:FireServer("BuyProduct", prodKey)
-		end)
+			if prodKey == "SummonSmuggler" then
+				if isPrivateServer then
+					descText ..= " [Disabled in Private Servers for balance.]"
+					btnText = "PRIVATE OFF"
+					btnCol = C.MUTED
+					btnDisabled = true
+				elseif smugglerPhase ~= "Idle" and smugglerPhase ~= "Disabled" then
+					descText ..= " [Already incoming or active!]"
+					btnText = "ACTIVE NOW"
+					btnCol = C.MUTED
+					btnDisabled = true
+				end
+			elseif prodKey == "GlobalDoubleCash" then
+				if globalCashMult > 1.01 and globalCashEndsAt > sNow then
+					descText ..= string.format(" [Active: %s left — buying extends +15m!]", FormatUtil.Time(globalCashEndsAt - sNow))
+					btnCol = C.EMERALD
+				end
+			end
+
+			local row = UIKit.MakeRowCard(ctx.ModalBody, nextOrder, 74, btnDisabled and Color3.fromRGB(140, 148, 168) or C.MAGENTA)
+			UIKit.MakeLabel(row, def.Name, UDim2.new(0.66, 0, 0.34, 0), UDim2.new(0.02, 0, 0.08, 0), btnDisabled and Color3.fromRGB(115, 125, 148) or C.MAGENTA, {AlignLeft = true, ZIndex = 13, MinTextSize = 8, MaxTextSize = 16})
+			UIKit.MakeLabel(row, descText, UDim2.new(0.66, 0, 0.50, 0), UDim2.new(0.02, 0, 0.44, 0), C.WHITE, {AlignLeft = true, Bold = false, Wrapped = true, ZIndex = 13, MinTextSize = 7, MaxTextSize = 14})
+
+			local b = UIKit.MakeButton(row, btnText, UDim2.new(0.28, 0, 0.64, 0), UDim2.new(0.70, 0, 0.18, 0), btnCol, btnDisabled and C.WHITE or C.PURE_WHITE, nil, 13)
+			if not btnDisabled then
+				b.MouseButton1Click:Connect(function()
+					ctx.ShopAction:FireServer("BuyProduct", prodKey)
+				end)
+			end
+		end
 	end
 end
 
