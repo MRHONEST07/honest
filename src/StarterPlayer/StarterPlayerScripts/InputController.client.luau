@@ -165,20 +165,29 @@ if player.Character then
 	task.spawn(bindCharacter, player.Character)
 end
 
--- PreferredInput reactive notifications (2026 Roblox Best Practice!)
-local function emitPreferredInput()
+-- PreferredInput reactive notifications (2026 Roblox Best Practice + TouchEnabled fallback)
+local function detectInputMode(): string
 	local ok, pref = pcall(function() return UIS.PreferredInput end)
-	local mode = "Keyboard"
 	if ok and pref then
 		if pref == Enum.PreferredInput.Touch then
-			mode = "Touch"
+			return "Touch"
 		elseif pref == Enum.PreferredInput.Gamepad then
-			mode = "Gamepad"
-		else
-			mode = "Keyboard"
+			return "Gamepad"
+		elseif pref == Enum.PreferredInput.KeyboardAndMouse then
+			if UIS.TouchEnabled and not UIS.KeyboardEnabled then
+				return "Touch"
+			end
+			return "Keyboard"
 		end
 	end
-	bus:Fire("PreferredInputChanged", mode)
+	if UIS.TouchEnabled and not UIS.KeyboardEnabled then
+		return "Touch"
+	end
+	return "Keyboard"
+end
+
+local function emitPreferredInput()
+	bus:Fire("PreferredInputChanged", detectInputMode())
 end
 
 pcall(function()

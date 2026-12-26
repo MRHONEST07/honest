@@ -1,10 +1,11 @@
 --!strict
--- Global Cartoon HUD Shell (Top Bar, Shield Pill, Left Nav, Hotbar + Cooldowns, Toasts, Reveal/Rescue Modals)
+-- 90/8/2 Sci-Fi Black Market HUD Shell (Mobile-First, Zero Left-Thumbstick Obstruction, Single Wave Banner, Touch/PC Adaptive)
 
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
+local UIS = game:GetService("UserInputService")
 
 local GameConfig = require(RS:WaitForChild("Config"):WaitForChild("GameConfig"))
 local UpgradeConfig = require(RS.Config:WaitForChild("UpgradeConfig"))
@@ -59,6 +60,7 @@ local bountyState: any = {Bounty = 0, Tag = "", StreetCut = 0, LaunderPayout = 0
 local lastTsunamiHudUpdate = 0
 local preferredInputMode = "Keyboard"
 local activePanelName: string? = nil
+local activeBaseHubTab = "Upgrades"
 local activeUpgradeCategory = "Mobility"
 local activeIndexFilter = "All"
 local activeShopTab = "Passes"
@@ -74,6 +76,12 @@ local lastOwnerBreachBannerAt = 0
 local rescueToken = 0
 local collectionToastToken = 0
 local smugglerPillVisible = false
+local zoneBadgeVisible = false
+local zoneBadgeHideAt = 0
+local lastZoneKey = ""
+local lastShelterBadgeKey = ""
+local applyInputAdaptiveLayout: (() -> ())? = nil
+local updateTopCenterStackLayout: (() -> ())? = nil
 
 local oldGui = playerGui:FindFirstChild("AbyssStealHUD")
 if oldGui then oldGui:Destroy() end
@@ -142,103 +150,146 @@ end
 workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(bindViewportScale)
 bindViewportScale()
 
+local function isTouchHudMode(): boolean
+	if preferredInputMode == "Touch" then
+		return true
+	end
+	if UIS.TouchEnabled and not UIS.KeyboardEnabled then
+		return true
+	end
+	if UIS.TouchEnabled and isCompactLayout then
+		return true
+	end
+	return false
+end
+
+local function resolveZoneDisplay(posZ: number): (string, string)
+	if posZ >= TsunamiConfig.Track.EndZ then
+		return "SafeHarbor", "SAFE HARBOR"
+	end
+	for _, z in GameConfig.Zones do
+		if posZ >= z.MinZ and posZ <= z.MaxZ then
+			return z.Id, string.upper(z.Name)
+		end
+	end
+	return "DeepAbyss", "ABYSS CORRIDOR"
+end
+
 -- ============================================================
--- 1. TOP HUD BAR & SHIELD PILL (Corner AnchorPoint + Scale)
+-- 1. TOP HUD BAR, COMPACT MENU HUB & TOP-RIGHT SFX ICON
 -- ============================================================
 local topLeftGroup = Instance.new("Frame")
 topLeftGroup.Name = "TopLeftGroup"
 topLeftGroup.AnchorPoint = Vector2.new(0, 0)
-topLeftGroup.Position = UDim2.fromScale(0.015, 0.015)
-topLeftGroup.Size = UDim2.fromScale(0.24, 0.16)
+topLeftGroup.Position = UDim2.fromScale(0.012, 0.014)
+topLeftGroup.Size = UDim2.fromScale(0.24, 0.142)
 topLeftGroup.BackgroundTransparency = 1
 topLeftGroup.Parent = hudRoot
 local topLeftConstraint = Instance.new("UISizeConstraint")
-topLeftConstraint.MinSize = Vector2.new(225, 82)
-topLeftConstraint.MaxSize = Vector2.new(340, 108)
+topLeftConstraint.MinSize = Vector2.new(214, 72)
+topLeftConstraint.MaxSize = Vector2.new(316, 94)
 topLeftConstraint.Parent = topLeftGroup
 
 local currencyPill = Instance.new("Frame")
 currencyPill.Name = "CurrencyPill"
-currencyPill.Size = UDim2.fromScale(0.96, 0.54)
+currencyPill.Size = UDim2.fromScale(0.98, 0.54)
 currencyPill.Position = UDim2.fromScale(0, 0)
 currencyPill.BackgroundColor3 = C.DARK_BG
-currencyPill.BackgroundTransparency = 0.04
+currencyPill.BackgroundTransparency = 0.16
 currencyPill.Parent = topLeftGroup
-UIKit.StyleCard(currencyPill, C.OUTLINE, 16)
+UIKit.StyleCard(currencyPill, C.CYAN, 12, 1.5)
 
-local cashLbl = UIKit.MakeLabel(currencyPill, "$0", UDim2.fromScale(0.58, 0.56), UDim2.fromScale(0.04, 0.06), C.EMERALD, {AlignLeft = true, MaxTextSize = 26})
-local incomeLbl = UIKit.MakeLabel(currencyPill, "+$0/s", UDim2.fromScale(0.58, 0.36), UDim2.fromScale(0.04, 0.60), C.CYAN, {AlignLeft = true, Bold = false, MaxTextSize = 18})
-local friendLbl = UIKit.MakeLabel(currencyPill, "SPD 0 | R0", UDim2.fromScale(0.36, 0.54), UDim2.fromScale(0.62, 0.22), C.GOLD, {MaxTextSize = 18})
+local cashLbl = UIKit.MakeLabel(currencyPill, "$0", UDim2.fromScale(0.58, 0.56), UDim2.fromScale(0.04, 0.06), C.EMERALD, {AlignLeft = true, MaxTextSize = 24})
+local incomeLbl = UIKit.MakeLabel(currencyPill, "+$0/s", UDim2.fromScale(0.58, 0.36), UDim2.fromScale(0.04, 0.60), C.CYAN, {AlignLeft = true, Bold = false, MaxTextSize = 16})
+local friendLbl = UIKit.MakeLabel(currencyPill, "SPD 0 | R0", UDim2.fromScale(0.36, 0.54), UDim2.fromScale(0.62, 0.22), C.GOLD, {MaxTextSize = 16})
 
 local rightPill = Instance.new("Frame")
 rightPill.Name = "ShieldStatusPill"
-rightPill.Size = UDim2.fromScale(0.76, 0.38)
-rightPill.Position = UDim2.fromScale(0, 0.62)
+rightPill.Size = UDim2.fromScale(0.73, 0.39)
+rightPill.Position = UDim2.fromScale(0, 0.60)
 rightPill.BackgroundColor3 = C.DARK_BG
-rightPill.BackgroundTransparency = 0.04
+rightPill.BackgroundTransparency = 0.16
 rightPill.Parent = topLeftGroup
-UIKit.StyleCard(rightPill, C.OUTLINE, 14)
+UIKit.StyleCard(rightPill, C.OUTLINE, 10, 1.5)
 local rightPillStroke = rightPill:FindFirstChildOfClass("UIStroke")
 
-local shieldStatusLbl = UIKit.MakeLabel(rightPill, "NEWBIE SHIELD: 3:00", UDim2.fromScale(0.66, 0.78), UDim2.fromScale(0.04, 0.11), C.CYAN, {AlignLeft = true, MaxTextSize = 16})
-local homeBtn = UIKit.MakeButton(rightPill, "BASE", UDim2.fromScale(0.25, 0.78), UDim2.fromScale(0.72, 0.11), C.CYAN, C.PURE_WHITE, C.OUTLINE)
+local shieldStatusLbl = UIKit.MakeLabel(rightPill, "NEWBIE: 3:00", UDim2.fromScale(0.65, 0.78), UDim2.fromScale(0.04, 0.11), C.CYAN, {AlignLeft = true, MaxTextSize = 15})
+local homeBtn = UIKit.MakeButton(rightPill, "BASE", UDim2.fromScale(0.28, 0.78), UDim2.fromScale(0.69, 0.11), Color3.fromRGB(16, 46, 66), C.CYAN, C.CYAN)
 homeBtn.MouseButton1Click:Connect(function()
 	clientBus:Fire("PlaySFX", "UIClick")
 	ActionRequest:FireServer("TeleportHome")
 end)
 
-local audioMuteBtn = UIKit.MakeButton(topLeftGroup, "SFX", UDim2.fromScale(0.18, 0.38), UDim2.fromScale(0.96, 0.62), C.DARK_BG, C.EMERALD, C.OUTLINE)
+local openBaseHub: (() -> ())? = nil
+local menuHubBtn = UIKit.MakeButton(topLeftGroup, "MENU", UDim2.fromScale(0.23, 0.39), UDim2.fromScale(0.98, 0.60), Color3.fromRGB(18, 36, 58), C.CYAN, C.CYAN)
+menuHubBtn.Name = "BaseMenuBtn"
+menuHubBtn.AnchorPoint = Vector2.new(1, 0)
+menuHubBtn.BackgroundTransparency = 0.14
+menuHubBtn.MouseButton1Click:Connect(function()
+	if openBaseHub then
+		openBaseHub()
+	end
+end)
+
+-- Compact top-right SFX toggle icon (freed from top-left cluster)
+local audioMuteBtn = UIKit.MakeButton(hudRoot, "SFX", UDim2.fromScale(0.046, 0.052), UDim2.fromScale(0.988, 0.014), C.DARK_BG, C.EMERALD, C.EMERALD, 18)
 audioMuteBtn.Name = "AudioMuteBtn"
 audioMuteBtn.AnchorPoint = Vector2.new(1, 0)
+audioMuteBtn.BackgroundTransparency = 0.16
+local audioConstraint = Instance.new("UISizeConstraint")
+audioConstraint.MinSize = Vector2.new(44, 30)
+audioConstraint.MaxSize = Vector2.new(58, 38)
+audioConstraint.Parent = audioMuteBtn
+local audioStroke = audioMuteBtn:FindFirstChildOfClass("UIStroke")
 audioMuteBtn.MouseButton1Click:Connect(function()
 	clientBus:Fire("ToggleMute")
 end)
 
--- Formal 1600-stud Tsunami-Dealer HUD (always active at top-center!)
+-- Single Compact Top-Center Wave Banner (zero duplicate telegraph strip)
 local topCenterGroup = Instance.new("Frame")
 topCenterGroup.Name = "TopCenterGroup"
 topCenterGroup.AnchorPoint = Vector2.new(0.5, 0)
-topCenterGroup.Position = UDim2.fromScale(0.5, 0.015)
-topCenterGroup.Size = UDim2.fromScale(0.32, 0.145)
+topCenterGroup.Position = UDim2.fromScale(0.5, 0.014)
+topCenterGroup.Size = UDim2.fromScale(0.32, 0.090)
 topCenterGroup.BackgroundTransparency = 1
 topCenterGroup.Parent = hudRoot
 local topCenterConstraint = Instance.new("UISizeConstraint")
-topCenterConstraint.MinSize = Vector2.new(290, 76)
-topCenterConstraint.MaxSize = Vector2.new(410, 102)
+topCenterConstraint.MinSize = Vector2.new(272, 48)
+topCenterConstraint.MaxSize = Vector2.new(400, 62)
 topCenterConstraint.Parent = topCenterGroup
 
 local tsunamiPill = Instance.new("Frame")
 tsunamiPill.Name = "TsunamiWavePill"
 tsunamiPill.AnchorPoint = Vector2.new(0.5, 0)
-tsunamiPill.Size = UDim2.fromScale(1, 0.60)
+tsunamiPill.Size = UDim2.fromScale(1, 1)
 tsunamiPill.Position = UDim2.fromScale(0.5, 0)
 tsunamiPill.BackgroundColor3 = C.DARK_BG
-tsunamiPill.BackgroundTransparency = 0.04
+tsunamiPill.BackgroundTransparency = 0.14
 tsunamiPill.Visible = true
 tsunamiPill.Parent = topCenterGroup
-local tsunamiStroke = Instance.new("UIStroke")
-tsunamiStroke.Color = C.CYAN
-tsunamiStroke.Thickness = 2.6
-tsunamiStroke.Parent = tsunamiPill
-Instance.new("UICorner", tsunamiPill).CornerRadius = UDim.new(0, 16)
-local tsunamiTitleLbl = UIKit.MakeLabel(tsunamiPill, "NEXT: EMP SWEEP IN 18.0s", UDim2.fromScale(0.94, 0.54), UDim2.fromScale(0.03, 0.06), C.CYAN, {MaxTextSize = 22})
-local tsunamiSubLbl = UIKit.MakeLabel(tsunamiPill, "48 stud/s  |  Sectors 1-16 Corridor", UDim2.fromScale(0.94, 0.36), UDim2.fromScale(0.03, 0.58), C.WHITE, {Bold = false, MaxTextSize = 15})
+UIKit.StyleCard(tsunamiPill, C.CYAN, 13, 1.8)
+local tsunamiStroke = tsunamiPill:FindFirstChildOfClass("UIStroke") :: UIStroke
+local tsunamiTitleLbl = UIKit.MakeLabel(tsunamiPill, "NEXT: EMP SWEEP · 18s", UDim2.fromScale(0.94, 0.52), UDim2.fromScale(0.03, 0.08), C.CYAN, {MaxTextSize = 20})
+local tsunamiSubLbl = UIKit.MakeLabel(tsunamiPill, "3-SAFE · ENTER DOME", UDim2.fromScale(0.94, 0.34), UDim2.fromScale(0.03, 0.58), C.WHITE, {Bold = false, MaxTextSize = 14})
 
+-- Transient Zone / Shelter Badge (auto-hides after 2.5s when calm; persistent only during wave inside dome or exposed)
 local shelterStatusPill = Instance.new("Frame")
 shelterStatusPill.Name = "ShelterStatusPill"
-shelterStatusPill.AnchorPoint = Vector2.new(0.5, 1)
-shelterStatusPill.Size = UDim2.fromScale(0.86, 0.34)
-shelterStatusPill.Position = UDim2.fromScale(0.5, 1)
+shelterStatusPill.AnchorPoint = Vector2.new(0.5, 0)
+shelterStatusPill.Size = UDim2.fromScale(0.25, 0.038)
+shelterStatusPill.Position = UDim2.fromScale(0.5, 0.114)
 shelterStatusPill.BackgroundColor3 = C.DARK_BG
-shelterStatusPill.BackgroundTransparency = 0.08
-shelterStatusPill.Visible = true
-shelterStatusPill.Parent = topCenterGroup
-local shelterStroke = Instance.new("UIStroke")
-shelterStroke.Color = C.EMERALD
-shelterStroke.Thickness = 2
-shelterStroke.Parent = shelterStatusPill
-Instance.new("UICorner", shelterStatusPill).CornerRadius = UDim.new(0, 12)
-local shelterStatusLbl = UIKit.MakeLabel(shelterStatusPill, "SAFE SECTOR (Z >= -180)", UDim2.fromScale(0.94, 0.84), UDim2.fromScale(0.03, 0.08), C.CYAN, {MaxTextSize = 16})
+shelterStatusPill.BackgroundTransparency = 0.16
+shelterStatusPill.Visible = false
+shelterStatusPill.ZIndex = 17
+shelterStatusPill.Parent = hudRoot
+local shelterConstraint = Instance.new("UISizeConstraint")
+shelterConstraint.MinSize = Vector2.new(200, 24)
+shelterConstraint.MaxSize = Vector2.new(340, 30)
+shelterConstraint.Parent = shelterStatusPill
+UIKit.StyleCard(shelterStatusPill, C.EMERALD, 10, 1.5)
+local shelterStroke = shelterStatusPill:FindFirstChildOfClass("UIStroke") :: UIStroke
+local shelterStatusLbl = UIKit.MakeLabel(shelterStatusPill, "SAFE HARBOR", UDim2.fromScale(0.94, 0.84), UDim2.fromScale(0.03, 0.08), C.CYAN, {ZIndex = 18, MinTextSize = 7, MaxTextSize = 14})
 
 local protoTunerBar: Frame? = nil
 if RunService:IsStudio() then
@@ -248,10 +299,10 @@ if RunService:IsStudio() then
 	tuner.Size = UDim2.fromScale(0.20, 0.23)
 	tuner.Position = UDim2.fromScale(0.985, 0.44)
 	tuner.BackgroundColor3 = C.DARK_BG
-	tuner.BackgroundTransparency = 0.06
+	tuner.BackgroundTransparency = 0.14
 	tuner.Visible = true
 	tuner.Parent = hudRoot
-	UIKit.StyleCard(tuner, C.GOLD, 14)
+	UIKit.StyleCard(tuner, C.GOLD, 12, 1.6)
 	local tunerConstraint = Instance.new("UISizeConstraint")
 	tunerConstraint.MinSize = Vector2.new(210, 124)
 	tunerConstraint.MaxSize = Vector2.new(276, 158)
@@ -259,9 +310,9 @@ if RunService:IsStudio() then
 
 	UIKit.MakeLabel(tuner, "STUDIO SCAN TUNER", UDim2.fromScale(0.92, 0.14), UDim2.fromScale(0.04, 0.04), C.GOLD, {MaxTextSize = 15})
 
-	local bAqua = UIKit.MakeButton(tuner, "EMP 48", UDim2.fromScale(0.29, 0.22), UDim2.fromScale(0.04, 0.21), Color3.fromRGB(0, 178, 224), C.PURE_WHITE, C.OUTLINE, 10)
-	local bVoid = UIKit.MakeButton(tuner, "PURGE 74", UDim2.fromScale(0.29, 0.22), UDim2.fromScale(0.355, 0.21), Color3.fromRGB(165, 65, 240), C.PURE_WHITE, C.OUTLINE, 10)
-	local bGold = UIKit.MakeButton(tuner, "OVER 102", UDim2.fromScale(0.29, 0.22), UDim2.fromScale(0.67, 0.21), Color3.fromRGB(235, 58, 68), C.PURE_WHITE, C.OUTLINE, 10)
+	local bAqua = UIKit.MakeButton(tuner, "EMP 48", UDim2.fromScale(0.29, 0.22), UDim2.fromScale(0.04, 0.21), Color3.fromRGB(10, 56, 78), C.CYAN, C.CYAN, 10)
+	local bVoid = UIKit.MakeButton(tuner, "PURGE 74", UDim2.fromScale(0.29, 0.22), UDim2.fromScale(0.355, 0.21), Color3.fromRGB(48, 22, 74), C.MAGENTA, C.MAGENTA, 10)
+	local bGold = UIKit.MakeButton(tuner, "OVER 102", UDim2.fromScale(0.29, 0.22), UDim2.fromScale(0.67, 0.21), Color3.fromRGB(72, 20, 28), C.CRIMSON, C.CRIMSON, 10)
 
 	bAqua.MouseButton1Click:Connect(function() ActionRequest:FireServer("ProtoTriggerWave", "Aqua") end)
 	bVoid.MouseButton1Click:Connect(function() ActionRequest:FireServer("ProtoTriggerWave", "Void") end)
@@ -270,7 +321,7 @@ if RunService:IsStudio() then
 	local speedCycle: {number?} = {nil, 0, 5, 10, 25}
 	local speedLabels = {"SPD: REAL", "SPD: Lv0", "SPD: Lv5", "SPD: Lv10", "SPD: Lv25"}
 	local speedIdx = 1
-	local bSpd = UIKit.MakeButton(tuner, speedLabels[1], UDim2.fromScale(0.58, 0.22), UDim2.fromScale(0.04, 0.47), C.CARD_BG, C.CYAN, C.OUTLINE, 10)
+	local bSpd = UIKit.MakeButton(tuner, speedLabels[1], UDim2.fromScale(0.58, 0.22), UDim2.fromScale(0.04, 0.47), C.SURFACE_ALT, C.CYAN, C.OUTLINE, 10)
 	bSpd.MouseButton1Click:Connect(function()
 		speedIdx = (speedIdx % #speedCycle) + 1
 		bSpd.Text = speedLabels[speedIdx]
@@ -280,54 +331,50 @@ if RunService:IsStudio() then
 	local tpZones = {6, 11, 16}
 	local tpLabels = {"TP: Z6", "TP: Z11", "TP: Z16"}
 	local tpIdx = 0
-	local bZ6 = UIKit.MakeButton(tuner, "TP: Z6/11/16", UDim2.fromScale(0.32, 0.22), UDim2.fromScale(0.64, 0.47), C.EMERALD, C.PURE_WHITE, C.OUTLINE, 10)
+	local bZ6 = UIKit.MakeButton(tuner, "TP: Z6/11/16", UDim2.fromScale(0.32, 0.22), UDim2.fromScale(0.64, 0.47), Color3.fromRGB(16, 52, 36), C.EMERALD, C.EMERALD, 10)
 	bZ6.MouseButton1Click:Connect(function()
 		tpIdx = (tpIdx % #tpZones) + 1
 		bZ6.Text = tpLabels[tpIdx]
 		ActionRequest:FireServer("ProtoTpZone6", tpZones[tpIdx])
 	end)
 
-	local bHeat = UIKit.MakeButton(tuner, "BOUNTY +$", UDim2.fromScale(0.45, 0.20), UDim2.fromScale(0.04, 0.74), Color3.fromRGB(235, 58, 92), C.PURE_WHITE, C.OUTLINE, 10)
+	local bHeat = UIKit.MakeButton(tuner, "BOUNTY +$", UDim2.fromScale(0.45, 0.20), UDim2.fromScale(0.04, 0.74), Color3.fromRGB(68, 18, 34), C.CRIMSON, C.CRIMSON, 10)
 	bHeat.MouseButton1Click:Connect(function() ActionRequest:FireServer("ProtoBumpBounty") end)
 
-	local bSmug = UIKit.MakeButton(tuner, "SMUGGLER 5s", UDim2.fromScale(0.45, 0.20), UDim2.fromScale(0.51, 0.74), C.GOLD, C.PURE_WHITE, C.OUTLINE, 10)
+	local bSmug = UIKit.MakeButton(tuner, "SMUGGLER 5s", UDim2.fromScale(0.45, 0.20), UDim2.fromScale(0.51, 0.74), Color3.fromRGB(62, 48, 14), C.GOLD, C.GOLD, 10)
 	bSmug.MouseButton1Click:Connect(function() ActionRequest:FireServer("ProtoTriggerSmuggler", 5) end)
 	protoTunerBar = tuner
 end
 
--- Compact Top-Center Smuggler Overload Countdown Pill (below TopCenterGroup, shifts banners/toasts down when visible)
+-- Compact Top-Center Smuggler Overload Countdown Pill (positioned by updateTopCenterStackLayout)
 local smugglerPill = Instance.new("Frame")
 smugglerPill.Name = "SmugglerEventPill"
 smugglerPill.AnchorPoint = Vector2.new(0.5, 0)
-smugglerPill.Position = UDim2.fromScale(0.5, 0.166)
-smugglerPill.Size = UDim2.fromScale(0.36, 0.046)
-smugglerPill.BackgroundColor3 = Color3.fromRGB(16, 20, 34)
-smugglerPill.BackgroundTransparency = 0.06
+smugglerPill.Position = UDim2.fromScale(0.5, 0.114)
+smugglerPill.Size = UDim2.fromScale(0.36, 0.044)
+smugglerPill.BackgroundColor3 = C.DARK_BG
+smugglerPill.BackgroundTransparency = 0.14
 smugglerPill.Visible = false
 smugglerPill.ZIndex = 18
 smugglerPill.Parent = hudRoot
 local smugglerConstraint = Instance.new("UISizeConstraint")
 smugglerConstraint.MinSize = Vector2.new(270, 26)
-smugglerConstraint.MaxSize = Vector2.new(440, 34)
+smugglerConstraint.MaxSize = Vector2.new(440, 32)
 smugglerConstraint.Parent = smugglerPill
-Instance.new("UICorner", smugglerPill).CornerRadius = UDim.new(0, 10)
-local smugglerStroke = Instance.new("UIStroke")
-smugglerStroke.Color = C.GOLD
-smugglerStroke.Thickness = 2.0
-smugglerStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-smugglerStroke.Parent = smugglerPill
+UIKit.StyleCard(smugglerPill, C.GOLD, 10, 1.6)
+local smugglerStroke = smugglerPill:FindFirstChildOfClass("UIStroke") :: UIStroke
 local smugglerLbl = UIKit.MakeLabel(
 	smugglerPill,
 	"★ SMUGGLER OVERLOAD",
 	UDim2.fromScale(0.94, 0.72),
 	UDim2.fromScale(0.03, 0.06),
 	C.GOLD,
-	{ZIndex = 19, MinTextSize = 7, MaxTextSize = 15}
+	{ZIndex = 19, MinTextSize = 7, MaxTextSize = 14}
 )
 local smugglerBarBg = Instance.new("Frame")
 smugglerBarBg.Size = UDim2.fromScale(0.94, 0.14)
 smugglerBarBg.Position = UDim2.fromScale(0.03, 0.80)
-smugglerBarBg.BackgroundColor3 = Color3.fromRGB(36, 42, 62)
+smugglerBarBg.BackgroundColor3 = C.SURFACE_ALT
 smugglerBarBg.BorderSizePixel = 0
 smugglerBarBg.ZIndex = 19
 smugglerBarBg.Parent = smugglerPill
@@ -341,42 +388,39 @@ smugglerProgressFill.ZIndex = 20
 smugglerProgressFill.Parent = smugglerBarBg
 Instance.new("UICorner", smugglerProgressFill).CornerRadius = UDim.new(1, 0)
 
--- Top-right Original Electronic Black Market Bounty Price Tag (NO stars, NO 1-5 pips!)
+-- Top-right Electronic Black Market Bounty Price Tag (below compact SFX icon)
 local bountyCard = Instance.new("Frame")
 bountyCard.Name = "BountyTagCard"
 bountyCard.AnchorPoint = Vector2.new(1, 0)
-bountyCard.Size = UDim2.fromScale(0.23, 0.145)
-bountyCard.Position = UDim2.fromScale(0.985, 0.015)
+bountyCard.Size = UDim2.fromScale(0.22, 0.138)
+bountyCard.Position = UDim2.fromScale(0.988, 0.080)
 bountyCard.BackgroundColor3 = C.DARK_BG
-bountyCard.BackgroundTransparency = 0.04
+bountyCard.BackgroundTransparency = 0.14
 bountyCard.Visible = false
 bountyCard.Parent = hudRoot
 local bountyConstraint = Instance.new("UISizeConstraint")
-bountyConstraint.MinSize = Vector2.new(210, 78)
-bountyConstraint.MaxSize = Vector2.new(310, 102)
+bountyConstraint.MinSize = Vector2.new(204, 74)
+bountyConstraint.MaxSize = Vector2.new(296, 98)
 bountyConstraint.Parent = bountyCard
-local bountyStroke = Instance.new("UIStroke")
-bountyStroke.Color = C.CYAN
-bountyStroke.Thickness = 2.6
-bountyStroke.Parent = bountyCard
-Instance.new("UICorner", bountyCard).CornerRadius = UDim.new(0, 14)
+UIKit.StyleCard(bountyCard, C.CYAN, 12, 1.8)
+local bountyStroke = bountyCard:FindFirstChildOfClass("UIStroke") :: UIStroke
 
-local bountyTagLbl = UIKit.MakeLabel(bountyCard, "HOT BOUNTY", UDim2.fromScale(0.56, 0.24), UDim2.fromScale(0.04, 0.06), C.CYAN, {AlignLeft = true, MaxTextSize = 18})
-local bountyRightStatusLbl = UIKit.MakeLabel(bountyCard, "TRACKED", UDim2.fromScale(0.36, 0.24), UDim2.fromScale(0.96, 0.06), C.GOLD, {MaxTextSize = 15})
+local bountyTagLbl = UIKit.MakeLabel(bountyCard, "HOT BOUNTY", UDim2.fromScale(0.56, 0.24), UDim2.fromScale(0.04, 0.06), C.CYAN, {AlignLeft = true, MaxTextSize = 17})
+local bountyRightStatusLbl = UIKit.MakeLabel(bountyCard, "TRACKED", UDim2.fromScale(0.36, 0.24), UDim2.fromScale(0.96, 0.06), C.GOLD, {MaxTextSize = 14})
 bountyRightStatusLbl.AnchorPoint = Vector2.new(1, 0)
-local bountyAmtLbl = UIKit.MakeLabel(bountyCard, "$2,000", UDim2.fromScale(0.56, 0.33), UDim2.fromScale(0.04, 0.31), Color3.fromRGB(224, 138, 0), {AlignLeft = true, MaxTextSize = 26})
+local bountyAmtLbl = UIKit.MakeLabel(bountyCard, "$2,000", UDim2.fromScale(0.56, 0.33), UDim2.fromScale(0.04, 0.31), C.GOLD, {AlignLeft = true, MaxTextSize = 25})
 
 local bountyCutPill = Instance.new("Frame")
 bountyCutPill.Name = "StreetCutPill"
 bountyCutPill.AnchorPoint = Vector2.new(1, 0)
 bountyCutPill.Size = UDim2.fromScale(0.36, 0.28)
 bountyCutPill.Position = UDim2.fromScale(0.96, 0.33)
-bountyCutPill.BackgroundColor3 = Color3.fromRGB(20, 48, 38)
+bountyCutPill.BackgroundColor3 = Color3.fromRGB(16, 48, 34)
 bountyCutPill.Parent = bountyCard
-UIKit.StyleCard(bountyCutPill, C.EMERALD, 8)
-local bountyCutLbl = UIKit.MakeLabel(bountyCutPill, "+12% BM CUT", UDim2.fromScale(0.94, 0.86), UDim2.fromScale(0.03, 0.07), C.EMERALD, {MaxTextSize = 14})
+UIKit.StyleCard(bountyCutPill, C.EMERALD, 8, 1.4)
+local bountyCutLbl = UIKit.MakeLabel(bountyCutPill, "+12% BM CUT", UDim2.fromScale(0.94, 0.86), UDim2.fromScale(0.03, 0.07), C.EMERALD, {MaxTextSize = 13})
 
-local launderBtn = UIKit.MakeButton(bountyCard, "LAUNDER 40% (+$800)", UDim2.fromScale(0.92, 0.27), UDim2.fromScale(0.04, 0.67), C.EMERALD, C.PURE_WHITE, C.OUTLINE, 8)
+local launderBtn = UIKit.MakeButton(bountyCard, "LAUNDER 40% (+$800)", UDim2.fromScale(0.92, 0.27), UDim2.fromScale(0.04, 0.67), C.EMERALD, C.TEXT_DARK, C.EMERALD, 8)
 launderBtn.Name = "LaunderBountyBtn"
 launderBtn.Visible = false
 launderBtn.MouseButton1Click:Connect(function()
@@ -384,51 +428,61 @@ launderBtn.MouseButton1Click:Connect(function()
 	ActionRequest:FireServer("LaunderBounty")
 end)
 
-local bountyHintLbl = UIKit.MakeLabel(bountyCard, "SURVIVE SCANS +25% · SAFE TO LAUNDER", UDim2.fromScale(0.92, 0.25), UDim2.fromScale(0.04, 0.68), Color3.fromRGB(68, 82, 114), {Bold = false, MaxTextSize = 13})
+local bountyHintLbl = UIKit.MakeLabel(bountyCard, "SURVIVE SCANS +25% · SAFE TO LAUNDER", UDim2.fromScale(0.92, 0.25), UDim2.fromScale(0.04, 0.68), C.TEXT_MUTED, {Bold = false, MaxTextSize = 12})
 
 -- ============================================================
--- 2. LEFT NAV RAIL & MODAL SHELL
+-- 2. UPPER-LEFT 3-ENTRY RAIL (CLEARS THUMBSTICK) & INTEGRATED MENU HUB
 -- ============================================================
 local leftRail = Instance.new("Frame")
 leftRail.Name = "LeftNavRail"
 leftRail.AnchorPoint = Vector2.new(0, 0)
-leftRail.Position = UDim2.fromScale(0.015, 0.19)
-leftRail.Size = UDim2.fromScale(0.115, 0.48)
+leftRail.Position = UDim2.fromScale(0.012, 0.172)
+leftRail.Size = UDim2.fromScale(0.105, 0.195)
 leftRail.BackgroundTransparency = 1
 leftRail.Parent = hudRoot
 local leftRailConstraint = Instance.new("UISizeConstraint")
-leftRailConstraint.MinSize = Vector2.new(116, 250)
-leftRailConstraint.MaxSize = Vector2.new(152, 360)
+leftRailConstraint.MinSize = Vector2.new(104, 96)
+leftRailConstraint.MaxSize = Vector2.new(134, 122)
 leftRailConstraint.Parent = leftRail
 local railLayout = Instance.new("UIGridLayout")
 railLayout.SortOrder = Enum.SortOrder.LayoutOrder
 railLayout.FillDirection = Enum.FillDirection.Horizontal
 railLayout.FillDirectionMaxCells = 1
-railLayout.CellSize = UDim2.fromScale(1, 0.125)
-railLayout.CellPadding = UDim2.fromScale(0, 0.018)
+railLayout.CellSize = UDim2.fromScale(1, 0.305)
+railLayout.CellPadding = UDim2.fromScale(0, 0.042)
 railLayout.Parent = leftRail
 
 local NAV_ITEMS = {
-	{Id = "Upgrades", Label = "UPGRADES", Color = C.CYAN},
-	{Id = "BlackMarket", Label = "BLACK MARKET", Color = C.GOLD},
-	{Id = "Forge", Label = "FUSION FORGE", Color = C.MAGENTA},
-	{Id = "Index", Label = "INDEX", Color = Color3.fromRGB(90, 210, 255)},
-	{Id = "Rebirth", Label = "REBIRTH", Color = Color3.fromRGB(255, 155, 45)},
+	{Id = "Shop", Label = "SHOP", Color = C.GOLD},
+	{Id = "Index", Label = "INDEX", Color = C.CYAN},
 	{Id = "Rewards", Label = "REWARDS", Color = C.EMERALD},
-	{Id = "Shop", Label = "ROBUX SHOP", Color = Color3.fromRGB(255, 95, 175)},
+}
+
+local BASE_HUB_TABS = {
+	{Id = "Upgrades", Label = "UPGRADES", Color = C.CYAN},
+	{Id = "BlackMarket", Label = "MARKET", Color = C.GOLD},
+	{Id = "Forge", Label = "FORGE", Color = C.MAGENTA},
+	{Id = "Rebirth", Label = "REBIRTH", Color = Color3.fromRGB(255, 148, 56)},
+}
+
+local IS_BASE_HUB_PANEL: {[string]: boolean} = {
+	Upgrades = true,
+	BlackMarket = true,
+	Forge = true,
+	Rebirth = true,
 }
 
 local modalBackdrop = Instance.new("Frame")
 modalBackdrop.Name = "ModalFrame"
 modalBackdrop.AnchorPoint = Vector2.new(0.5, 0.5)
 modalBackdrop.Size = UDim2.fromScale(0.66, 0.64)
-modalBackdrop.Position = UDim2.fromScale(0.52, 0.51)
+modalBackdrop.Position = UDim2.fromScale(0.50, 0.51)
 modalBackdrop.BackgroundColor3 = C.DARK_BG
-modalBackdrop.BackgroundTransparency = 0.06
+modalBackdrop.BackgroundTransparency = 0.10
 modalBackdrop.Visible = false
 modalBackdrop.ZIndex = 10
 modalBackdrop.Parent = hudRoot
-UIKit.StyleCard(modalBackdrop, C.CYAN, 18)
+UIKit.StyleCard(modalBackdrop, C.CYAN, 16, 1.8)
 
 local modalSizeConstraint = Instance.new("UISizeConstraint")
 modalSizeConstraint.MinSize = Vector2.new(360, 260)
@@ -436,18 +490,19 @@ modalSizeConstraint.MaxSize = Vector2.new(840, 540)
 modalSizeConstraint.Parent = modalBackdrop
 
 local modalHeader = Instance.new("Frame")
-modalHeader.Size = UDim2.fromScale(1, 0.12)
+modalHeader.Size = UDim2.fromScale(1, 0.115)
 modalHeader.BackgroundColor3 = C.CARD_BG
+modalHeader.BackgroundTransparency = 0.06
 modalHeader.ZIndex = 11
 modalHeader.Parent = modalBackdrop
-UIKit.StyleCard(modalHeader, nil, 16)
+UIKit.StyleCard(modalHeader, C.OUTLINE, 14, 1.4)
 local modalHeaderConstraint = Instance.new("UISizeConstraint")
-modalHeaderConstraint.MinSize = Vector2.new(0, 38)
-modalHeaderConstraint.MaxSize = Vector2.new(9999, 56)
+modalHeaderConstraint.MinSize = Vector2.new(0, 36)
+modalHeaderConstraint.MaxSize = Vector2.new(9999, 54)
 modalHeaderConstraint.Parent = modalHeader
 
-local modalTitleLbl = UIKit.MakeLabel(modalHeader, "PANEL", UDim2.fromScale(0.82, 0.72), UDim2.fromScale(0.03, 0.14), C.CYAN, {AlignLeft = true, ZIndex = 12, MaxTextSize = 24})
-local closeBtn = UIKit.MakeButton(modalHeader, "X", UDim2.fromScale(0.08, 0.74), UDim2.fromScale(0.975, 0.5), C.CRIMSON, C.PURE_WHITE, nil, 12)
+local modalTitleLbl = UIKit.MakeLabel(modalHeader, "PANEL", UDim2.fromScale(0.82, 0.72), UDim2.fromScale(0.03, 0.14), C.CYAN, {AlignLeft = true, ZIndex = 12, MaxTextSize = 22})
+local closeBtn = UIKit.MakeButton(modalHeader, "X", UDim2.fromScale(0.08, 0.74), UDim2.fromScale(0.975, 0.5), Color3.fromRGB(68, 20, 30), C.CRIMSON, C.CRIMSON, 12)
 closeBtn.AnchorPoint = Vector2.new(1, 0.5)
 local closeAspect = Instance.new("UIAspectRatioConstraint")
 closeAspect.AspectRatio = 1.15
@@ -458,49 +513,66 @@ closeBtn.MouseButton1Click:Connect(function()
 	modalBackdrop.Visible = false
 end)
 
+local modalHubBar = Instance.new("Frame")
+modalHubBar.Name = "BaseHubTabBar"
+modalHubBar.Size = UDim2.fromScale(0.95, 0.082)
+modalHubBar.Position = UDim2.fromScale(0.025, 0.128)
+modalHubBar.BackgroundTransparency = 1
+modalHubBar.Visible = false
+modalHubBar.ZIndex = 12
+modalHubBar.Parent = modalBackdrop
+local modalHubLayout = Instance.new("UIListLayout")
+modalHubLayout.FillDirection = Enum.FillDirection.Horizontal
+modalHubLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+modalHubLayout.Padding = UDim.new(0.016, 0)
+modalHubLayout.Parent = modalHubBar
+
 local modalBody = Instance.new("ScrollingFrame")
 modalBody.Name = "ModalBody"
 modalBody.Size = UDim2.fromScale(0.95, 0.83)
 modalBody.Position = UDim2.fromScale(0.025, 0.14)
 modalBody.BackgroundTransparency = 1
 modalBody.BorderSizePixel = 0
-modalBody.ScrollBarThickness = 6
+modalBody.ScrollBarThickness = 5
+modalBody.ScrollBarImageColor3 = C.CYAN
 modalBody.CanvasSize = UDim2.new(0, 0, 0, 0)
 modalBody.AutomaticCanvasSize = Enum.AutomaticSize.Y
 modalBody.ZIndex = 11
 modalBody.Parent = modalBackdrop
 
--- Re-tune rail & modal dynamically across mobile landscape (2-col upper-left clearing thumbstick) vs tablet/PC
+-- Responsive tuning keeps bottom-left thumbstick 100% unobstructed on all phones (incl. Galaxy A06)
 applyResponsiveLayout = function(_safeW: number, _safeH: number)
 	if isCompactLayout then
-		leftRail.Position = UDim2.fromScale(0.015, 0.18)
-		leftRail.Size = UDim2.fromScale(0.195, 0.375)
-		leftRailConstraint.MinSize = Vector2.new(190, 190)
-		leftRailConstraint.MaxSize = Vector2.new(244, 224)
-		railLayout.FillDirectionMaxCells = 2
-		railLayout.CellSize = UDim2.fromScale(0.48, 0.234)
-		railLayout.CellPadding = UDim2.fromScale(0.04, 0.018)
+		leftRail.Position = UDim2.fromScale(0.012, 0.172)
+		leftRail.Size = UDim2.fromScale(0.112, 0.210)
+		leftRailConstraint.MinSize = Vector2.new(100, 94)
+		leftRailConstraint.MaxSize = Vector2.new(128, 118)
+		railLayout.FillDirectionMaxCells = 1
+		railLayout.CellSize = UDim2.fromScale(1, 0.305)
+		railLayout.CellPadding = UDim2.fromScale(0, 0.042)
 
-		modalBackdrop.Position = UDim2.fromScale(0.555, 0.50)
-		modalBackdrop.Size = UDim2.fromScale(0.62, 0.62)
-		modalSizeConstraint.MinSize = Vector2.new(360, 260)
+		modalBackdrop.Position = UDim2.fromScale(0.535, 0.505)
+		modalBackdrop.Size = UDim2.fromScale(0.68, 0.64)
+		modalSizeConstraint.MinSize = Vector2.new(360, 250)
 		modalSizeConstraint.MaxSize = Vector2.new(820, 520)
 	else
-		leftRail.Position = UDim2.fromScale(0.015, 0.19)
-		leftRail.Size = UDim2.fromScale(0.115, 0.48)
-		leftRailConstraint.MinSize = Vector2.new(116, 250)
-		leftRailConstraint.MaxSize = Vector2.new(152, 360)
+		leftRail.Position = UDim2.fromScale(0.012, 0.172)
+		leftRail.Size = UDim2.fromScale(0.105, 0.195)
+		leftRailConstraint.MinSize = Vector2.new(104, 96)
+		leftRailConstraint.MaxSize = Vector2.new(134, 122)
 		railLayout.FillDirectionMaxCells = 1
-		railLayout.CellSize = UDim2.fromScale(1, 0.125)
-		railLayout.CellPadding = UDim2.fromScale(0, 0.018)
+		railLayout.CellSize = UDim2.fromScale(1, 0.305)
+		railLayout.CellPadding = UDim2.fromScale(0, 0.042)
 
-		modalBackdrop.Position = UDim2.fromScale(0.52, 0.51)
+		modalBackdrop.Position = UDim2.fromScale(0.50, 0.51)
 		modalBackdrop.Size = UDim2.fromScale(0.66, 0.64)
 		modalSizeConstraint.MinSize = Vector2.new(420, 300)
 		modalSizeConstraint.MaxSize = Vector2.new(840, 540)
 	end
+	if applyInputAdaptiveLayout then
+		applyInputAdaptiveLayout()
+	end
 end
-updateHudScale()
 
 local PANEL_RENDERERS: {[string]: (any) -> ()} = {
 	Upgrades = Panels.RenderUpgrades,
@@ -512,8 +584,34 @@ local PANEL_RENDERERS: {[string]: (any) -> ()} = {
 	Shop = Panels.RenderShop,
 }
 
+local hubTabButtons: {[string]: TextButton} = {}
+local function updateHubTabVisuals()
+	local showHub = IS_BASE_HUB_PANEL[activePanelName or ""] == true
+	modalHubBar.Visible = showHub
+	if showHub then
+		modalBody.Position = UDim2.fromScale(0.025, 0.222)
+		modalBody.Size = UDim2.fromScale(0.95, 0.748)
+		for _, t in BASE_HUB_TABS do
+			local tb = hubTabButtons[t.Id]
+			if tb then
+				local active = (activePanelName == t.Id)
+				tb.BackgroundColor3 = active and t.Color or C.SURFACE_ALT
+				tb.TextColor3 = active and C.TEXT_DARK or C.WHITE
+				local st = tb:FindFirstChildOfClass("UIStroke")
+				if st then
+					st.Color = active and t.Color or C.OUTLINE
+				end
+			end
+		end
+	else
+		modalBody.Position = UDim2.fromScale(0.025, 0.14)
+		modalBody.Size = UDim2.fromScale(0.95, 0.83)
+	end
+end
+
 local function renderActiveModal()
 	if not activePanelName or not modalBackdrop.Visible then return end
+	updateHubTabVisuals()
 	local fn = PANEL_RENDERERS[activePanelName]
 	if not fn then return end
 	fn({
@@ -539,21 +637,49 @@ end
 
 local function openPanel(panelId: string)
 	clientBus:Fire("PlaySFX", "UIClick")
+	if panelId == "BaseHub" or panelId == "Menu" then
+		if modalBackdrop.Visible and IS_BASE_HUB_PANEL[activePanelName or ""] then
+			activePanelName = nil
+			modalBackdrop.Visible = false
+			return
+		end
+		panelId = activeBaseHubTab
+	end
 	if activePanelName == panelId and modalBackdrop.Visible then
 		activePanelName = nil
 		modalBackdrop.Visible = false
 		return
+	end
+	if IS_BASE_HUB_PANEL[panelId] then
+		activeBaseHubTab = panelId
 	end
 	activePanelName = panelId
 	modalBackdrop.Visible = true
 	renderActiveModal()
 end
 
+openBaseHub = function()
+	openPanel("BaseHub")
+end
+
+for _, tabDef in BASE_HUB_TABS do
+	local tb = UIKit.MakeButton(modalHubBar, tabDef.Label, UDim2.new(0.238, 0, 1, 0), UDim2.new(), C.SURFACE_ALT, C.WHITE, C.OUTLINE, 12)
+	tb.MouseButton1Click:Connect(function()
+		if activePanelName ~= tabDef.Id then
+			clientBus:Fire("PlaySFX", "UIClick")
+			activeBaseHubTab = tabDef.Id
+			activePanelName = tabDef.Id
+			renderActiveModal()
+		end
+	end)
+	hubTabButtons[tabDef.Id] = tb
+end
+
 local indexNavBtn: TextButton? = nil
 for idx, item in NAV_ITEMS do
-	local btn = UIKit.MakeButton(leftRail, item.Label, UDim2.fromScale(1, 1), UDim2.new(), item.Color, C.PURE_WHITE, C.OUTLINE)
+	local btn = UIKit.MakeButton(leftRail, item.Label, UDim2.fromScale(1, 1), UDim2.new(), C.DARK_BG, item.Color, item.Color)
 	btn.LayoutOrder = idx
-	btn.BackgroundTransparency = 0.02
+	btn.BackgroundTransparency = 0.16
 	btn.MouseButton1Click:Connect(function()
 		openPanel(item.Id)
 	end)
@@ -563,18 +689,18 @@ for idx, item in NAV_ITEMS do
 end
 
 -- ============================================================
--- 3. BOTTOM GADGET HOTBAR + JETPACK FUEL
+-- 3. BOTTOM GADGET HOTBAR + RIGHT-THUMB MOBILE LOCK / SHOVE
 -- ============================================================
 local bottomBar = Instance.new("Frame")
 bottomBar.Name = "BottomHotbar"
 bottomBar.AnchorPoint = Vector2.new(0.5, 1)
-bottomBar.Size = UDim2.fromScale(0.36, 0.12)
+bottomBar.Size = UDim2.fromScale(0.36, 0.112)
 bottomBar.Position = UDim2.fromScale(0.5, 0.982)
 bottomBar.BackgroundTransparency = 1
 bottomBar.Parent = hudRoot
 local bottomConstraint = Instance.new("UISizeConstraint")
-bottomConstraint.MinSize = Vector2.new(340, 54)
-bottomConstraint.MaxSize = Vector2.new(456, 76)
+bottomConstraint.MinSize = Vector2.new(300, 52)
+bottomConstraint.MaxSize = Vector2.new(448, 72)
 bottomConstraint.Parent = bottomBar
 
 local hotLayout = Instance.new("UIListLayout")
@@ -586,17 +712,17 @@ hotLayout.Parent = bottomBar
 
 local HOTBAR_GADGETS = {
 	{Id = "StunBaton", Key = "1", Label = "STUN", Color = C.CYAN},
-	{Id = "OpticalCloak", Key = "2", Label = "CLOAK", Color = Color3.fromRGB(185, 120, 255)},
+	{Id = "OpticalCloak", Key = "2", Label = "CLOAK", Color = C.MAGENTA},
 	{Id = "QuantumGrapple", Key = "3", Label = "GRAPPLE", Color = C.GOLD},
 }
 
-local gadgetCards: {[string]: {Btn: TextButton, Sub: TextLabel, KeyBadge: TextLabel}} = {}
+local gadgetCards: {[string]: {Btn: TextButton, Title: TextLabel, Sub: TextLabel, KeyBadge: TextLabel, Accent: Color3}} = {}
 for _, g in HOTBAR_GADGETS do
 	local b = UIKit.MakeButton(bottomBar, "", UDim2.fromScale(0.19, 0.92), UDim2.new(), C.DARK_BG, C.WHITE, C.OUTLINE)
-	b.BackgroundTransparency = 0.02
-	local keyBadge = UIKit.MakeLabel(b, "[" .. g.Key .. "]", UDim2.fromScale(0.45, 0.34), UDim2.fromScale(0.04, 0.04), g.Color, {AlignLeft = true, MinTextSize = 6, MaxTextSize = 14})
-	UIKit.MakeLabel(b, g.Label, UDim2.fromScale(0.94, 0.36), UDim2.fromScale(0.03, 0.34), C.WHITE, {MinTextSize = 6, MaxTextSize = 15})
-	local sub = UIKit.MakeLabel(b, "LOCKED", UDim2.fromScale(0.94, 0.26), UDim2.fromScale(0.03, 0.72), Color3.fromRGB(115, 128, 152), {Bold = false, MinTextSize = 6, MaxTextSize = 12})
+	b.BackgroundTransparency = 0.16
+	local keyBadge = UIKit.MakeLabel(b, "[" .. g.Key .. "]", UDim2.fromScale(0.45, 0.32), UDim2.fromScale(0.04, 0.04), g.Color, {AlignLeft = true, MinTextSize = 6, MaxTextSize = 13})
+	local titleLbl = UIKit.MakeLabel(b, g.Label, UDim2.fromScale(0.94, 0.36), UDim2.fromScale(0.03, 0.34), C.WHITE, {MinTextSize = 6, MaxTextSize = 15})
+	local sub = UIKit.MakeLabel(b, "LOCKED", UDim2.fromScale(0.94, 0.24), UDim2.fromScale(0.03, 0.72), C.TEXT_MUTED, {Bold = false, MinTextSize = 6, MaxTextSize = 11})
 
 	b.MouseButton1Click:Connect(function()
 		local cam = workspace.CurrentCamera
@@ -606,33 +732,99 @@ for _, g in HOTBAR_GADGETS do
 			gadgetCooldownUntil[g.Id] = os.clock() + UpgradeConfig.GetEffectiveGadgetCooldown(g.Id, lv, state.OwnedPasses)
 		end
 	end)
-	gadgetCards[g.Id] = {Btn = b, Sub = sub, KeyBadge = keyBadge}
+	gadgetCards[g.Id] = {Btn = b, Title = titleLbl, Sub = sub, KeyBadge = keyBadge, Accent = g.Color}
 end
 
-local lockQuickBtn = UIKit.MakeButton(bottomBar, "[L]\nLOCK", UDim2.fromScale(0.175, 0.92), UDim2.new(), C.EMERALD, C.PURE_WHITE, C.OUTLINE)
+local lockQuickBtn = UIKit.MakeButton(bottomBar, "[L]\nLOCK", UDim2.fromScale(0.175, 0.92), UDim2.new(), Color3.fromRGB(16, 48, 34), C.EMERALD, C.EMERALD)
+lockQuickBtn.BackgroundTransparency = 0.14
 lockQuickBtn.MouseButton1Click:Connect(function()
+	clientBus:Fire("PlaySFX", "UIClick")
 	ActionRequest:FireServer("LockShield")
 end)
 
-local dropQuickBtn = UIKit.MakeButton(bottomBar, "[G]\nDROP", UDim2.fromScale(0.165, 0.92), UDim2.new(), C.CRIMSON, C.PURE_WHITE, C.OUTLINE)
+local dropQuickBtn = UIKit.MakeButton(bottomBar, "[G]\nDROP", UDim2.fromScale(0.165, 0.92), UDim2.new(), Color3.fromRGB(68, 20, 30), C.CRIMSON, C.CRIMSON)
+dropQuickBtn.BackgroundTransparency = 0.14
 dropQuickBtn.Visible = false
 dropQuickBtn.MouseButton1Click:Connect(function()
+	clientBus:Fire("PlaySFX", "UIClick")
 	ActionRequest:FireServer("DropRelic")
 end)
 
--- Dedicated Dome EMP Shove button (right-thumb friendly for Galaxy A06 above default Touch Jump button)
-local shoveBtn = UIKit.MakeButton(hudRoot, "", UDim2.fromScale(0.115, 0.145), UDim2.fromScale(0.975, 0.71), C.DARK_BG, C.CYAN, C.CYAN, 16)
+-- Right-thumb dedicated LOCK button for mobile touch screens (clears Jump button on far bottom-right)
+local mobileLockBtn = UIKit.MakeButton(hudRoot, "LOCK", UDim2.fromScale(0.105, 0.132), UDim2.fromScale(0.825, 0.955), Color3.fromRGB(16, 48, 34), C.EMERALD, C.EMERALD, 16)
+mobileLockBtn.Name = "MobileLockShieldBtn"
+mobileLockBtn.AnchorPoint = Vector2.new(1, 1)
+mobileLockBtn.BackgroundTransparency = 0.14
+mobileLockBtn.Visible = false
+local mobileLockConstraint = Instance.new("UISizeConstraint")
+mobileLockConstraint.MinSize = Vector2.new(66, 52)
+mobileLockConstraint.MaxSize = Vector2.new(92, 72)
+mobileLockConstraint.Parent = mobileLockBtn
+mobileLockBtn.MouseButton1Click:Connect(function()
+	clientBus:Fire("PlaySFX", "UIClick")
+	ActionRequest:FireServer("LockShield")
+end)
+
+-- Dedicated Dome EMP Shove / Thief Intercept button (right-thumb zone above Jump button on mobile)
+local shoveBtn = UIKit.MakeButton(hudRoot, "", UDim2.fromScale(0.115, 0.142), UDim2.fromScale(0.975, 0.71), C.DARK_BG, C.CYAN, C.CYAN, 16)
 shoveBtn.Name = "EMPShoveButton"
 shoveBtn.AnchorPoint = Vector2.new(1, 1)
+shoveBtn.BackgroundTransparency = 0.14
 shoveBtn.Visible = false
 local shoveConstraint = Instance.new("UISizeConstraint")
-shoveConstraint.MinSize = Vector2.new(76, 62)
-shoveConstraint.MaxSize = Vector2.new(112, 88)
+shoveConstraint.MinSize = Vector2.new(74, 58)
+shoveConstraint.MaxSize = Vector2.new(108, 84)
 shoveConstraint.Parent = shoveBtn
 local shoveStroke = shoveBtn:FindFirstChildOfClass("UIStroke")
-local shoveKeyLbl = UIKit.MakeLabel(shoveBtn, "[F]", UDim2.fromScale(0.86, 0.28), UDim2.fromScale(0.07, 0.06), C.CYAN, {MaxTextSize = 14})
+local shoveKeyLbl = UIKit.MakeLabel(shoveBtn, "[F]", UDim2.fromScale(0.86, 0.26), UDim2.fromScale(0.07, 0.06), C.CYAN, {MaxTextSize = 13})
 local shoveTitleLbl = UIKit.MakeLabel(shoveBtn, "SHOVE", UDim2.fromScale(0.90, 0.36), UDim2.fromScale(0.05, 0.32), C.PURE_WHITE, {MaxTextSize = 18})
-local shoveSubLbl = UIKit.MakeLabel(shoveBtn, "READY", UDim2.fromScale(0.90, 0.26), UDim2.fromScale(0.05, 0.68), C.EMERALD, {Bold = false, MaxTextSize = 13})
+local shoveSubLbl = UIKit.MakeLabel(shoveBtn, "READY", UDim2.fromScale(0.90, 0.26), UDim2.fromScale(0.05, 0.68), C.EMERALD, {Bold = false, MaxTextSize = 12})
+
+applyInputAdaptiveLayout = function()
+	local touch = isTouchHudMode()
+	for _, g in HOTBAR_GADGETS do
+		local card = gadgetCards[g.Id]
+		if card then
+			if touch then
+				card.KeyBadge.Visible = false
+				card.Title.Position = UDim2.fromScale(0.04, 0.12)
+				card.Title.Size = UDim2.fromScale(0.92, 0.44)
+				card.Sub.Position = UDim2.fromScale(0.04, 0.60)
+				card.Sub.Size = UDim2.fromScale(0.92, 0.30)
+				card.Btn.Size = UDim2.fromScale(0.28, 0.94)
+			else
+				card.KeyBadge.Visible = true
+				card.KeyBadge.Text = "[" .. g.Key .. "]"
+				card.Title.Position = UDim2.fromScale(0.03, 0.34)
+				card.Title.Size = UDim2.fromScale(0.94, 0.36)
+				card.Sub.Position = UDim2.fromScale(0.03, 0.72)
+				card.Sub.Size = UDim2.fromScale(0.94, 0.24)
+				card.Btn.Size = UDim2.fromScale(0.19, 0.92)
+			end
+		end
+	end
+	lockQuickBtn.Visible = not touch
+	mobileLockBtn.Visible = touch
+	dropQuickBtn.Text = touch and "DROP" or "[G]\nDROP"
+	dropQuickBtn.Size = touch and UDim2.fromScale(0.18, 0.94) or UDim2.fromScale(0.165, 0.92)
+	if touch then
+		shoveBtn.Position = UDim2.fromScale(0.975, 0.675)
+		shoveKeyLbl.Visible = false
+		shoveTitleLbl.Position = UDim2.fromScale(0.05, 0.16)
+		shoveTitleLbl.Size = UDim2.fromScale(0.90, 0.44)
+		shoveSubLbl.Position = UDim2.fromScale(0.05, 0.62)
+		shoveSubLbl.Size = UDim2.fromScale(0.90, 0.28)
+	else
+		shoveBtn.Position = UDim2.fromScale(0.975, 0.71)
+		shoveKeyLbl.Visible = true
+		shoveKeyLbl.Text = "[F]"
+		shoveTitleLbl.Position = UDim2.fromScale(0.05, 0.32)
+		shoveTitleLbl.Size = UDim2.fromScale(0.90, 0.36)
+		shoveSubLbl.Position = UDim2.fromScale(0.05, 0.68)
+		shoveSubLbl.Size = UDim2.fromScale(0.90, 0.26)
+	end
+end
+updateHudScale()
 
 local function findNearestStolenThiefDist(myPos: Vector3): number
 	local best = math.huge
@@ -713,53 +905,34 @@ local function pushToast(msg: string, kind: string?, duration: number?)
 	local pill = Instance.new("Frame")
 	pill.Size = UDim2.fromScale(1, kind == "Secret" and 0.26 or 0.19)
 	pill.BackgroundColor3 = C.DARK_BG
-	pill.BackgroundTransparency = 0.08
+	pill.BackgroundTransparency = 0.14
 	pill.ZIndex = 21
 	pill.Parent = toastStack
 	local pillConstraint = Instance.new("UISizeConstraint")
-	pillConstraint.MinSize = Vector2.new(0, kind == "Secret" and 36 or 28)
-	pillConstraint.MaxSize = Vector2.new(9999, kind == "Secret" and 52 or 40)
+	pillConstraint.MinSize = Vector2.new(0, kind == "Secret" and 34 or 28)
+	pillConstraint.MaxSize = Vector2.new(9999, kind == "Secret" and 48 or 38)
 	pillConstraint.Parent = pill
-	UIKit.StyleCard(pill, col, 12)
-	local lbl = UIKit.MakeLabel(pill, msg, UDim2.fromScale(0.94, 0.84), UDim2.fromScale(0.03, 0.08), col, {Wrapped = true, ZIndex = 22, MaxTextSize = 18})
+	UIKit.StyleCard(pill, col, 10, 1.6)
+	local lbl = UIKit.MakeLabel(pill, msg, UDim2.fromScale(0.94, 0.84), UDim2.fromScale(0.03, 0.08), col, {Wrapped = true, ZIndex = 22, MaxTextSize = 16})
 
 	task.delay(duration or 3.5, function()
 		if pill and pill.Parent then
-			TweenService:Create(pill, TweenInfo.new(0.35), {BackgroundTransparency = 1}):Play()
-			TweenService:Create(lbl, TweenInfo.new(0.35), {TextTransparency = 1}):Play()
-			task.wait(0.38)
+			TweenService:Create(pill, TweenInfo.new(0.30, Enum.EasingStyle.Quint, Enum.EasingDirection.In), {BackgroundTransparency = 1}):Play()
+			TweenService:Create(lbl, TweenInfo.new(0.30, Enum.EasingStyle.Quint, Enum.EasingDirection.In), {TextTransparency = 1}):Play()
+			task.wait(0.34)
 			if pill then pill:Destroy() end
 		end
 	end)
 end
 
--- Global Harbor Alert Banner (High-value steals, owner raid alerts & 2F breach windows)
-local HARBOR_ALERT_SHOW_POS = UDim2.fromScale(0.5, 0.168)
-local HARBOR_ALERT_HIDE_POS = UDim2.fromScale(0.5, 0.130)
-local TOAST_BASE_POS = UDim2.fromScale(0.5, 0.172)
-local TOAST_SHIFTED_POS = UDim2.fromScale(0.5, 0.252)
-local SMUGGLER_Y_SHIFT = 0.052
-
-local function getBannerShowPos(): UDim2
-	return UDim2.fromScale(0.5, 0.168 + (smugglerPillVisible and SMUGGLER_Y_SHIFT or 0))
-end
-
-local function getBannerHidePos(): UDim2
-	return UDim2.fromScale(0.5, 0.130 + (smugglerPillVisible and SMUGGLER_Y_SHIFT or 0))
-end
-
-local function getToastTargetPos(bannerShowing: boolean): UDim2
-	local baseY = bannerShowing and 0.252 or 0.172
-	return UDim2.fromScale(0.5, baseY + (smugglerPillVisible and SMUGGLER_Y_SHIFT or 0))
-end
-
+-- Coordinated top-center vertical stack: WavePill -> ZoneBadge -> SmugglerPill -> HarborAlertBanner -> ToastStack
 local harborAlertBanner = Instance.new("Frame")
 harborAlertBanner.Name = "HarborAlertBanner"
 harborAlertBanner.AnchorPoint = Vector2.new(0.5, 0)
 harborAlertBanner.Size = UDim2.fromScale(0.46, 0.072)
-harborAlertBanner.Position = HARBOR_ALERT_HIDE_POS
-harborAlertBanner.BackgroundColor3 = Color3.fromRGB(14, 18, 30)
-harborAlertBanner.BackgroundTransparency = 0.06
+harborAlertBanner.Position = UDim2.fromScale(0.5, 0.092)
+harborAlertBanner.BackgroundColor3 = C.DARK_BG
+harborAlertBanner.BackgroundTransparency = 0.10
 harborAlertBanner.Visible = false
 harborAlertBanner.ZIndex = 26
 harborAlertBanner.Parent = hudRoot
@@ -767,16 +940,10 @@ local harborAlertConstraint = Instance.new("UISizeConstraint")
 harborAlertConstraint.MinSize = Vector2.new(310, 40)
 harborAlertConstraint.MaxSize = Vector2.new(580, 56)
 harborAlertConstraint.Parent = harborAlertBanner
-local harborAlertCorner = Instance.new("UICorner")
-harborAlertCorner.CornerRadius = UDim.new(0, 14)
-harborAlertCorner.Parent = harborAlertBanner
-local harborAlertStroke = Instance.new("UIStroke")
-harborAlertStroke.Color = C.CRIMSON
-harborAlertStroke.Thickness = 2.8
-harborAlertStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-harborAlertStroke.Parent = harborAlertBanner
+UIKit.StyleCard(harborAlertBanner, C.CRIMSON, 12, 1.8)
+local harborAlertStroke = harborAlertBanner:FindFirstChildOfClass("UIStroke") :: UIStroke
 local harborAlertBar = Instance.new("Frame")
-harborAlertBar.Size = UDim2.fromScale(0.015, 0.72)
+harborAlertBar.Size = UDim2.fromScale(0.014, 0.72)
 harborAlertBar.Position = UDim2.fromScale(0.016, 0.14)
 harborAlertBar.BackgroundColor3 = C.CRIMSON
 harborAlertBar.BorderSizePixel = 0
@@ -791,7 +958,7 @@ local harborAlertLbl = UIKit.MakeLabel(
 	UDim2.fromScale(0.93, 0.84),
 	UDim2.fromScale(0.045, 0.08),
 	C.PURE_WHITE,
-	{Wrapped = true, ZIndex = 27, MinTextSize = 10, MaxTextSize = 21}
+	{Wrapped = true, ZIndex = 27, MinTextSize = 10, MaxTextSize = 20}
 )
 
 local emergencyShieldQuickBtn = UIKit.MakeButton(
@@ -800,8 +967,8 @@ local emergencyShieldQuickBtn = UIKit.MakeButton(
 	UDim2.fromScale(0.255, 0.78),
 	UDim2.fromScale(0.73, 0.11),
 	C.EMERALD,
-	C.PURE_WHITE,
-	C.OUTLINE,
+	C.TEXT_DARK,
+	C.EMERALD,
 	28
 )
 emergencyShieldQuickBtn.Name = "EmergencyShieldQuickBtn"
@@ -811,6 +978,37 @@ emergencyShieldQuickBtn.MouseButton1Click:Connect(function()
 	emergencyShieldQuickBtn.Visible = false
 	ShopAction:FireServer("BuyProduct", "EmergencyShield")
 end)
+
+local bannerTargetShowY = 0.114
+local bannerTargetHideY = 0.082
+
+updateTopCenterStackLayout = function()
+	local cursorY = 0.114
+	if zoneBadgeVisible then
+		shelterStatusPill.Position = UDim2.fromScale(0.5, cursorY)
+		cursorY += 0.045
+	end
+	if smugglerPillVisible then
+		smugglerPill.Position = UDim2.fromScale(0.5, cursorY)
+		cursorY += 0.052
+	end
+	bannerTargetShowY = cursorY
+	bannerTargetHideY = math.max(0.08, cursorY - 0.032)
+	if harborAlertBanner.Visible then
+		harborAlertBanner.Position = UDim2.fromScale(0.5, bannerTargetShowY)
+		cursorY += 0.082
+	end
+	toastStack.Position = UDim2.fromScale(0.5, cursorY)
+end
+updateTopCenterStackLayout()
+
+local function getBannerShowPos(): UDim2
+	return UDim2.fromScale(0.5, bannerTargetShowY)
+end
+
+local function getBannerHidePos(): UDim2
+	return UDim2.fromScale(0.5, bannerTargetHideY)
+end
 
 local function showHarborAlertBanner(payload: any)
 	if typeof(payload) ~= "table" then return end
@@ -831,7 +1029,9 @@ local function showHarborAlertBanner(payload: any)
 	local sfxCue = "WindowBreach"
 	if kind == "OwnerRaidAlert" then
 		local rName = tostring(payload.RelicName or "Relic")
-		text = string.format("🚨 VAULT RAID! %s STOLE %s! HIT [1]/[F] OR LOCK!", actor, rName)
+		text = isTouchHudMode()
+			and string.format("🚨 VAULT RAID! %s STOLE %s! INTERCEPT OR LOCK!", actor, rName)
+			or string.format("🚨 VAULT RAID! %s STOLE %s! HIT [1]/[F] OR LOCK!", actor, rName)
 		accent = Color3.fromRGB(255, 42, 68)
 		sfxCue = "ImpactHit"
 	elseif kind == "OwnerBreachAlert" then
@@ -884,7 +1084,7 @@ local function showHarborAlertBanner(payload: any)
 	harborAlertBar.BackgroundColor3 = accent
 	harborAlertBanner.Position = getBannerHidePos()
 	harborAlertBanner.Visible = true
-	toastStack.Position = getToastTargetPos(true)
+	if updateTopCenterStackLayout then updateTopCenterStackLayout() end
 
 	TweenService:Create(
 		harborAlertBanner,
@@ -908,37 +1108,34 @@ local function showHarborAlertBanner(payload: any)
 		if harborAlertToken == tok then
 			harborAlertBanner.Visible = false
 			emergencyShieldQuickBtn.Visible = false
-			toastStack.Position = getToastTargetPos(false)
+			if updateTopCenterStackLayout then updateTopCenterStackLayout() end
 		end
 	end)
 end
 
--- Lightweight Collection Index Unlock Toast (right side below BountyTagCard, click to open Index)
-local COLLECTION_TOAST_SHOW_POS = UDim2.fromScale(0.985, 0.175)
-local COLLECTION_TOAST_HIDE_POS = UDim2.fromScale(1.24, 0.175)
+-- Lightweight Collection Index Unlock Toast (right side below SFX/Bounty, click to open Index)
+local function getCollectionToastY(): number
+	return bountyCard.Visible and 0.238 or 0.080
+end
 
 local colToastBtn = Instance.new("TextButton")
 colToastBtn.Name = "CollectionUnlockToast"
 colToastBtn.AnchorPoint = Vector2.new(1, 0)
-colToastBtn.Size = UDim2.fromScale(0.24, 0.088)
-colToastBtn.Position = COLLECTION_TOAST_HIDE_POS
-colToastBtn.BackgroundColor3 = Color3.fromRGB(16, 20, 34)
-colToastBtn.BackgroundTransparency = 0.05
+colToastBtn.Size = UDim2.fromScale(0.23, 0.086)
+colToastBtn.Position = UDim2.fromScale(1.24, 0.080)
+colToastBtn.BackgroundColor3 = C.DARK_BG
+colToastBtn.BackgroundTransparency = 0.10
 colToastBtn.Text = ""
 colToastBtn.AutoButtonColor = true
 colToastBtn.Visible = false
 colToastBtn.ZIndex = 28
 colToastBtn.Parent = hudRoot
 local colToastConstraint = Instance.new("UISizeConstraint")
-colToastConstraint.MinSize = Vector2.new(210, 48)
-colToastConstraint.MaxSize = Vector2.new(310, 66)
+colToastConstraint.MinSize = Vector2.new(204, 48)
+colToastConstraint.MaxSize = Vector2.new(296, 64)
 colToastConstraint.Parent = colToastBtn
-Instance.new("UICorner", colToastBtn).CornerRadius = UDim.new(0, 12)
-local colToastStroke = Instance.new("UIStroke")
-colToastStroke.Color = C.CYAN
-colToastStroke.Thickness = 2.4
-colToastStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-colToastStroke.Parent = colToastBtn
+UIKit.StyleCard(colToastBtn, C.CYAN, 12, 1.8)
+local colToastStroke = colToastBtn:FindFirstChildOfClass("UIStroke") :: UIStroke
 local colToastHeader = UIKit.MakeLabel(colToastBtn, "INDEX UNLOCKED!", UDim2.fromScale(0.92, 0.30), UDim2.fromScale(0.04, 0.08), C.CYAN, {AlignLeft = true, ZIndex = 29, MinTextSize = 7, MaxTextSize = 13})
 local colToastTitle = UIKit.MakeLabel(colToastBtn, "", UDim2.fromScale(0.92, 0.34), UDim2.fromScale(0.04, 0.34), C.PURE_WHITE, {AlignLeft = true, ZIndex = 29, MinTextSize = 8, MaxTextSize = 16})
 local colToastSub = UIKit.MakeLabel(colToastBtn, "", UDim2.fromScale(0.92, 0.26), UDim2.fromScale(0.04, 0.68), C.EMERALD, {AlignLeft = true, Bold = false, ZIndex = 29, MinTextSize = 7, MaxTextSize = 13})
@@ -962,12 +1159,13 @@ local function showCollectionUnlockToast(info: any)
 
 	collectionToastToken += 1
 	local tok = collectionToastToken
-	colToastBtn.Position = COLLECTION_TOAST_HIDE_POS
+	local y = getCollectionToastY()
+	colToastBtn.Position = UDim2.fromScale(1.24, y)
 	colToastBtn.Visible = true
 	TweenService:Create(
 		colToastBtn,
 		TweenInfo.new(0.20, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
-		{Position = COLLECTION_TOAST_SHOW_POS}
+		{Position = UDim2.fromScale(0.988, y)}
 	):Play()
 
 	task.delay(3.4, function()
@@ -975,7 +1173,7 @@ local function showCollectionUnlockToast(info: any)
 		TweenService:Create(
 			colToastBtn,
 			TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.In),
-			{Position = COLLECTION_TOAST_HIDE_POS}
+			{Position = UDim2.fromScale(1.24, getCollectionToastY())}
 		):Play()
 		task.wait(0.20)
 		if collectionToastToken == tok then
@@ -992,9 +1190,21 @@ VFXEvent.OnClientEvent:Connect(function(kind: string, arg1: any)
 	end
 end)
 
+local function isDuplicateWaveTelegraphToast(msg: string): boolean
+	return (string.find(msg, "EMP SWEEP (", 1, true) ~= nil
+		or string.find(msg, "BLACKOUT PURGE (", 1, true) ~= nil
+		or string.find(msg, "OVERDRIVE SCAN (", 1, true) ~= nil)
+		and string.find(msg, "IN 5s!", 1, true) ~= nil
+end
+
 Notify.OnClientEvent:Connect(function(payload: any)
 	if typeof(payload) == "table" and payload.Text then
-		pushToast(payload.Text, payload.Kind, payload.Duration)
+		local txt = tostring(payload.Text)
+		-- Suppress duplicate wave telegraph broadcast (merged into top TsunamiWavePill)
+		if isDuplicateWaveTelegraphToast(txt) then
+			return
+		end
+		pushToast(txt, payload.Kind, payload.Duration)
 	end
 end)
 
@@ -1004,6 +1214,7 @@ revealCard.AnchorPoint = Vector2.new(0.5, 0.5)
 revealCard.Size = UDim2.fromScale(0.32, 0.26)
 revealCard.Position = UDim2.fromScale(0.5, 0.36)
 revealCard.BackgroundColor3 = C.DARK_BG
+revealCard.BackgroundTransparency = 0.10
 revealCard.Visible = false
 revealCard.ZIndex = 30
 revealCard.Parent = hudRoot
@@ -1011,7 +1222,7 @@ local revealConstraint = Instance.new("UISizeConstraint")
 revealConstraint.MinSize = Vector2.new(280, 136)
 revealConstraint.MaxSize = Vector2.new(410, 190)
 revealConstraint.Parent = revealCard
-UIKit.StyleCard(revealCard, C.GOLD, 18)
+UIKit.StyleCard(revealCard, C.GOLD, 16, 1.8)
 
 UIKit.MakeLabel(revealCard, "DE-RUST COMPLETE!", UDim2.fromScale(0.92, 0.22), UDim2.fromScale(0.04, 0.06), C.CYAN, {ZIndex = 31, MaxTextSize = 22})
 local revName = UIKit.MakeLabel(revealCard, "Cyber Pulse Relic", UDim2.fromScale(0.92, 0.30), UDim2.fromScale(0.04, 0.28), C.GOLD, {ZIndex = 31, MaxTextSize = 26})
@@ -1023,7 +1234,8 @@ rescueCard.Name = "RescueCard"
 rescueCard.AnchorPoint = Vector2.new(0.5, 0.5)
 rescueCard.Size = UDim2.fromScale(0.32, 0.25)
 rescueCard.Position = UDim2.fromScale(0.5, 0.62)
-rescueCard.BackgroundColor3 = Color3.fromRGB(255, 240, 242)
+rescueCard.BackgroundColor3 = Color3.fromRGB(24, 12, 20)
+rescueCard.BackgroundTransparency = 0.08
 rescueCard.Visible = false
 rescueCard.ZIndex = 35
 rescueCard.Parent = hudRoot
@@ -1031,7 +1243,7 @@ local rescueConstraint = Instance.new("UISizeConstraint")
 rescueConstraint.MinSize = Vector2.new(280, 132)
 rescueConstraint.MaxSize = Vector2.new(410, 184)
 rescueConstraint.Parent = rescueCard
-UIKit.StyleCard(rescueCard, C.CRIMSON, 16)
+UIKit.StyleCard(rescueCard, C.CRIMSON, 16, 1.8)
 
 UIKit.MakeLabel(rescueCard, "HIGH-RARITY LOOT DROPPED!", UDim2.fromScale(0.92, 0.22), UDim2.fromScale(0.04, 0.06), C.CRIMSON, {ZIndex = 36, MaxTextSize = 21})
 local resInfo = UIKit.MakeLabel(rescueCard, "Keep Relics & warp to Harbor (49 R$)", UDim2.fromScale(0.92, 0.22), UDim2.fromScale(0.04, 0.30), C.WHITE, {Bold = false, Wrapped = true, ZIndex = 36, MaxTextSize = 16})
@@ -1039,7 +1251,7 @@ local rescueBarBg = Instance.new("Frame")
 rescueBarBg.Name = "RescueCountdownTrack"
 rescueBarBg.Size = UDim2.fromScale(0.92, 0.065)
 rescueBarBg.Position = UDim2.fromScale(0.04, 0.54)
-rescueBarBg.BackgroundColor3 = Color3.fromRGB(220, 198, 204)
+rescueBarBg.BackgroundColor3 = Color3.fromRGB(48, 24, 34)
 rescueBarBg.BorderSizePixel = 0
 rescueBarBg.ZIndex = 36
 rescueBarBg.Parent = rescueCard
@@ -1053,8 +1265,8 @@ rescueBarFill.ZIndex = 37
 rescueBarFill.Parent = rescueBarBg
 Instance.new("UICorner", rescueBarFill).CornerRadius = UDim.new(1, 0)
 
-local resBtn = UIKit.MakeButton(rescueCard, "KEEP RELICS (49 R$) · 5s", UDim2.fromScale(0.60, 0.29), UDim2.fromScale(0.04, 0.64), C.EMERALD, C.PURE_WHITE, nil, 36)
-local resSkip = UIKit.MakeButton(rescueCard, "SKIP", UDim2.fromScale(0.28, 0.29), UDim2.fromScale(0.68, 0.64), C.CARD_BG, C.WHITE, nil, 36)
+local resBtn = UIKit.MakeButton(rescueCard, "KEEP RELICS (49 R$) · 5s", UDim2.fromScale(0.60, 0.29), UDim2.fromScale(0.04, 0.64), C.EMERALD, C.TEXT_DARK, C.EMERALD, 36)
+local resSkip = UIKit.MakeButton(rescueCard, "SKIP", UDim2.fromScale(0.28, 0.29), UDim2.fromScale(0.68, 0.64), C.SURFACE_ALT, C.WHITE, C.OUTLINE, 36)
 
 resBtn.MouseButton1Click:Connect(function()
 	rescueToken += 1
@@ -1115,10 +1327,12 @@ local STEP_HINTS = {
 local function updateShieldPillDisplay(now: number)
 	local nRem = math.max(0, newbieEndsAtClient - now)
 	local sRem = math.max(0, shieldEndsAtClient - now)
+	local lockStrokeDesktop = lockQuickBtn:FindFirstChildOfClass("UIStroke")
+	local lockStrokeMobile = mobileLockBtn:FindFirstChildOfClass("UIStroke")
 	if nRem > 0 then
 		if nRem <= 30 then
 			local flash = (math.floor(now * 4) % 2) == 0
-			shieldStatusLbl.Text = "NEWBIE ENDING: " .. FormatUtil.Time(nRem)
+			shieldStatusLbl.Text = "NEWBIE: " .. FormatUtil.Time(nRem)
 			shieldStatusLbl.TextColor3 = flash and C.CRIMSON or C.GOLD
 			if rightPillStroke then rightPillStroke.Color = flash and C.CRIMSON or C.GOLD end
 		else
@@ -1126,14 +1340,32 @@ local function updateShieldPillDisplay(now: number)
 			shieldStatusLbl.TextColor3 = C.CYAN
 			if rightPillStroke then rightPillStroke.Color = C.CYAN end
 		end
+		lockQuickBtn.BackgroundColor3 = Color3.fromRGB(16, 42, 62)
+		lockQuickBtn.TextColor3 = C.CYAN
+		if lockStrokeDesktop then lockStrokeDesktop.Color = C.CYAN end
+		mobileLockBtn.BackgroundColor3 = Color3.fromRGB(16, 42, 62)
+		mobileLockBtn.TextColor3 = C.CYAN
+		if lockStrokeMobile then lockStrokeMobile.Color = C.CYAN end
 	elseif sRem > 0 then
 		shieldStatusLbl.Text = "SHIELD: " .. math.ceil(sRem) .. "s"
 		shieldStatusLbl.TextColor3 = C.EMERALD
-		if rightPillStroke then rightPillStroke.Color = C.OUTLINE end
+		if rightPillStroke then rightPillStroke.Color = C.EMERALD end
+		lockQuickBtn.BackgroundColor3 = Color3.fromRGB(16, 48, 34)
+		lockQuickBtn.TextColor3 = C.EMERALD
+		if lockStrokeDesktop then lockStrokeDesktop.Color = C.EMERALD end
+		mobileLockBtn.BackgroundColor3 = Color3.fromRGB(16, 48, 34)
+		mobileLockBtn.TextColor3 = C.EMERALD
+		if lockStrokeMobile then lockStrokeMobile.Color = C.EMERALD end
 	else
-		shieldStatusLbl.Text = "BASE UNLOCKED!"
+		shieldStatusLbl.Text = "UNLOCKED"
 		shieldStatusLbl.TextColor3 = C.CRIMSON
-		if rightPillStroke then rightPillStroke.Color = C.OUTLINE end
+		if rightPillStroke then rightPillStroke.Color = C.CRIMSON end
+		lockQuickBtn.BackgroundColor3 = Color3.fromRGB(68, 20, 30)
+		lockQuickBtn.TextColor3 = C.CRIMSON
+		if lockStrokeDesktop then lockStrokeDesktop.Color = C.CRIMSON end
+		mobileLockBtn.BackgroundColor3 = Color3.fromRGB(68, 20, 30)
+		mobileLockBtn.TextColor3 = C.CRIMSON
+		if lockStrokeMobile then lockStrokeMobile.Color = C.CRIMSON end
 	end
 end
 
@@ -1149,21 +1381,30 @@ local function refreshHUD()
 		local card = gadgetCards[g.Id]
 		if card then
 			local lv = (state.Upgrades and state.Upgrades[g.Id]) or 0
+			local bStroke = card.Btn:FindFirstChildOfClass("UIStroke")
 			if isCarryingStolen then
 				card.Sub.Text = "HEIST LOCK"
 				card.Sub.TextColor3 = C.CRIMSON
+				if bStroke then bStroke.Color = C.CRIMSON end
+			elseif lv >= 1 then
+				card.Sub.Text = "LV." .. lv .. " READY"
+				card.Sub.TextColor3 = C.EMERALD
+				if bStroke then bStroke.Color = card.Accent end
 			else
-				card.Sub.Text = lv >= 1 and ("LV." .. lv .. " READY") or "LOCKED"
-				card.Sub.TextColor3 = lv >= 1 and C.EMERALD or Color3.fromRGB(150, 160, 185)
+				card.Sub.Text = "LOCKED"
+				card.Sub.TextColor3 = C.TEXT_MUTED
+				if bStroke then bStroke.Color = C.OUTLINE end
 			end
-			card.KeyBadge.Text = preferredInputMode == "Touch" and "TAP" or ("[" .. g.Key .. "]")
 		end
 	end
 
+	if applyInputAdaptiveLayout then
+		applyInputAdaptiveLayout()
+	end
 	fuelFrame.Visible = ((state.Upgrades and state.Upgrades.Jetpack) or 0) >= 1
 	if indexNavBtn then
 		local pct = math.floor(tonumber(state.CollectionPercent) or 0)
-		indexNavBtn.Text = (pct > 0) and string.format("INDEX · %d%%", pct) or "INDEX"
+		indexNavBtn.Text = (pct > 0) and string.format("INDEX %d%%", pct) or "INDEX"
 	end
 	renderActiveModal()
 end
@@ -1228,7 +1469,9 @@ clientBus.Event:Connect(function(cmd: string, a: any)
 		refreshHUD()
 	elseif cmd == "PreferredInputChanged" then
 		preferredInputMode = tostring(a)
-		shoveKeyLbl.Text = (preferredInputMode == "Touch") and "TAP" or "[F]"
+		if applyInputAdaptiveLayout then
+			applyInputAdaptiveLayout()
+		end
 		refreshHUD()
 	elseif cmd == "TriggerEMPShove" then
 		tryTriggerEMPShove()
@@ -1240,6 +1483,9 @@ clientBus.Event:Connect(function(cmd: string, a: any)
 		local muted = (a == true)
 		audioMuteBtn.Text = muted and "MUTE" or "SFX"
 		audioMuteBtn.TextColor3 = muted and C.CRIMSON or C.EMERALD
+		if audioStroke then
+			audioStroke.Color = muted and C.CRIMSON or C.EMERALD
+		end
 	elseif cmd == "DeRustReveal" and typeof(a) == "table" then
 		local rCol = GameConfig.RarityColors[a.Rarity] or C.CYAN
 		revName.Text = tostring(a.RelicName) .. " (" .. tostring(a.Rarity) .. ")"
@@ -1391,10 +1637,7 @@ RunService.RenderStepped:Connect(function()
 		if nextSmugglerVisible ~= smugglerPillVisible then
 			smugglerPillVisible = nextSmugglerVisible
 			smugglerPill.Visible = smugglerPillVisible
-			if harborAlertBanner.Visible then
-				harborAlertBanner.Position = getBannerShowPos()
-			end
-			toastStack.Position = getToastTargetPos(harborAlertBanner.Visible)
+			if updateTopCenterStackLayout then updateTopCenterStackLayout() end
 		end
 
 		if st then
@@ -1406,25 +1649,26 @@ RunService.RenderStepped:Connect(function()
 
 			if st.Phase == "Telegraph" then
 				local rem = math.max(0, (st.StartTime or sNow) - sNow)
-				tsunamiTitleLbl.Text = string.format("%s INCOMING! %.1fs", tier.Name, rem)
-				tsunamiSubLbl.Text = string.format("%d stud/s  |  %s  |  ENTER DOME!", tier.Speed, capLabel)
+				tsunamiTitleLbl.Text = string.format("%s IN %.1fs · %d/s", tier.Name, rem, tier.Speed)
+				local bonusNote = (tier.Id == "Gold") and " · +60s BOOST" or ""
+				tsunamiSubLbl.Text = string.format("ENTER DOME · %s%s", capLabel, bonusNote)
 			elseif st.Phase == "Active" then
 				local waveZ = TsunamiConfig.ComputeWaveZ(st.StartZ or TsunamiConfig.Track.StartZ, st.StartTime or sNow, st.Speed or tier.Speed, sNow)
 				local dist = root.Position.Z - waveZ
 				if waveZ > (st.EndZ or TsunamiConfig.Track.EndZ) then
-					tsunamiTitleLbl.Text = string.format("%s CLEARING", tier.Name)
-					tsunamiSubLbl.Text = string.format("%s  |  Contraband dropped across Sectors 1-6!", capLabel)
+					tsunamiTitleLbl.Text = string.format("%s · CLEARING", tier.Name)
+					tsunamiSubLbl.Text = string.format("CONTRABAND DROPPED · %s", capLabel)
 				elseif dist >= 0 then
-					tsunamiTitleLbl.Text = string.format("%s ACTIVE! %.0fm AWAY", tier.Name, dist)
-					tsunamiSubLbl.Text = string.format("%d stud/s  |  %s  |  HOLD YOUR DOME!", tier.Speed, capLabel)
+					tsunamiTitleLbl.Text = string.format("%s · %.0fm AWAY", tier.Name, dist)
+					tsunamiSubLbl.Text = string.format("HOLD YOUR DOME · %s", capLabel)
 				else
-					tsunamiTitleLbl.Text = string.format("%s PASSED!", tier.Name)
-					tsunamiSubLbl.Text = "Fresh relics dropped behind the scan!"
+					tsunamiTitleLbl.Text = string.format("%s · PASSED", tier.Name)
+					tsunamiSubLbl.Text = "Fresh contraband dropped!"
 				end
 			else
 				local rem = math.max(0, (st.NextWaveAt or sNow) - sNow)
 				local nextCapLabel = TsunamiConfig.FormatCapLabel(tonumber(st.NextMaxSafe) or tier.MaxSafe)
-				tsunamiTitleLbl.Text = string.format("NEXT: %s IN %.1fs", tier.Name, rem)
+				tsunamiTitleLbl.Text = string.format("NEXT: %s · %.0fs", tier.Name, rem)
 				local step = state.OnboardingStep or 1
 				if step < 7 and STEP_HINTS[step] then
 					tsunamiSubLbl.Text = STEP_HINTS[step]
@@ -1432,19 +1676,24 @@ RunService.RenderStepped:Connect(function()
 					local boostTag = ""
 					local gCashEnds = tonumber(eventState.GlobalCashEndsAt) or 0
 					if (tonumber(eventState.GlobalCashMult) or 1) > 1 and gCashEnds > sNow then
-						boostTag = " | 2x CASH " .. FormatUtil.Time(gCashEnds - sNow)
+						boostTag = " · 2x CASH " .. FormatUtil.Time(gCashEnds - sNow)
 					elseif (eventState.GoldBoostEndsAt or 0) > sNow then
-						boostTag = " | OVERDRIVE BOOST!"
+						boostTag = " · OVERDRIVE"
 					end
 					if smugglerState and smugglerState.Phase == "Idle" and (tonumber(smugglerState.NextStartAt) or 0) > sNow then
-						boostTag ..= " | BARGE " .. FormatUtil.Time(smugglerState.NextStartAt - sNow)
+						boostTag ..= " · BARGE " .. FormatUtil.Time(smugglerState.NextStartAt - sNow)
 					end
-					tsunamiSubLbl.Text = string.format("%d stud/s  |  %s%s", tier.Speed, nextCapLabel, boostTag)
+					tsunamiSubLbl.Text = string.format("%s%s", nextCapLabel, boostTag)
 				end
 			end
 		end
 
+		-- Transient zone / shelter status badge (no programmer coordinates; auto-hides after 2.5s when calm)
 		local shelter = TsunamiConfig.FindContainingShelter(root.Position)
+		local zoneKey, zoneName = resolveZoneDisplay(root.Position.Z)
+		local nextBadgeVisible = false
+		local stackDirty = false
+
 		if shelter then
 			local dRec = shelterStates[shelter.Id]
 			local maxSafe = (dRec and tonumber(dRec.MaxSafe)) or (st and tonumber(st.MaxSafe)) or TsunamiConfig.Tiers.Aqua.MaxSafe
@@ -1452,37 +1701,73 @@ RunService.RenderStepped:Connect(function()
 			local dState = (inWave and dRec and dRec.State) or "SAFE"
 			local capShort = TsunamiConfig.FormatCapLabel(maxSafe)
 			if not inWave then
-				shelterStatusLbl.Text = string.format("✓ %s (%s · STANDBY)", shelter.Label, capShort)
-				shelterStatusLbl.TextColor3 = C.CYAN
-				shelterStroke.Color = C.CYAN
+				if lastShelterBadgeKey ~= shelter.Id then
+					lastShelterBadgeKey = shelter.Id
+					zoneBadgeHideAt = now + 2.5
+				end
+				if now < zoneBadgeHideAt then
+					nextBadgeVisible = true
+					shelterStatusLbl.Text = string.format("✓ %s · STANDBY", shelter.Label)
+					shelterStatusLbl.TextColor3 = C.CYAN
+					shelterStroke.Color = C.CYAN
+				end
 			elseif dState == "DISABLED" then
+				nextBadgeVisible = true
 				local rem = math.max(0, (dRec and tonumber(dRec.DisabledRemaining)) or 0)
 				shelterStatusLbl.Text = string.format("! SHIELD DOWN %.1fs — EXPOSED !", rem)
 				shelterStatusLbl.TextColor3 = C.CRIMSON
 				shelterStroke.Color = C.CRIMSON
 			elseif dState == "OVERLOAD" then
+				nextBadgeVisible = true
 				local rem = math.max(0, (dRec and tonumber(dRec.OverloadRemaining)) or 0)
 				local flash = (math.floor(now * 10) % 2) == 0
-				shelterStatusLbl.Text = string.format("! OVERLOAD %.1fs (%d/%d) — SHOVE [F] !", rem, count, maxSafe)
+				local shoveHint = isTouchHudMode() and "SHOVE!" or "SHOVE [F]!"
+				shelterStatusLbl.Text = string.format("! OVERLOAD %.1fs (%d/%d) — %s", rem, count, maxSafe, shoveHint)
 				shelterStatusLbl.TextColor3 = flash and C.CRIMSON or C.GOLD
 				shelterStroke.Color = flash and C.CRIMSON or Color3.fromRGB(160, 24, 34)
 			elseif dState == "CONTESTED" then
+				nextBadgeVisible = true
 				shelterStatusLbl.Text = string.format("⚠ %s (%d/%d · CONTESTED)", shelter.Label, count, maxSafe)
 				shelterStatusLbl.TextColor3 = C.GOLD
 				shelterStroke.Color = C.GOLD
 			else
+				nextBadgeVisible = true
 				shelterStatusLbl.Text = string.format("✓ %s (%d/%d · %s)", shelter.Label, count, maxSafe, capShort)
 				shelterStatusLbl.TextColor3 = C.EMERALD
 				shelterStroke.Color = C.EMERALD
 			end
-		elseif root.Position.Z >= TsunamiConfig.Track.EndZ then
-			shelterStatusLbl.Text = "SAFE SECTOR (Z >= -180)"
-			shelterStatusLbl.TextColor3 = C.CYAN
-			shelterStroke.Color = C.CYAN
 		else
-			shelterStatusLbl.Text = "! EXPOSED TO SCAN — SEEK DOME !"
-			shelterStatusLbl.TextColor3 = C.CRIMSON
-			shelterStroke.Color = C.CRIMSON
+			lastShelterBadgeKey = ""
+			if zoneKey ~= lastZoneKey then
+				lastZoneKey = zoneKey
+				zoneBadgeHideAt = now + 2.5
+			end
+			if inWave and zoneKey ~= "SafeHarbor" then
+				nextBadgeVisible = true
+				shelterStatusLbl.Text = "! EXPOSED · SEEK DOME !"
+				shelterStatusLbl.TextColor3 = C.CRIMSON
+				shelterStroke.Color = C.CRIMSON
+			elseif now < zoneBadgeHideAt then
+				nextBadgeVisible = true
+				if zoneKey == "SafeHarbor" then
+					shelterStatusLbl.Text = "✓ SAFE HARBOR"
+					shelterStatusLbl.TextColor3 = C.CYAN
+					shelterStroke.Color = C.CYAN
+				else
+					shelterStatusLbl.Text = "✦ " .. zoneName
+					shelterStatusLbl.TextColor3 = C.GOLD
+					shelterStroke.Color = C.GOLD
+				end
+			end
+		end
+
+		if nextBadgeVisible ~= zoneBadgeVisible then
+			zoneBadgeVisible = nextBadgeVisible
+			shelterStatusPill.Visible = zoneBadgeVisible
+			stackDirty = true
+		end
+		if stackDirty and updateTopCenterStackLayout then
+			updateTopCenterStackLayout()
 		end
 	end
 

@@ -22,11 +22,11 @@
 ## Client (`src/StarterPlayer/StarterPlayerScripts/`)
 - `src/StarterPlayer/StarterPlayerScripts/AudioController.client.luau` — 基于现代 Roblox Audio API 的音效/BGM 播放与冷却限流控制（170 行）（依赖：`AudioConfig`、`UIKit`）
 - `src/StarterPlayer/StarterPlayerScripts/HarborRoofStripController.client.luau` — 轻量基地屋顶霓虹状态灯带控制器（0 光源、0 粒子，按 `HarborVisualState` 切换 `AVAILABLE`/`UNLOCKED`/`SHIELDED`/`ALERT` 红蓝闪烁，Galaxy A06 60 FPS 安全）（267 行）（依赖：无）
-- `src/StarterPlayer/StarterPlayerScripts/HUDController.client.luau` — 多设备自适应 HUD 外壳（`CoreUISafeInsets` + 逆缩放、顶部 `SmugglerEventPill` 与 `2x CASH` 倒计时条、右侧可点击 `CollectionUnlockToast`、左栏 `INDEX · X%`、`HarborAlertBanner` 含 `OwnerRaidAlert`/`OwnerBreachAlert` + 一键远程锁盾 `39 R$` 按钮、5s 倒计时 `KEEP RELICS (49 R$)` 救援卡、双模式 `EMPShoveButton` `[F]`/`TAP` 支持 `RaidUtility` 13.5m 拦截、Studio `SMUGGLER 5s` 调试键）（1,504 行）（依赖：`GameConfig`、`UpgradeConfig`、`TsunamiConfig`、`BountyConfig`、`FormatUtil`、`UIKit`、`Panels`）
-- `src/StarterPlayer/StarterPlayerScripts/InputController.client.luau` — Roblox Input Action System 三上下文输入与 PC/移动端自适应控制，含 `EMPShove` 绑定与携赃禁用客户端二段跳/喷射背包（187 行）（依赖：`UIKit`）
+- `src/StarterPlayer/StarterPlayerScripts/HUDController.client.luau` — 90/8/2 科幻暗底霓虹多设备自适应 HUD 外壳（左上角留白仅 3 个高频入口 `SHOP`/`INDEX`/`REWARDS` 避开左手摇杆区、`MENU` 整合 `UPGRADES`/`MARKET`/`FORGE`/`REBIRTH` 顶部 Tab、右上角紧凑 `SFX`、单一紧凑波次主横幅并过滤重复 5s 预告 Toast、零坐标 2.5s 瞬态 `SAFE HARBOR`/区域徽章、协调垂直堆叠 `ZoneBadge`/`SmugglerEventPill`/`HarborAlertBanner`/`ToastStack`、手机触控隐藏 `[1]/[2]/[3]/[L]/[G]/[F]` 并右置拇指 `LOCK`/`SHOVE`、仅 Studio 渲染 `ProtoTunerBar`）（1,789 行）（依赖：`GameConfig`、`UpgradeConfig`、`TsunamiConfig`、`BountyConfig`、`FormatUtil`、`UIKit`、`Panels`）
+- `src/StarterPlayer/StarterPlayerScripts/InputController.client.luau` — Roblox Input Action System 三上下文输入与 PC/移动端自适应控制（含 `TouchEnabled` + `PreferredInput` 识别、`EMPShove` 绑定与携赃禁用客户端二段跳/喷射背包）（196 行）（依赖：`UIKit`）
 - `src/StarterPlayer/StarterPlayerScripts/VFXAndGuideController.client.luau` — 0–30s 3D 引导光束、`RelicPickup` 反馈、按档位加厚暗底霓虹 `ClientEMPSweepWall`、`TsunamiBannerOverlay`、Zone 6/16 Boss 程序化动画、2F 破窗特效、`EMPShove`/过载失效表现与 10Hz 穹顶 `StatusRing`/`ShelterSign`（2,563 行）（依赖：`GameConfig`、`TsunamiConfig`、`UIKit`）
-- `src/StarterPlayer/StarterPlayerScripts/HUD/UIKit.luau` — HUD 主题色板、响应式字号约束（`UITextSizeConstraint`）与比例内边距控件构建工具（132 行）（依赖：无）
-- `src/StarterPlayer/StarterPlayerScripts/HUD/Panels.luau` — 黑市（含 Smuggler Overload / Global 2x Cash / DoubleCash & VIP 实时卖出倍率展示）、融合炉、升级、Galaxy A06 2 列图鉴面板、重生、奖励与「PASSES / BOOSTS」两栏 100% 非 PRI 商店面板（648 行）（依赖：`RelicConfig`、`UpgradeConfig`、`GameConfig`、`FormatUtil`、`UIKit`）
+- `src/StarterPlayer/StarterPlayerScripts/HUD/UIKit.luau` — 90/8/2 科幻黑市暗底半透明玻璃主题色板（`DARK_BG`/`CARD_BG`/`SURFACE_ALT`/`TEXT_DARK`/`TEXT_MUTED`、细霓虹描边）、响应式字号约束与控件构建工具（140 行）（依赖：无）
+- `src/StarterPlayer/StarterPlayerScripts/HUD/Panels.luau` — 统一 90/8/2 深色高对比皮肤的黑市、融合炉、升级、Galaxy A06 2 列图鉴面板、重生、奖励与「PASSES (7) / BOOSTS (4)」两栏 100% 非 PRI 商店面板（666 行）（依赖：`RelicConfig`、`UpgradeConfig`、`GameConfig`、`FormatUtil`、`UIKit`）
 
 ## Shared (`src/ReplicatedStorage/`)
 - `src/ReplicatedStorage/Config/AudioConfig.luau` — 21 条音频条目与 `VFXToCue` 映射（新增 `CollectionUnlock`、`SmugglerWarning`、`SmugglerArrival` 复用已验证音效，227 行）（依赖：无）
@@ -51,7 +51,7 @@
 
 ## 待清理技术债（暂不修改）
 - **硬编码场景路径（10 个脚本）**：部分依赖 `workspace.World` 下固定子路径（`Bases`、`SafeAvenue/BlackMarketTerminals`、`SafeAvenue/CentralAbyssPlaza`、`SafeAvenue/SpeedTreadmillGym`、`Zone6_SingularityVault`、`RuntimeHazards`、`RuntimeRelics`），后续新功能建议逐步改为 `CollectionService` Tag 解耦。
-- **单文件过重**：`VFXAndGuideController.client.luau` 达 **`2,563`** 行，`PvEGuardService.luau` 达 **`1,994`** 行，`HUDController.client.luau` 达 **`1,504`** 行，后续扩展时可按子模块拆分。
+- **单文件过重**：`VFXAndGuideController.client.luau` 达 **`2,563`** 行，`PvEGuardService.luau` 达 **`1,994`** 行，`HUDController.client.luau` 达 **`1,789`** 行，后续扩展时可按子模块拆分。
 - **`ShelterSign` 临时回退监听**：6 座正式穹顶已打上 `ShelterSign` Tag，后续可清理 `VFXAndGuideController.client.luau` 中的按名回退监听。
 - **移动端 HUD 细节**：PR #27 中 `TsunamiBannerOverlay`（`DisplayOrder = 16`）与打开中弹窗层级避让可按真机反馈继续微调；`LeftNavRail` 紧凑模式单键高度可按需微调至 `26–28px`。
 - **专属音效复用**：`RelicPickup` 暂复用 `SwishAction`、`EMPShove`/`WindowBreach` 暂复用 `ImpactHit`、`CollectionUnlock`/`Smuggler*` 复用现有已验证 cue，待上传专属音效后替换 Asset ID。

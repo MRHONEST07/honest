@@ -48,7 +48,7 @@ function Panels.RenderBlackMarket(ctx: any)
 	local inv = state.Inventory or {}
 	if #inv == 0 then
 		local empty = UIKit.MakeRowCard(ctx.ModalBody, nextOrder, 56)
-		UIKit.MakeLabel(empty, "Inventory empty! De-rust relics or pick one up from a pedestal to instant-sell.", UDim2.new(0.94, 0, 0.7, 0), UDim2.new(0.03, 0, 0.15, 0), Color3.fromRGB(175, 185, 210), {Bold = false, Wrapped = true, ZIndex = 13})
+		UIKit.MakeLabel(empty, "Inventory empty! De-rust relics or pick one up from a pedestal to instant-sell.", UDim2.new(0.94, 0, 0.7, 0), UDim2.new(0.03, 0, 0.15, 0), C.TEXT_MUTED, {Bold = false, Wrapped = true, ZIndex = 13})
 		return
 	end
 
@@ -73,12 +73,12 @@ function Panels.RenderBlackMarket(ctx: any)
 		UIKit.MakeLabel(row, string.format("%s (%s) %s %s", def.Name, def.Rarity, FormatUtil.FormatMutations(item.Mutations), item.Locked and "[LOCKED]" or ""), UDim2.new(0.52, 0, 0.46, 0), UDim2.new(0.02, 0, 0.08, 0), rCol, {AlignLeft = true, ZIndex = 13})
 		UIKit.MakeLabel(row, string.format("Series: %s  |  Instant Payout: %s (%.1fx)", def.Series, FormatUtil.Cash(sellPrice), multShown), UDim2.new(0.52, 0, 0.38, 0), UDim2.new(0.02, 0, 0.56, 0), C.WHITE, {AlignLeft = true, Bold = false, ZIndex = 13})
 
-		local lockBtn = UIKit.MakeButton(row, item.Locked and "UNLOCK" or "LOCK", UDim2.new(0.18, 0, 0.66, 0), UDim2.new(0.56, 0, 0.17, 0), item.Locked and C.GOLD or C.MUTED, item.Locked and C.PURE_WHITE or C.WHITE, nil, 13)
+		local lockBtn = UIKit.MakeButton(row, item.Locked and "UNLOCK" or "LOCK", UDim2.new(0.18, 0, 0.66, 0), UDim2.new(0.56, 0, 0.17, 0), item.Locked and C.GOLD or C.SURFACE_ALT, item.Locked and C.TEXT_DARK or C.WHITE, item.Locked and C.GOLD or C.OUTLINE, 13)
 		lockBtn.MouseButton1Click:Connect(function()
 			ctx.ShopAction:FireServer("ToggleLock", item.Uid)
 		end)
 
-		local sellBtn = UIKit.MakeButton(row, "SELL " .. FormatUtil.Cash(sellPrice), UDim2.new(0.22, 0, 0.66, 0), UDim2.new(0.76, 0, 0.17, 0), C.EMERALD, C.PURE_WHITE, nil, 13)
+		local sellBtn = UIKit.MakeButton(row, "SELL " .. FormatUtil.Cash(sellPrice), UDim2.new(0.22, 0, 0.66, 0), UDim2.new(0.76, 0, 0.17, 0), C.EMERALD, C.TEXT_DARK, C.EMERALD, 13)
 		sellBtn.MouseButton1Click:Connect(function()
 			ctx.ShopAction:FireServer("InstantSell", item.Uid)
 		end)
@@ -115,7 +115,7 @@ function Panels.RenderForge(ctx: any)
 		UIKit.MakeLabel(row, string.format("Fuse 3x %s  ->  1x %s", pr.In, pr.Out), UDim2.new(0.68, 0, 0.46, 0), UDim2.new(0.02, 0, 0.08, 0), rCol, {AlignLeft = true, ZIndex = 13})
 		UIKit.MakeLabel(row, string.format("Unlocked in Inventory: %d / 3", have), UDim2.new(0.68, 0, 0.38, 0), UDim2.new(0.02, 0, 0.56, 0), C.WHITE, {AlignLeft = true, Bold = false, ZIndex = 13})
 
-		local fBtn = UIKit.MakeButton(row, ready and "FUSE 3 -> 1" or "NEED 3", UDim2.new(0.24, 0, 0.66, 0), UDim2.new(0.74, 0, 0.17, 0), ready and C.MAGENTA or C.MUTED, ready and C.PURE_WHITE or C.WHITE, nil, 13)
+		local fBtn = UIKit.MakeButton(row, ready and "FUSE 3 -> 1" or "NEED 3", UDim2.new(0.24, 0, 0.66, 0), UDim2.new(0.74, 0, 0.17, 0), ready and C.MAGENTA or C.MUTED, ready and C.PURE_WHITE or C.TEXT_MUTED, ready and C.MAGENTA or C.OUTLINE, 13)
 		if ready then
 			fBtn.MouseButton1Click:Connect(function()
 				ctx.ShopAction:FireServer("FuseRelics", pr.In)
@@ -143,7 +143,7 @@ function Panels.RenderUpgrades(ctx: any)
 
 	for _, cat in UpgradeConfig.Categories do
 		local isSel = (cat == activeCategory)
-		local tb = UIKit.MakeButton(tabBar, cat:upper(), UDim2.new(0.235, 0, 1, 0), UDim2.new(), isSel and C.CYAN or C.CARD_BG, isSel and C.PURE_WHITE or C.WHITE, C.OUTLINE, 13)
+		local tb = UIKit.MakeButton(tabBar, cat:upper(), UDim2.new(0.235, 0, 1, 0), UDim2.new(), isSel and C.CYAN or C.SURFACE_ALT, isSel and C.TEXT_DARK or C.WHITE, isSel and C.CYAN or C.OUTLINE, 13)
 		tb.MouseButton1Click:Connect(function()
 			ctx.SetUpgradeCategory(cat)
 			ctx.RenderActiveModal()
@@ -174,7 +174,7 @@ function Panels.RenderUpgrades(ctx: any)
 		UIKit.MakeLabel(row, def.Description, UDim2.new(0.68, 0, 0.42, 0), UDim2.new(0.02, 0, 0.52, 0), C.WHITE, {AlignLeft = true, Bold = false, Wrapped = true, ZIndex = 13})
 
 		local btnText = isMax and "MAXED" or ("BUY " .. FormatUtil.Cash(cost))
-		local buyBtn = UIKit.MakeButton(row, btnText, UDim2.new(0.26, 0, 0.68, 0), UDim2.new(0.72, 0, 0.16, 0), isMax and Color3.fromRGB(168, 178, 198) or (canAfford and C.EMERALD or C.MUTED), canAfford and C.PURE_WHITE or C.WHITE, nil, 13)
+		local buyBtn = UIKit.MakeButton(row, btnText, UDim2.new(0.26, 0, 0.68, 0), UDim2.new(0.72, 0, 0.16, 0), isMax and C.MUTED or (canAfford and C.EMERALD or C.MUTED), canAfford and C.TEXT_DARK or C.TEXT_MUTED, canAfford and C.EMERALD or C.OUTLINE, 13)
 		if not isMax then
 			buyBtn.MouseButton1Click:Connect(function()
 				ctx.ShopAction:FireServer("BuyUpgrade", upgId)
@@ -472,7 +472,7 @@ function Panels.RenderRebirth(ctx: any)
 	UIKit.MakeLabel(fairCard, "FAIR REBIRTH RULES: Resets ordinary Cash, basic upgrades & unlocked relics. YOU KEEP: Full Relic Index, All Game Passes, All 3 Gadgets, and up to 4 VAULT-LOCKED Relics!", UDim2.new(0.96, 0, 0.84, 0), UDim2.new(0.02, 0, 0.08, 0), C.CYAN, {Bold = false, Wrapped = true, ZIndex = 13})
 
 	local canCash = (state.Coins or 0) >= nextTier.CostCoins
-	local rebBtn = UIKit.MakeButton(ctx.ModalBody, canCash and ("ASCEND TO REBIRTH " .. nextTier.Level) or ("NEED " .. FormatUtil.Cash(nextTier.CostCoins)), UDim2.new(0.98, 0, 0, 56), UDim2.new(), canCash and C.GOLD or C.MUTED, canCash and C.PURE_WHITE or C.WHITE, C.OUTLINE, 13)
+	local rebBtn = UIKit.MakeButton(ctx.ModalBody, canCash and ("ASCEND TO REBIRTH " .. nextTier.Level) or ("NEED " .. FormatUtil.Cash(nextTier.CostCoins)), UDim2.new(0.98, 0, 0, 56), UDim2.new(), canCash and C.GOLD or C.MUTED, canCash and C.TEXT_DARK or C.TEXT_MUTED, canCash and C.GOLD or C.OUTLINE, 13)
 	rebBtn.LayoutOrder = nextOrder()
 	rebBtn.MouseButton1Click:Connect(function()
 		ctx.ShopAction:FireServer("DoRebirth")
@@ -493,7 +493,7 @@ function Panels.RenderRewards(ctx: any)
 	end
 	UIKit.MakeLabel(dCard, table.concat(dayStrs, "  |  "), UDim2.new(0.68, 0, 0.48, 0), UDim2.new(0.02, 0, 0.46, 0), C.WHITE, {AlignLeft = true, Bold = false, Wrapped = true, ZIndex = 13})
 
-	local claimBtn = UIKit.MakeButton(dCard, state.CanClaimDaily and "CLAIM DAILY!" or "CLAIMED", UDim2.new(0.25, 0, 0.58, 0), UDim2.new(0.73, 0, 0.21, 0), state.CanClaimDaily and C.EMERALD or C.MUTED, state.CanClaimDaily and C.PURE_WHITE or C.WHITE, nil, 13)
+	local claimBtn = UIKit.MakeButton(dCard, state.CanClaimDaily and "CLAIM DAILY!" or "CLAIMED", UDim2.new(0.25, 0, 0.58, 0), UDim2.new(0.73, 0, 0.21, 0), state.CanClaimDaily and C.EMERALD or C.MUTED, state.CanClaimDaily and C.TEXT_DARK or C.TEXT_MUTED, state.CanClaimDaily and C.EMERALD or C.OUTLINE, 13)
 	if state.CanClaimDaily then
 		claimBtn.MouseButton1Click:Connect(function()
 			ctx.ActionRequest:FireServer("ClaimDaily")
@@ -511,7 +511,7 @@ function Panels.RenderRewards(ctx: any)
 	end
 	UIKit.MakeLabel(wCard, "EXACT ODDS (Total 100%): " .. table.concat(oddsParts, "  |  "), UDim2.new(0.70, 0, 0.56, 0), UDim2.new(0.02, 0, 0.38, 0), C.WHITE, {AlignLeft = true, Bold = false, Wrapped = true, ZIndex = 13})
 
-	local spinBtn = UIKit.MakeButton(wCard, spins > 0 and ("SPIN (" .. spins .. ")") or "PLAY TO EARN", UDim2.new(0.24, 0, 0.56, 0), UDim2.new(0.74, 0, 0.22, 0), spins > 0 and C.GOLD or C.MUTED, spins > 0 and C.PURE_WHITE or C.WHITE, nil, 13)
+	local spinBtn = UIKit.MakeButton(wCard, spins > 0 and ("SPIN (" .. spins .. ")") or "PLAY TO EARN", UDim2.new(0.24, 0, 0.56, 0), UDim2.new(0.74, 0, 0.22, 0), spins > 0 and C.GOLD or C.MUTED, spins > 0 and C.TEXT_DARK or C.TEXT_MUTED, spins > 0 and C.GOLD or C.OUTLINE, 13)
 	if spins > 0 then
 		spinBtn.MouseButton1Click:Connect(function()
 			ctx.ActionRequest:FireServer("SpinWheel")
@@ -556,9 +556,9 @@ function Panels.RenderShop(ctx: any)
 		string.format("PASSES (%d)", #passOrderList),
 		UDim2.new(0.49, 0, 1, 0),
 		UDim2.new(),
-		isPassesTab and C.CYAN or C.CARD_BG,
-		isPassesTab and C.PURE_WHITE or C.WHITE,
-		C.OUTLINE,
+		isPassesTab and C.CYAN or C.SURFACE_ALT,
+		isPassesTab and C.TEXT_DARK or C.WHITE,
+		isPassesTab and C.CYAN or C.OUTLINE,
 		13
 	)
 	passesTabBtn.MouseButton1Click:Connect(function()
@@ -571,9 +571,9 @@ function Panels.RenderShop(ctx: any)
 		string.format("BOOSTS (%d)", #prodOrderList),
 		UDim2.new(0.49, 0, 1, 0),
 		UDim2.new(),
-		(not isPassesTab) and C.MAGENTA or C.CARD_BG,
+		(not isPassesTab) and C.MAGENTA or C.SURFACE_ALT,
 		(not isPassesTab) and C.PURE_WHITE or C.WHITE,
-		C.OUTLINE,
+		(not isPassesTab) and C.MAGENTA or C.OUTLINE,
 		13
 	)
 	boostsTabBtn.MouseButton1Click:Connect(function()
@@ -595,7 +595,16 @@ function Panels.RenderShop(ctx: any)
 			UIKit.MakeLabel(row, def.Name .. "  ·  PERMANENT", UDim2.new(0.68, 0, 0.36, 0), UDim2.new(0.02, 0, 0.08, 0), owned and C.EMERALD or C.GOLD, {AlignLeft = true, ZIndex = 13, MinTextSize = 8, MaxTextSize = 16})
 			UIKit.MakeLabel(row, def.Description, UDim2.new(0.68, 0, 0.48, 0), UDim2.new(0.02, 0, 0.46, 0), C.WHITE, {AlignLeft = true, Bold = false, Wrapped = true, ZIndex = 13, MinTextSize = 7, MaxTextSize = 14})
 
-			local b = UIKit.MakeButton(row, owned and "OWNED ✓" or (def.PriceRobux .. " R$"), UDim2.new(0.26, 0, 0.64, 0), UDim2.new(0.72, 0, 0.18, 0), owned and C.EMERALD or C.GOLD, C.PURE_WHITE, nil, 13)
+			local b = UIKit.MakeButton(
+				row,
+				owned and "OWNED ✓" or (def.PriceRobux .. " R$"),
+				UDim2.new(0.26, 0, 0.64, 0),
+				UDim2.new(0.72, 0, 0.18, 0),
+				owned and Color3.fromRGB(16, 52, 36) or C.GOLD,
+				owned and C.EMERALD or C.TEXT_DARK,
+				owned and C.EMERALD or C.GOLD,
+				13
+			)
 			if not owned then
 				b.MouseButton1Click:Connect(function()
 					ctx.ShopAction:FireServer("BuyPass", passKey)
@@ -631,11 +640,20 @@ function Panels.RenderShop(ctx: any)
 				end
 			end
 
-			local row = UIKit.MakeRowCard(ctx.ModalBody, nextOrder, 74, btnDisabled and Color3.fromRGB(140, 148, 168) or C.MAGENTA)
-			UIKit.MakeLabel(row, def.Name, UDim2.new(0.66, 0, 0.34, 0), UDim2.new(0.02, 0, 0.08, 0), btnDisabled and Color3.fromRGB(115, 125, 148) or C.MAGENTA, {AlignLeft = true, ZIndex = 13, MinTextSize = 8, MaxTextSize = 16})
-			UIKit.MakeLabel(row, descText, UDim2.new(0.66, 0, 0.50, 0), UDim2.new(0.02, 0, 0.44, 0), C.WHITE, {AlignLeft = true, Bold = false, Wrapped = true, ZIndex = 13, MinTextSize = 7, MaxTextSize = 14})
+			local row = UIKit.MakeRowCard(ctx.ModalBody, nextOrder, 74, btnDisabled and C.OUTLINE or (btnCol == C.EMERALD and C.EMERALD or C.MAGENTA))
+			UIKit.MakeLabel(row, def.Name, UDim2.new(0.66, 0, 0.34, 0), UDim2.new(0.02, 0, 0.08, 0), btnDisabled and C.TEXT_MUTED or (btnCol == C.EMERALD and C.EMERALD or C.MAGENTA), {AlignLeft = true, ZIndex = 13, MinTextSize = 8, MaxTextSize = 16})
+			UIKit.MakeLabel(row, descText, UDim2.new(0.66, 0, 0.50, 0), UDim2.new(0.02, 0, 0.44, 0), btnDisabled and C.TEXT_MUTED or C.WHITE, {AlignLeft = true, Bold = false, Wrapped = true, ZIndex = 13, MinTextSize = 7, MaxTextSize = 14})
 
-			local b = UIKit.MakeButton(row, btnText, UDim2.new(0.28, 0, 0.64, 0), UDim2.new(0.70, 0, 0.18, 0), btnCol, btnDisabled and C.WHITE or C.PURE_WHITE, nil, 13)
+			local b = UIKit.MakeButton(
+				row,
+				btnText,
+				UDim2.new(0.28, 0, 0.64, 0),
+				UDim2.new(0.70, 0, 0.18, 0),
+				btnCol,
+				btnDisabled and C.TEXT_MUTED or (btnCol == C.EMERALD and C.TEXT_DARK or C.PURE_WHITE),
+				btnDisabled and C.OUTLINE or btnCol,
+				13
+			)
 			if not btnDisabled then
 				b.MouseButton1Click:Connect(function()
 					ctx.ShopAction:FireServer("BuyProduct", prodKey)
