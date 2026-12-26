@@ -1,5 +1,5 @@
 --!strict
--- Bright Cartoon HUD Theme Palette & Shared UI Builders
+-- 90/8/2 Sci-Fi Black Market HUD Theme Palette & Shared UI Builders (0 lights, 0 particles, 0 Glass)
 
 local Players = game:GetService("Players")
 
@@ -17,17 +17,23 @@ function UIKit.GetClientBus(): BindableEvent
 end
 
 UIKit.Colors = {
-	DARK_BG = Color3.fromRGB(252, 249, 240),
-	CARD_BG = Color3.fromRGB(238, 244, 255),
-	OUTLINE = Color3.fromRGB(36, 48, 76),
-	CYAN = Color3.fromRGB(36, 148, 245),
-	MAGENTA = Color3.fromRGB(162, 86, 232),
-	GOLD = Color3.fromRGB(238, 158, 18),
-	EMERALD = Color3.fromRGB(40, 188, 92),
-	CRIMSON = Color3.fromRGB(232, 72, 86),
-	WHITE = Color3.fromRGB(38, 48, 74),
+	-- 90% Deep translucent obsidian/indigo matte base
+	DARK_BG = Color3.fromRGB(11, 15, 26),
+	CARD_BG = Color3.fromRGB(18, 24, 40),
+	SURFACE_ALT = Color3.fromRGB(26, 34, 56),
+	OUTLINE = Color3.fromRGB(52, 72, 108),
+	-- 8% Functional neon edge accents
+	CYAN = Color3.fromRGB(0, 224, 255),
+	MAGENTA = Color3.fromRGB(196, 86, 255),
+	EMERALD = Color3.fromRGB(36, 224, 134),
+	CRIMSON = Color3.fromRGB(255, 68, 92),
+	-- 2% High-contrast focal gold & readable text
+	GOLD = Color3.fromRGB(255, 206, 56),
+	WHITE = Color3.fromRGB(224, 234, 248),
 	PURE_WHITE = Color3.fromRGB(255, 255, 255),
-	MUTED = Color3.fromRGB(198, 206, 222),
+	TEXT_DARK = Color3.fromRGB(10, 14, 24),
+	TEXT_MUTED = Color3.fromRGB(134, 150, 178),
+	MUTED = Color3.fromRGB(34, 42, 62),
 }
 
 export type LabelOpts = {
@@ -39,13 +45,14 @@ export type LabelOpts = {
 	MaxTextSize: number?,
 }
 
-function UIKit.StyleCard(frame: GuiObject, strokeColor: Color3?, radius: number?)
+function UIKit.StyleCard(frame: GuiObject, strokeColor: Color3?, radius: number?, thickness: number?)
 	local cr = Instance.new("UICorner")
-	cr.CornerRadius = UDim.new(0, radius or 14)
+	cr.CornerRadius = UDim.new(0, radius or 12)
 	cr.Parent = frame
 	local st = Instance.new("UIStroke")
 	st.Color = strokeColor or UIKit.Colors.OUTLINE
-	st.Thickness = 3
+	st.Thickness = thickness or 1.6
+	st.Transparency = 0.10
 	st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 	st.Parent = frame
 end
@@ -83,7 +90,7 @@ function UIKit.MakeButton(parent: Instance, text: string, size: UDim2, pos: UDim
 	b.AutoButtonColor = true
 	if zIndex then b.ZIndex = zIndex end
 	b.Parent = parent
-	UIKit.StyleCard(b, strokeColor or UIKit.Colors.OUTLINE, 12)
+	UIKit.StyleCard(b, strokeColor or UIKit.Colors.OUTLINE, 10, 1.6)
 	local tc = Instance.new("UITextSizeConstraint")
 	tc.MinTextSize = 7
 	tc.MaxTextSize = 20
@@ -123,9 +130,10 @@ function UIKit.MakeRowCard(modalBody: ScrollingFrame, nextOrder: () -> number, h
 	f.LayoutOrder = nextOrder()
 	f.Size = UDim2.new(0.98, 0, 0, height)
 	f.BackgroundColor3 = UIKit.Colors.CARD_BG
+	f.BackgroundTransparency = 0.10
 	f.ZIndex = 12
 	f.Parent = modalBody
-	UIKit.StyleCard(f, strokeCol or Color3.fromRGB(50, 62, 95), 12)
+	UIKit.StyleCard(f, strokeCol or UIKit.Colors.OUTLINE, 11, 1.5)
 	return f
 end
 
