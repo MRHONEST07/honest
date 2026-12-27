@@ -10,6 +10,7 @@ local HttpService = game:GetService("HttpService")
 local RelicConfig = require(RS.Config.RelicConfig)
 local MutationConfig = require(RS.Config.MutationConfig)
 local GameConfig = require(RS.Config.GameConfig)
+local UpgradeConfig = require(RS.Config.UpgradeConfig)
 local TsunamiConfig = require(RS.Config.TsunamiConfig)
 local BountyConfig = require(RS.Config.BountyConfig)
 local FormatUtil = require(RS.Shared.FormatUtil)
@@ -103,7 +104,8 @@ function CarryAndHatchService.HasPendingHatch(player: Player): boolean
 end
 
 function CarryAndHatchService.GetMaxCarrySlots(prof: DataProfileService.PlayerProfile): number
-	local carryLv = math.clamp(prof.Upgrades.CarryCapacity or 0, 0, 3)
+	local maxCarryLv = UpgradeConfig.Upgrades.CarryCapacity and UpgradeConfig.Upgrades.CarryCapacity.MaxLevel or 12
+	local carryLv = math.clamp(prof.Upgrades.CarryCapacity or 0, 0, maxCarryLv)
 	local slots = 1 + carryLv
 	if prof.OwnedPasses.ExtraCarry then
 		slots += 2
@@ -463,11 +465,19 @@ function CarryAndHatchService.RefreshOverheadVisuals(player: Player)
 	folder.Name = "CarriedRelicsVisual"
 	folder.Parent = char
 
+	local count = #list
 	for idx, entry in list do
 		local vis = RelicSpawnerService.BuildRelicVisual(entry.RelicId, entry.Mutations, entry.IsRustShell, true)
 		vis.Name = "Carried_" .. idx
-		local primary = vis.PrimaryPart :: BasePart
-		local offset = CFrame.new(0, 4.6 + (idx - 1) * 3.1, 0)
+		local offset: CFrame
+		if count <= 4 then
+			offset = CFrame.new(0, 4.6 + (idx - 1) * 3.1, 0)
+		else
+			local col = (idx - 1) % 2
+			local row = math.floor((idx - 1) / 2)
+			local xOff = (col == 0) and -1.55 or 1.55
+			offset = CFrame.new(xOff, 4.4 + row * 2.25, 0)
+		end
 		vis:PivotTo(root.CFrame * offset)
 
 		-- Unanchor & weld all parts cleanly to HumanoidRootPart so it bobs overhead smoothly!
@@ -1153,7 +1163,7 @@ local function performDeRustHatch(player: Player, base: Model)
 				RelicName = def.Name,
 				Rarity = def.Rarity,
 				Mutations = FormatUtil.FormatMutations(item.Mutations),
-				Income = math.max(1, math.floor(FormatUtil.GetRelicIncomePerSec(def.Id, item.Mutations, curProf.RebirthLevel, curProf.IndexCount, curMeta.FriendCount, curProf.OwnedPasses.DoubleCash == true, curProf.OwnedPasses.VIP == true, curProf.CollectionMilestones) * WorldCycleService.GetSmugglerIncomeMultiplier() * WorldCycleService.GetGlobalCashMultiplier() + 0.5)),
+				Income = math.max(1, math.floor(FormatUtil.GetRelicIncomePerSec(def.Id, item.Mutations, curProf.RebirthLevel, curProf.IndexCount, curMeta.FriendCount, curProf.OwnedPasses.DoubleCash == true, curProf.OwnedPasses.VIP == true, curProf.CollectionMilestones, curProf.Upgrades.VaultOverclock or 0) * WorldCycleService.GetSmugglerIncomeMultiplier() * WorldCycleService.GetGlobalCashMultiplier() + 0.5)),
 				AutoPlacedSlot = autoPlacedSlot,
 			})
 		end

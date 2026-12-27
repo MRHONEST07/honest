@@ -8,7 +8,7 @@ local GameConfig = require(RS.Config.GameConfig)
 
 local FormatUtil = {}
 
-local SUFFIXES = {"", "K", "M", "B", "T", "Qa", "Qi"}
+local SUFFIXES = {"", "K", "M", "B", "T", "Qa", "Qi", "Sx"}
 
 function FormatUtil.IsFiniteNumber(n: any): boolean
 	return typeof(n) == "number" and n == n and n ~= math.huge and n ~= -math.huge
@@ -193,7 +193,7 @@ function FormatUtil.GetPassCashMultiplier(hasDoubleCash: boolean, hasVIP: boolea
 	return (hasDoubleCash and 2.0 or 1.0) + (hasVIP and GameConfig.VIPIncomeBonus or 0.0)
 end
 
--- Canonical income/sec formula: BaseIncome * MutationMult * RebirthMult * (1 + IndexBonus) * FriendMult * PassMult
+-- Canonical income/sec formula: BaseIncome * MutationMult * RebirthMult * (1 + IndexBonus) * FriendMult * PassMult * VaultOverclockMult
 function FormatUtil.GetRelicIncomePerSec(
 	relicId: string,
 	mutations: {string}?,
@@ -202,7 +202,8 @@ function FormatUtil.GetRelicIncomePerSec(
 	friendCount: number,
 	hasDoubleCash: boolean,
 	hasVIP: boolean,
-	collectionMilestones: {[string]: boolean}?
+	collectionMilestones: {[string]: boolean}?,
+	vaultOverclockLevel: number?
 ): number
 	local def = RelicConfig.ById[relicId]
 	if not def then return 0 end
@@ -211,7 +212,8 @@ function FormatUtil.GetRelicIncomePerSec(
 	local idxIncome, _ = FormatUtil.GetIndexBonuses(indexCount, collectionMilestones)
 	local friendMult = 1 + math.min(5, friendCount) * GameConfig.FriendBonusPerFriend
 	local passMult = FormatUtil.GetPassCashMultiplier(hasDoubleCash, hasVIP)
-	return math.max(1, math.floor(def.BaseIncome * mutMult * rebMult * (1 + idxIncome) * friendMult * passMult + 0.5))
+	local vaultMult = 1 + math.max(0, vaultOverclockLevel or 0) * 0.15
+	return math.max(1, math.floor(def.BaseIncome * mutMult * rebMult * (1 + idxIncome) * friendMult * passMult * vaultMult + 0.5))
 end
 
 -- Canonical Black Market base value: BaseValue * MutationMult

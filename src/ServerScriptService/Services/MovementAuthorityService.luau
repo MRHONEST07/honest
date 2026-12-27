@@ -96,16 +96,20 @@ function MovementAuthorityService.ComputeAuthorizedSpeed(player: Player): number
 		baseSpeed *= 1.15
 	end
 
-	-- Apply relic carry weight slow, mitigated by Exoskeleton upgrade (-20% penalty per lv)
+	-- Apply relic carry weight slow, mitigated by Exoskeleton Lv.1-5 (-20%/lv)
+	-- Lv.6-15 unlock Heavy-Haul Sprint Boost (+3.5%/lv up to +35% while carrying non-stolen relics)
 	local rawPenalty = carryPenaltyProvider and carryPenaltyProvider(player) or 0
 	local exoLv = prof.Upgrades.Exoskeleton or 0
 	local effectivePenalty = rawPenalty * math.max(0, 1 - exoLv * 0.20)
 	local speed = baseSpeed * (1 - effectivePenalty)
 
-	-- Unmitigated heist slow when carrying stolen rival loot so chases stay fair (and suppress Overdrive boost)
+	-- Unmitigated heist slow when carrying stolen rival loot so chases stay fair (and suppress Overdrive & Heavy-Haul boost)
 	local carryingStolen = stolenCarryProvider ~= nil and stolenCarryProvider(player)
 	if carryingStolen then
 		speed *= 0.72
+	elseif rawPenalty > 0 and exoLv > 5 then
+		local haulBonus = math.min(0.35, (exoLv - 5) * 0.035)
+		speed *= (1 + haulBonus)
 	end
 
 	if now < meta.SlowedUntil then
@@ -423,7 +427,8 @@ function MovementAuthorityService.Start()
 					root.AssemblyLinearVelocity = Vector3.new(curVel.X, math.min(28, curVel.Y + 95 * effDt), curVel.Z)
 				end
 			else
-				fuel = math.min(maxFuel, fuel + effDt * 0.75)
+				local regenRate = 0.75 + math.max(0, jpLv - 1) * 0.12
+				fuel = math.min(maxFuel, fuel + effDt * regenRate)
 			end
 			jetpackFuel[uid] = fuel
 			if math.abs((lastAttrFuel[uid] or -1) - fuel) > 0.05 then

@@ -651,7 +651,7 @@ function Panels.RenderRebirth(ctx: any)
 	UIKit.MakeLabel(reqCard, string.format("REQUIREMENTS: %s Cash  +  Own any %s+ Relic (Placed or Inventory)", FormatUtil.Cash(nextTier.CostCoins), nextTier.RequiredRarity), UDim2.new(0.96, 0, 0.26, 0), UDim2.new(0.02, 0, 0.68, 0), C.WHITE, {AlignLeft = true, Bold = false, Wrapped = true, ZIndex = 13})
 
 	local fairCard = UIKit.MakeRowCard(ctx.ModalBody, nextOrder, 76, C.CYAN)
-	UIKit.MakeLabel(fairCard, "FAIR REBIRTH RULES: Resets ordinary Cash, basic upgrades & unlocked relics. YOU KEEP: Full Relic Index, All Game Passes, All 3 Gadgets, and up to 4 VAULT-LOCKED Relics!", UDim2.new(0.96, 0, 0.84, 0), UDim2.new(0.02, 0, 0.08, 0), C.CYAN, {Bold = false, Wrapped = true, ZIndex = 13})
+	UIKit.MakeLabel(fairCard, "FAIR REBIRTH RULES: Resets ordinary Cash, basic upgrades & unlocked relics. YOU KEEP: Full Relic Index, All Game Passes, All 3 Gadgets, Jetpack, Vault Power Core, and up to 4 VAULT-LOCKED Relics!", UDim2.new(0.96, 0, 0.84, 0), UDim2.new(0.02, 0, 0.08, 0), C.CYAN, {Bold = false, Wrapped = true, ZIndex = 13})
 
 	local canCash = (state.Coins or 0) >= nextTier.CostCoins
 	local reqRank = GameConfig.RarityRank[nextTier.RequiredRarity] or 3
@@ -724,7 +724,30 @@ function Panels.RenderShop(ctx: any)
 	local isPrivateServer = (state.IsPrivateServer == true)
 	local sNow = workspace:GetServerTimeNow()
 
-	ctx.ModalTitleLbl.Text = "ROBUX SHOP · 100% DETERMINISTIC PERKS" .. (state.IsStudio and " (STUDIO SANDBOX)" or "")
+	local passOrderList = GameConfig.GamePassOrder or {"StarterPack", "AutoCollect", "DoubleCash", "ExtraCarry", "InstantDeRust", "VIP", "RaidUtility"}
+	local prodOrderList = GameConfig.DevProductOrder or {"GlobalDoubleCash", "SummonSmuggler", "EmergencyShield", "KeepRelics"}
+
+	local hasSandboxItems = false
+	if state.IsStudio then
+		for _, k in passOrderList do
+			local d = GameConfig.GamePasses[k]
+			if d and (typeof(d.Id) ~= "number" or d.Id <= 0) then
+				hasSandboxItems = true
+				break
+			end
+		end
+		if not hasSandboxItems then
+			for _, k in prodOrderList do
+				local d = GameConfig.DevProducts[k]
+				if d and (typeof(d.Id) ~= "number" or d.Id <= 0) then
+					hasSandboxItems = true
+					break
+				end
+			end
+		end
+	end
+
+	ctx.ModalTitleLbl.Text = "ROBUX SHOP · 100% DETERMINISTIC PERKS" .. (hasSandboxItems and " (STUDIO SANDBOX)" or "")
 	local nextOrder = UIKit.ClearModalBody(ctx.ModalBody)
 
 	-- Two-tab header bar: PASSES / BOOSTS (Galaxy A06 clean, zero overlap, 0 lights/particles)
@@ -739,9 +762,6 @@ function Panels.RenderShop(ctx: any)
 	tabLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
 	tabLayout.Padding = UDim.new(0.02, 0)
 	tabLayout.Parent = tabBar
-
-	local passOrderList = GameConfig.GamePassOrder or {"StarterPack", "AutoCollect", "DoubleCash", "ExtraCarry", "InstantDeRust", "VIP", "RaidUtility"}
-	local prodOrderList = GameConfig.DevProductOrder or {"GlobalDoubleCash", "SummonSmuggler", "EmergencyShield", "KeepRelics"}
 
 	local isPassesTab = (activeShopTab == "Passes")
 	local passesTabBtn = UIKit.MakeButton(
@@ -776,7 +796,7 @@ function Panels.RenderShop(ctx: any)
 
 	-- Deterministic guarantee banner (Non-PRI compliance)
 	local infoCard = UIKit.MakeRowCard(ctx.ModalBody, nextOrder, 40, isPassesTab and C.CYAN or C.MAGENTA)
-	local infoText = "100% DETERMINISTIC PERKS · EXACT PRICES · ZERO RANDOM LOOTBOXES" .. (state.IsStudio and " · STUDIO SANDBOX" or "")
+	local infoText = "100% DETERMINISTIC PERKS · EXACT PRICES · ZERO RANDOM LOOTBOXES" .. (hasSandboxItems and " · STUDIO SANDBOX" or "")
 	UIKit.MakeLabel(infoCard, infoText, UDim2.new(0.96, 0, 0.80, 0), UDim2.new(0.02, 0, 0.10, 0), isPassesTab and C.CYAN or C.MAGENTA, {Wrapped = true, ZIndex = 13, MinTextSize = 7, MaxTextSize = 14})
 
 	if isPassesTab then

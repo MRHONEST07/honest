@@ -144,6 +144,7 @@ local function tickAllPedestals()
 			local autoCollect = prof.OwnedPasses.AutoCollect == true
 			local hasDouble = prof.OwnedPasses.DoubleCash == true
 			local hasVIP = prof.OwnedPasses.VIP == true
+			local vaultOverclockLv = prof.Upgrades.VaultOverclock or 0
 			local unlockedSlots = BaseService.GetUnlockedSlotCount(prof)
 
 			for slotKey, pData in prof.Pedestals do
@@ -161,7 +162,8 @@ local function tickAllPedestals()
 					meta.FriendCount,
 					hasDouble,
 					hasVIP,
-					prof.CollectionMilestones
+					prof.CollectionMilestones,
+					vaultOverclockLv
 				)
 				if eventMult > 1 then
 					rate = math.max(1, math.floor(rate * eventMult + 0.5))
