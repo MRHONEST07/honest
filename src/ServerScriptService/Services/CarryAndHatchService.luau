@@ -31,29 +31,45 @@ export type CarriedEntry = {
 	StolenFromUserId: number?,
 	StolenFromSlot: number?,
 	InsurancePaid: boolean?,
+	InsurancePaidAmount: number?,
 	BountyAwarded: boolean?,
+	MeteorBonusApplied: boolean?,
 }
 
 export type RescueItemEntry = {
 	Item: CarriedEntry,
 	WorldModel: Model?,
+	PendingInsuranceAmount: number,
+	PickedUp: boolean?,
+	InsurancePaid: boolean?,
 }
 
 export type RescueBatch = {
+	BatchId: number,
+	TimerToken: number,
 	Entries: {RescueItemEntry},
 	BestName: string,
 	BestRarity: string,
 	BestRank: number,
 	DroppedAt: number,
 	ExpiresAt: number,
+	SnapshotExpiresAt: number,
+	Extended: boolean?,
+	Rescued: boolean?,
+	Settled: boolean?,
+	InsurancePaidAmount: number,
 }
 
 local CarryAndHatchService = {}
+
+local SNAPSHOT_RETENTION_SECONDS = 120
 
 local carriedByUser: {[number]: {CarriedEntry}} = {}
 local hatchingByUser: {[number]: boolean} = {}
 local pendingHatchByUser: {[number]: CarriedEntry} = {}
 local lastDroppedBatchByUser: {[number]: RescueBatch} = {}
+local activeDropBatchesByUser: {[number]: {RescueBatch}} = {}
+local nextBatchId = 0
 local raidStealCallback: ((thief: Player, baseIndex: number, slotIndex: number) -> boolean)? = nil
 local stolenCarryCallback: ((thief: Player) -> ())? = nil
 local relicGrabbedCallback: ((player: Player, grabPos: Vector3) -> ())? = nil
@@ -79,6 +95,11 @@ function CarryAndHatchService.IsCarryingStolen(player: Player): boolean
 		end
 	end
 	return false
+end
+
+function CarryAndHatchService.HasPendingHatch(player: Player): boolean
+	local uid = player.UserId
+	return pendingHatchByUser[uid] ~= nil or hatchingByUser[uid] == true
 end
 
 function CarryAndHatchService.GetMaxCarrySlots(prof: DataProfileService.PlayerProfile): number
@@ -113,10 +134,139 @@ function CarryAndHatchService.GetCarrySlowPenalty(player: Player): number
 	return math.min(0.50, penalty)
 end
 
-local function recordRescueBatchIfHighRarity(player: Player, entries: {RescueItemEntry})
+local function computeInsuranceAmount(entry: CarriedEntry): number
+	if entry.StolenFromUserId ~= nil then
+		return 0
+	end
+	return math.max(15, math.floor(FormatUtil.GetRelicMarketValue(entry.RelicId, entry.Mutations) * GameConfig.CashInsuranceRate))
+end
+
+local function settleDeferredInsuranceForBatch(userId: number, batch: RescueBatch, notifyPlayer: boolean)
+	if batch.Rescued or batch.Settled then
+		return
+	end
+	batch.Settled = true
+
+	-- Release owner reservation on any remaining dropped world models
+	for _, rec in batch.Entries do
+		if rec.WorldModel and rec.WorldModel.Parent then
+			rec.WorldModel:SetAttribute("ReservedForUserId", nil)
+			rec.WorldModel:SetAttribute("ReservedUntil", nil)
+		end
+	end
+
+	local prof = DataProfileService.GetProfileByUserId(userId)
+	local totalCredited = 0
+	for _, rec in batch.Entries do
+		if rec.PickedUp or rec.InsurancePaid or rec.Item.InsurancePaid or rec.Item.StolenFromUserId ~= nil then
+			continue
+		end
+		local amt = rec.PendingInsuranceAmount
+		if amt > 0 and prof then
+			rec.InsurancePaid = true
+			rec.Item.InsurancePaid = true
+			rec.Item.InsurancePaidAmount = amt
+			if rec.WorldModel and rec.WorldModel.Parent then
+				rec.WorldModel:SetAttribute("InsurancePaid", true)
+			end
+			prof.Coins += amt
+			prof.TotalEarned += amt
+			batch.InsurancePaidAmount += amt
+			totalCredited += amt
+		end
+	end
+
+	-- Remove from active reserved lookup list
+	local activeList = activeDropBatchesByUser[userId]
+	if activeList then
+		for i = #activeList, 1, -1 do
+			if activeList[i] == batch then
+				table.remove(activeList, i)
+				break
+			end
+		end
+		if #activeList == 0 then
+			activeDropBatchesByUser[userId] = nil
+		end
+	end
+
+	if totalCredited > 0 then
+		local player = Players:GetPlayerByUserId(userId)
+		if player then
+			Analytics.LogSource(player, "Coins", totalCredited, prof and prof.Coins or 0, Enum.AnalyticsEconomyTransactionType.Gameplay.Name, "PvECashInsurance")
+			if notifyPlayer then
+				DataProfileService.Notify(player, string.format("25%% Cash Insurance! +%s credited!", FormatUtil.Cash(totalCredited)), "Info", 4)
+				DataProfileService.SyncClient(player)
+			end
+		end
+	end
+end
+
+local function scheduleDeferredInsurance(userId: number, batch: RescueBatch)
+	batch.TimerToken += 1
+	local token = batch.TimerToken
+	local delaySec = math.max(0.05, batch.ExpiresAt - workspace:GetServerTimeNow())
+	task.delay(delaySec, function()
+		if batch.TimerToken ~= token or batch.Rescued or batch.Settled then
+			return
+		end
+		settleDeferredInsuranceForBatch(userId, batch, true)
+	end)
+end
+
+local function markDroppedEntryPickedUp(userId: number, worldModel: Model)
+	local uidAttr = worldModel:GetAttribute("RelicUid")
+	local batches = activeDropBatchesByUser[userId]
+	if batches then
+		for bIdx = #batches, 1, -1 do
+			local batch = batches[bIdx]
+			local allPicked = true
+			for _, rec in batch.Entries do
+				if rec.WorldModel == worldModel or (uidAttr ~= nil and rec.Item.Uid == uidAttr and rec.WorldModel and not rec.WorldModel.Parent) then
+					rec.PickedUp = true
+				end
+				if not rec.PickedUp then
+					allPicked = false
+				end
+			end
+			if allPicked then
+				batch.Settled = true
+				table.remove(batches, bIdx)
+				if lastDroppedBatchByUser[userId] == batch then
+					lastDroppedBatchByUser[userId] = nil
+				end
+			end
+		end
+		if #batches == 0 then
+			activeDropBatchesByUser[userId] = nil
+		end
+	end
+	local lastBatch = lastDroppedBatchByUser[userId]
+	if lastBatch then
+		local allPicked = true
+		for _, rec in lastBatch.Entries do
+			if rec.WorldModel == worldModel then
+				rec.PickedUp = true
+			end
+			if not rec.PickedUp then
+				allPicked = false
+			end
+		end
+		if allPicked then
+			lastDroppedBatchByUser[userId] = nil
+		end
+	end
+end
+
+local function createDropBatchAndReserve(player: Player, entries: {RescueItemEntry}, offerSaveLoot: boolean)
 	if #entries == 0 then return end
+	local now = workspace:GetServerTimeNow()
+	local windowSec = GameConfig.KeepRelicsWindowSeconds
+	local expiresAt = now + windowSec
+
 	local bestDef: any = nil
 	local bestRank = 0
+	local alreadyPaidTotal = 0
 	for _, rec in entries do
 		local def = RelicConfig.ById[rec.Item.RelicId]
 		if def then
@@ -126,26 +276,56 @@ local function recordRescueBatchIfHighRarity(player: Player, entries: {RescueIte
 				bestDef = def
 			end
 		end
+		if rec.Item.InsurancePaid then
+			rec.InsurancePaid = true
+			rec.PendingInsuranceAmount = 0
+			alreadyPaidTotal += (rec.Item.InsurancePaidAmount or computeInsuranceAmount(rec.Item))
+		else
+			rec.PendingInsuranceAmount = computeInsuranceAmount(rec.Item)
+		end
+		if rec.WorldModel and rec.WorldModel.Parent then
+			rec.WorldModel:SetAttribute("ReservedForUserId", player.UserId)
+			rec.WorldModel:SetAttribute("ReservedUntil", expiresAt)
+		end
 	end
-	if not bestDef or bestRank < GameConfig.KeepRelicsMinRarityRank then
-		return
-	end
-	local now = workspace:GetServerTimeNow()
-	lastDroppedBatchByUser[player.UserId] = {
+
+	nextBatchId += 1
+	local batch: RescueBatch = {
+		BatchId = nextBatchId,
+		TimerToken = 0,
 		Entries = entries,
-		BestName = bestDef.Name,
-		BestRarity = bestDef.Rarity,
+		BestName = bestDef and bestDef.Name or "Relic",
+		BestRarity = bestDef and bestDef.Rarity or "Common",
 		BestRank = bestRank,
 		DroppedAt = now,
-		ExpiresAt = now + 15,
+		ExpiresAt = expiresAt,
+		SnapshotExpiresAt = expiresAt + SNAPSHOT_RETENTION_SECONDS,
+		Extended = false,
+		Rescued = false,
+		Settled = false,
+		InsurancePaidAmount = alreadyPaidTotal,
 	}
+
+	local list = activeDropBatchesByUser[player.UserId]
+	if not list then
+		list = {}
+		activeDropBatchesByUser[player.UserId] = list
+	end
+	table.insert(list, batch)
+	scheduleDeferredInsurance(player.UserId, batch)
+
+	if not offerSaveLoot or not bestDef or bestRank < GameConfig.KeepRelicsMinRarityRank then
+		return
+	end
+
+	lastDroppedBatchByUser[player.UserId] = batch
 	local saveRe = RS.Remotes:FindFirstChild("SaveLootPrompt") :: RemoteEvent?
 	if saveRe then
 		saveRe:FireClient(player, {
 			RelicName = bestDef.Name,
 			Rarity = bestDef.Rarity,
 			Count = #entries,
-			Duration = GameConfig.KeepRelicsWindowSeconds,
+			Duration = windowSec,
 			PriceRobux = GameConfig.DevProducts.KeepRelics.PriceRobux,
 			ProductKey = "KeepRelics",
 		})
@@ -154,32 +334,106 @@ end
 
 function CarryAndHatchService.GetLastDroppedForRescue(player: Player): RescueBatch?
 	local rec = lastDroppedBatchByUser[player.UserId]
-	if not rec then
+	if not rec or rec.Rescued then
 		return nil
 	end
 	if workspace:GetServerTimeNow() > rec.ExpiresAt then
-		lastDroppedBatchByUser[player.UserId] = nil
 		return nil
 	end
-	local anyAlive = false
+	local anyRecoverable = false
 	for _, itemRec in rec.Entries do
-		if itemRec.WorldModel and itemRec.WorldModel.Parent then
-			anyAlive = true
+		if not itemRec.PickedUp then
+			anyRecoverable = true
 			break
 		end
 	end
-	if not anyAlive then
+	if not anyRecoverable then
 		lastDroppedBatchByUser[player.UserId] = nil
 		return nil
 	end
 	return rec
 end
 
-function CarryAndHatchService.ExtendRescueWindow(player: Player, extraSeconds: number)
+function CarryAndHatchService.ExtendRescueWindow(player: Player, extraSeconds: number): boolean
 	local rec = lastDroppedBatchByUser[player.UserId]
-	if rec then
-		rec.ExpiresAt = math.max(rec.ExpiresAt, workspace:GetServerTimeNow() + extraSeconds)
+	if not rec or rec.Rescued or rec.Extended then
+		return false
 	end
+	local now = workspace:GetServerTimeNow()
+	if now > rec.ExpiresAt then
+		return false
+	end
+	rec.Extended = true
+	rec.ExpiresAt = math.max(rec.ExpiresAt, now + math.max(1, extraSeconds))
+	rec.SnapshotExpiresAt = math.max(rec.SnapshotExpiresAt, rec.ExpiresAt + SNAPSHOT_RETENTION_SECONDS)
+	for _, itemRec in rec.Entries do
+		if itemRec.WorldModel and itemRec.WorldModel.Parent then
+			itemRec.WorldModel:SetAttribute("ReservedForUserId", player.UserId)
+			itemRec.WorldModel:SetAttribute("ReservedUntil", rec.ExpiresAt)
+		end
+	end
+	scheduleDeferredInsurance(player.UserId, rec)
+	return true
+end
+
+function CarryAndHatchService.RescueLastDropped(player: Player): (boolean, number)
+	local uid = player.UserId
+	local prof = DataProfileService.GetProfile(player)
+	local batch = lastDroppedBatchByUser[uid]
+	if not prof or not batch or batch.Rescued then
+		return false, 0
+	end
+	if workspace:GetServerTimeNow() > batch.SnapshotExpiresAt then
+		lastDroppedBatchByUser[uid] = nil
+		return false, 0
+	end
+
+	batch.Rescued = true
+	batch.Settled = true
+	batch.TimerToken += 1
+
+	local activeList = activeDropBatchesByUser[uid]
+	if activeList then
+		for i = #activeList, 1, -1 do
+			if activeList[i] == batch then
+				table.remove(activeList, i)
+				break
+			end
+		end
+		if #activeList == 0 then
+			activeDropBatchesByUser[uid] = nil
+		end
+	end
+
+	-- Deduct any already-paid 25% insurance so Rescue + Insurance can never double-dip!
+	local clawback = math.max(0, math.floor(batch.InsurancePaidAmount or 0))
+	if clawback > 0 then
+		prof.Coins = math.max(0, prof.Coins - clawback)
+	end
+
+	local rescuedCount = 0
+	for _, rec in batch.Entries do
+		if rec.PickedUp then
+			continue
+		end
+		if rec.WorldModel and rec.WorldModel.Parent then
+			rec.WorldModel:Destroy()
+		end
+		table.insert(prof.Inventory, {
+			Uid = rec.Item.Uid,
+			RelicId = rec.Item.RelicId,
+			Mutations = rec.Item.Mutations,
+			InsurancePaid = (rec.InsurancePaid == true or rec.Item.InsurancePaid == true or clawback > 0),
+		})
+		CarryAndHatchService.UnlockIndexEntry(player, rec.Item.RelicId, rec.Item.Mutations)
+		rescuedCount += 1
+	end
+
+	lastDroppedBatchByUser[uid] = nil
+	if rescuedCount == 0 then
+		return false, 0
+	end
+	return true, rescuedCount
 end
 
 function CarryAndHatchService.ClearLastDroppedForRescue(player: Player)
@@ -417,10 +671,12 @@ function CarryAndHatchService.AddCarriedRelic(player: Player, entry: CarriedEntr
 end
 
 local function payRaidCashInsuranceIfStolen(entry: CarriedEntry)
+	if entry.InsurancePaid then return end
 	local victimId = entry.StolenFromUserId
 	if not victimId then return end
 	local victimProf = DataProfileService.GetProfileByUserId(victimId)
 	if not victimProf then return end
+	entry.InsurancePaid = true
 	local val = FormatUtil.GetRelicMarketValue(entry.RelicId, entry.Mutations)
 	local cashComp = math.max(25, math.floor(val * GameConfig.CashInsuranceRate))
 	victimProf.Coins += cashComp
@@ -472,6 +728,7 @@ function CarryAndHatchService.ReturnStolenRelics(thief: Player, reason: string?,
 					Uid = entry.Uid,
 					RelicId = entry.RelicId,
 					Mutations = entry.Mutations,
+					InsurancePaid = entry.InsurancePaid,
 				}
 				local origSlot = entry.StolenFromSlot
 				if ownerBase and origSlot and origSlot >= 1 then
@@ -546,6 +803,15 @@ function CarryAndHatchService.ReturnStolenRelics(thief: Player, reason: string?,
 	return returned, details
 end
 
+local function resolveDropPosition(dropOrigin: Vector3): Vector3
+	local minZ = GameConfig.WorldMinZ or -4020
+	local clampedZ = math.clamp(dropOrigin.Z, minZ, -12)
+	local clampedX = (clampedZ < -180) and math.clamp(dropOrigin.X, -102, 102) or math.clamp(dropOrigin.X, -300, 300)
+	local shelter = TsunamiConfig.FindContainingShelter(dropOrigin)
+	local y = shelter and shelter.DeckY or TsunamiConfig.GetFloorYAtZ(clampedZ)
+	return Vector3.new(clampedX, y, clampedZ)
+end
+
 function CarryAndHatchService.DropOneCarriedRelic(
 	player: Player,
 	reason: string,
@@ -571,10 +837,7 @@ function CarryAndHatchService.DropOneCarriedRelic(
 	local char = player.Character
 	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
 	local dropOrigin = root and root.Position or Vector3.new(0, 4, -20)
-	local minZ = GameConfig.WorldMinZ or -1600
-	local clampedZ = math.clamp(dropOrigin.Z, minZ, -12)
-	local clampedX = (clampedZ < -180) and math.clamp(dropOrigin.X, -102, 102) or math.clamp(dropOrigin.X, -300, 300)
-	local dropPos = Vector3.new(clampedX, TsunamiConfig.GetFloorYAtZ(clampedZ), clampedZ)
+	local dropPos = resolveDropPosition(dropOrigin)
 
 	local worldModel = RelicSpawnerService.SpawnDroppedRelic(dropPos, entry)
 
@@ -582,9 +845,9 @@ function CarryAndHatchService.DropOneCarriedRelic(
 
 	local def = RelicConfig.ById[entry.RelicId]
 	if offerSaveLoot then
-		recordRescueBatchIfHighRarity(player, {
-			{Item = entry, WorldModel = worldModel},
-		})
+		createDropBatchAndReserve(player, {
+			{Item = entry, WorldModel = worldModel, PendingInsuranceAmount = 0},
+		}, true)
 	end
 
 	DataProfileService.Notify(player, "Dropped " .. (def and def.Name or "Relic") .. " (" .. reason .. ")!", "Warning", 3)
@@ -605,24 +868,21 @@ function CarryAndHatchService.DropCarriedRelics(player: Player, reason: string, 
 	local char = player.Character
 	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
 	local dropOrigin = root and root.Position or Vector3.new(0, 4, -20)
-	local minZ = GameConfig.WorldMinZ or -1600
-	local clampedZ = math.clamp(dropOrigin.Z, minZ, -12)
-	local clampedX = (clampedZ < -180) and math.clamp(dropOrigin.X, -102, 102) or math.clamp(dropOrigin.X, -300, 300)
-	dropOrigin = Vector3.new(clampedX, TsunamiConfig.GetFloorYAtZ(clampedZ), clampedZ)
+	dropOrigin = resolveDropPosition(dropOrigin)
 	local droppedCount = #list
 	local rescueEntries: {RescueItemEntry} = {}
 
 	for idx, entry in list do
 		local spread = Vector3.new(math.cos(idx * 2.1) * 3.5, 0, math.sin(idx * 2.1) * 3.5)
 		local worldModel = RelicSpawnerService.SpawnDroppedRelic(dropOrigin + spread, entry)
-		table.insert(rescueEntries, {Item = entry, WorldModel = worldModel})
+		table.insert(rescueEntries, {Item = entry, WorldModel = worldModel, PendingInsuranceAmount = 0})
 	end
 
 	carriedByUser[player.UserId] = {}
 	CarryAndHatchService.RefreshOverheadVisuals(player)
 
 	if offerSaveLoot and #rescueEntries > 0 then
-		recordRescueBatchIfHighRarity(player, rescueEntries)
+		createDropBatchAndReserve(player, rescueEntries, true)
 	end
 
 	DataProfileService.Notify(player, "Dropped " .. droppedCount .. " relic(s) (" .. reason .. ")!", "Warning", 3)
@@ -683,10 +943,10 @@ local function resolveAndCommitHatchedRelic(
 		luck *= RelicSpawnerService.GetServerLuckMultiplier()
 		luck *= WorldCycleService.GetSmugglerLuckMultiplier()
 		local meteorActive = RelicSpawnerService.IsMeteorBoostActive()
-		-- Bonus mutation roll on scan if player has luck > 1 or Meteor event is active
+		-- Bonus mutation roll on scan if player has luck > 1 or Meteor event is active (avoid double-rolling Meteor drops!)
 		if #finalMutations == 0 and (luck > 1.05 or meteorActive) then
 			finalMutations = MutationConfig.RollMutations(entry.Zone, luck, entry.Zone == "Meteor", meteorActive)
-		elseif meteorActive then
+		elseif meteorActive and not entry.MeteorBonusApplied and entry.Zone ~= "Meteor" then
 			finalMutations = MutationConfig.RollMeteorBonus(finalMutations, luck)
 		end
 	end
@@ -696,6 +956,7 @@ local function resolveAndCommitHatchedRelic(
 		Uid = HttpService:GenerateGUID(false),
 		RelicId = finalRelicId,
 		Mutations = finalMutations,
+		InsurancePaid = entry.InsurancePaid,
 	}
 
 	CarryAndHatchService.UnlockIndexEntry(player, item.RelicId, item.Mutations)
@@ -717,6 +978,13 @@ end
 
 function CarryAndHatchService.FlushPendingHatchOnLeave(player: Player): boolean
 	local uid = player.UserId
+	-- Settle any pending deferred PvE insurance before profile save on leave/shutdown!
+	local activeList = activeDropBatchesByUser[uid]
+	if activeList then
+		for i = #activeList, 1, -1 do
+			settleDeferredInsuranceForBatch(uid, activeList[i], false)
+		end
+	end
 	local entry = pendingHatchByUser[uid]
 	if not entry then return false end
 	pendingHatchByUser[uid] = nil
@@ -728,6 +996,17 @@ function CarryAndHatchService.FlushPendingHatchOnLeave(player: Player): boolean
 		return false
 	end
 	return true
+end
+
+function CarryAndHatchService.CleanupPlayer(player: Player)
+	local uid = player.UserId
+	CarryAndHatchService.ReturnStolenRelics(player, "Thief left server")
+	CarryAndHatchService.FlushPendingHatchOnLeave(player)
+	carriedByUser[uid] = nil
+	hatchingByUser[uid] = nil
+	pendingHatchByUser[uid] = nil
+	lastDroppedBatchByUser[uid] = nil
+	activeDropBatchesByUser[uid] = nil
 end
 
 local function performDeRustHatch(player: Player, base: Model)
@@ -760,6 +1039,7 @@ local function performDeRustHatch(player: Player, base: Model)
 			Uid = entry.Uid,
 			RelicId = entry.RelicId,
 			Mutations = entry.Mutations,
+			InsurancePaid = entry.InsurancePaid,
 		}
 		CarryAndHatchService.UnlockIndexEntry(player, item.RelicId, item.Mutations)
 		table.insert(prof.Inventory, item)
@@ -799,12 +1079,40 @@ local function performDeRustHatch(player: Player, base: Model)
 
 		-- 3.0s standard countdown (0.5s with InstantDeRust pass)
 		local isInstant = prof.OwnedPasses.InstantDeRust == true
+		local function isStillAtScanner(): boolean
+			local curChar = player.Character
+			local curHum = curChar and curChar:FindFirstChildOfClass("Humanoid")
+			local curRoot = curChar and curChar:FindFirstChild("HumanoidRootPart") :: BasePart?
+			if not curHum or curHum.Health <= 0 or not curRoot then
+				return false
+			end
+			if pad and (curRoot.Position - pad.Position).Magnitude > 28 then
+				return false
+			end
+			return true
+		end
+		if not isStillAtScanner() then
+			pendingHatchByUser[uid] = nil
+			table.insert(CarryAndHatchService.GetCarried(player), entry)
+			CarryAndHatchService.RefreshOverheadVisuals(player)
+			DataProfileService.Notify(player, "Stay near your Scanner Pad to finish De-Rust!", "Warning", 3)
+			DataProfileService.SyncClient(player)
+			return
+		end
 		if isInstant then
 			if statusLbl then
 				statusLbl.Text = string.format("INSTANT DE-RUST... %.1fs", GameConfig.InstantDeRustDuration)
 			end
 			task.wait(GameConfig.InstantDeRustDuration)
 			if not player.Parent or pendingHatchByUser[uid] ~= entry then
+				return
+			end
+			if not isStillAtScanner() then
+				pendingHatchByUser[uid] = nil
+				table.insert(CarryAndHatchService.GetCarried(player), entry)
+				CarryAndHatchService.RefreshOverheadVisuals(player)
+				DataProfileService.Notify(player, "Moved too far from Scanner Pad — relic returned!", "Warning", 3)
+				DataProfileService.SyncClient(player)
 				return
 			end
 		else
@@ -814,6 +1122,14 @@ local function performDeRustHatch(player: Player, base: Model)
 				end
 				task.wait(GameConfig.DeRustDuration / 3)
 				if not player.Parent or pendingHatchByUser[uid] ~= entry then
+					return
+				end
+				if not isStillAtScanner() then
+					pendingHatchByUser[uid] = nil
+					table.insert(CarryAndHatchService.GetCarried(player), entry)
+					CarryAndHatchService.RefreshOverheadVisuals(player)
+					DataProfileService.Notify(player, "Moved too far from Scanner Pad — relic returned!", "Warning", 3)
+					DataProfileService.SyncClient(player)
 					return
 				end
 			end
@@ -828,7 +1144,8 @@ local function performDeRustHatch(player: Player, base: Model)
 		-- Atomically claim before committing so FlushPendingHatchOnLeave cannot duplicate
 		pendingHatchByUser[uid] = nil
 		local item, def, autoPlacedSlot = resolveAndCommitHatchedRelic(player, curProf, entry, true)
-		BountyService.AwardDeliveryDividend(player)
+		local relicValue = FormatUtil.GetRelicMarketValue(item.RelicId, item.Mutations)
+		BountyService.AwardDeliveryDividend(player, relicValue)
 
 		if pad then
 			DataProfileService.FireVFX(player, "DeRustComplete", {
@@ -890,10 +1207,25 @@ function CarryAndHatchService.Start()
 	ProximityPromptService.PromptTriggered:Connect(function(prompt: ProximityPrompt, player: Player)
 		local prof = DataProfileService.GetProfile(player)
 		if not prof then return end
+		local char = player.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if not hum or hum.Health <= 0 or not root then return end
 
 		if prompt.Name == "GrabRelicPrompt" then
 			local model = prompt.Parent and prompt.Parent.Parent
-			if not model or not model:IsA("Model") then return end
+			if not model or not model:IsA("Model") or not model:IsDescendantOf(workspace) then return end
+			if model:GetAttribute("Claimed") == true then return end
+			local primary = model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart")
+			if not primary or (root.Position - primary.Position).Magnitude > (prompt.MaxActivationDistance + 4.5) then
+				return
+			end
+			local reservedUid = tonumber(model:GetAttribute("ReservedForUserId"))
+			local reservedUntil = tonumber(model:GetAttribute("ReservedUntil")) or 0
+			if reservedUid and reservedUid ~= player.UserId and workspace:GetServerTimeNow() < reservedUntil then
+				DataProfileService.Notify(player, "Reserved for owner's rescue window!", "Warning", 2.0)
+				return
+			end
 			local relicId = model:GetAttribute("RelicId")
 			if typeof(relicId) ~= "string" then return end
 
@@ -905,11 +1237,16 @@ function CarryAndHatchService.Start()
 				Zone = tostring(model:GetAttribute("Zone") or "Zone1"),
 				InsurancePaid = model:GetAttribute("InsurancePaid") == true,
 				BountyAwarded = model:GetAttribute("BountyAwarded") == true,
+				MeteorBonusApplied = model:GetAttribute("MeteorBonusApplied") == true or model:GetAttribute("IsMeteorDrop") == true,
 			}
 
 			local starterPadIdx = model:GetAttribute("StarterPadIndex")
 			local grabPos = model:GetPivot().Position
+			model:SetAttribute("Claimed", true)
 			if CarryAndHatchService.AddCarriedRelic(player, entry) then
+				if reservedUid then
+					markDroppedEntryPickedUp(reservedUid, model)
+				end
 				model:Destroy()
 				local grabbedDef = RelicConfig.ById[entry.RelicId]
 				if not grabbedDef or (grabbedDef.Rarity ~= "Secret" and grabbedDef.Rarity ~= "Mythic") then
@@ -919,12 +1256,18 @@ function CarryAndHatchService.Start()
 					RelicSpawnerService.ScheduleStarterPadRestock(starterPadIdx)
 				end
 				if relicGrabbedCallback then
-					local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
-					relicGrabbedCallback(player, root and root.Position or grabPos)
+					local curRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+					relicGrabbedCallback(player, curRoot and curRoot.Position or grabPos)
 				end
+			else
+				model:SetAttribute("Claimed", nil)
 			end
 
 		elseif prompt.Name == "DeRustPrompt" then
+			local parentPart = prompt.Parent
+			if parentPart and parentPart:IsA("BasePart") and (root.Position - parentPart.Position).Magnitude > (prompt.MaxActivationDistance + 6.0) then
+				return
+			end
 			local base = BaseService.FindOwningBase(prompt)
 			if not base then return end
 			if base:GetAttribute("OwnerUserId") ~= player.UserId then
@@ -934,6 +1277,10 @@ function CarryAndHatchService.Start()
 			task.spawn(performDeRustHatch, player, base)
 
 		elseif prompt.Name == "PedestalPrompt" then
+			local parentPart = prompt.Parent
+			if parentPart and parentPart:IsA("BasePart") and (root.Position - parentPart.Position).Magnitude > (prompt.MaxActivationDistance + 5.0) then
+				return
+			end
 			local base = BaseService.FindOwningBase(prompt)
 			if not base then return end
 			local ped: Instance? = prompt.Parent
@@ -953,10 +1300,11 @@ function CarryAndHatchService.Start()
 				local key = tostring(slotIndex)
 				local pData = prof.Pedestals[key]
 				if pData and pData.Item then
-					-- Collect remaining stored cash & move to inventory
-					if pData.StoredCash > 0 then
-						prof.Coins += pData.StoredCash
-						prof.TotalEarned += pData.StoredCash
+					-- Collect remaining stored cash (floored consistently with BaseIncomeService) & move to inventory
+					local stored = math.floor(pData.StoredCash)
+					if stored > 0 then
+						prof.Coins += stored
+						prof.TotalEarned += stored
 					end
 					table.insert(prof.Inventory, pData.Item)
 					prof.Pedestals[key] = nil
@@ -969,7 +1317,12 @@ function CarryAndHatchService.Start()
 					local placed = false
 					for idx, c in carried do
 						if not c.IsRustShell then
-							local item: DataProfileService.RelicItem = {Uid = c.Uid, RelicId = c.RelicId, Mutations = c.Mutations}
+							local item: DataProfileService.RelicItem = {
+								Uid = c.Uid,
+								RelicId = c.RelicId,
+								Mutations = c.Mutations,
+								InsurancePaid = c.InsurancePaid,
+							}
 							if CarryAndHatchService.TryPlaceOnPedestal(player, slotIndex, item) then
 								table.remove(carried, idx)
 								payRaidCashInsuranceIfStolen(c)
@@ -1004,15 +1357,6 @@ function CarryAndHatchService.Start()
 				end
 			end
 		end
-	end)
-
-	Players.PlayerRemoving:Connect(function(player)
-		CarryAndHatchService.ReturnStolenRelics(player, "Thief left server")
-		CarryAndHatchService.FlushPendingHatchOnLeave(player)
-		carriedByUser[player.UserId] = nil
-		hatchingByUser[player.UserId] = nil
-		pendingHatchByUser[player.UserId] = nil
-		lastDroppedBatchByUser[player.UserId] = nil
 	end)
 end
 

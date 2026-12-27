@@ -2,6 +2,7 @@
 -- Zone-Weighted Relic Spawner, Starter Relic Manager, Meteor Drops & 3D Relic/Mutation Visual Factory
 
 local RS = game:GetService("ReplicatedStorage")
+local Players = game:GetService("Players")
 local CollectionService = game:GetService("CollectionService")
 local HttpService = game:GetService("HttpService")
 local Debris = game:GetService("Debris")
@@ -27,6 +28,8 @@ local serverLuckMultiplier = 1.0
 local serverLuckUntil = 0
 local meteorBoostUntil = 0
 local smugglerBoostUntil = 0
+local smugglerLuckProvider: (() -> number)? = nil
+local restockEpoch = 0
 local starterRestockTokens: {[number]: number} = {}
 
 local function ensureFolders()
@@ -45,8 +48,14 @@ local function ensureFolders()
 end
 
 function RelicSpawnerService.SetServerLuck(mult: number, durationSec: number)
-	serverLuckMultiplier = math.max(1, mult)
-	serverLuckUntil = workspace:GetServerTimeNow() + durationSec
+	local now = workspace:GetServerTimeNow()
+	if now < serverLuckUntil then
+		serverLuckMultiplier = math.max(serverLuckMultiplier, math.max(1, mult))
+		serverLuckUntil = math.max(serverLuckUntil, now + durationSec)
+	else
+		serverLuckMultiplier = math.max(1, mult)
+		serverLuckUntil = now + durationSec
+	end
 end
 
 function RelicSpawnerService.GetServerLuckMultiplier(): number
@@ -58,7 +67,8 @@ end
 
 function RelicSpawnerService.SetMeteorBoost(enabled: boolean, durationSec: number?)
 	if enabled then
-		meteorBoostUntil = workspace:GetServerTimeNow() + (durationSec or 120)
+		local dur = durationSec or TsunamiConfig.Track.GoldScanBoostSeconds
+		meteorBoostUntil = math.max(meteorBoostUntil, workspace:GetServerTimeNow() + dur)
 	else
 		meteorBoostUntil = 0
 	end
@@ -78,21 +88,35 @@ function RelicSpawnerService.SetSmugglerBoost(enabled: boolean, durationSec: num
 		return
 	end
 	if enabled then
-		smugglerBoostUntil = workspace:GetServerTimeNow() + (durationSec or GameConfig.SmugglerEvent.DurationSeconds)
+		local dur = durationSec or GameConfig.SmugglerEvent.DurationSeconds
+		smugglerBoostUntil = math.max(smugglerBoostUntil, workspace:GetServerTimeNow() + dur)
 	else
 		smugglerBoostUntil = 0
 	end
+end
+
+function RelicSpawnerService.SetSmugglerLuckProvider(fn: () -> number)
+	smugglerLuckProvider = fn
 end
 
 function RelicSpawnerService.IsSmugglerBoostActive(): boolean
 	if game.PrivateServerId ~= "" then
 		return false
 	end
+	if smugglerLuckProvider then
+		return smugglerLuckProvider() > 1.0
+	end
 	return workspace:GetServerTimeNow() < smugglerBoostUntil
 end
 
 function RelicSpawnerService.GetSmugglerLuckMultiplier(): number
-	if RelicSpawnerService.IsSmugglerBoostActive() then
+	if game.PrivateServerId ~= "" then
+		return 1.0
+	end
+	if smugglerLuckProvider then
+		return smugglerLuckProvider()
+	end
+	if workspace:GetServerTimeNow() < smugglerBoostUntil then
 		return GameConfig.SmugglerEvent.LuckMultiplier
 	end
 	return 1.0
@@ -102,16 +126,22 @@ local function pickWeightedRarity(zone: string, luck: number): string
 	local weights = RelicConfig.ZoneRarityWeights[zone] or RelicConfig.ZoneRarityWeights.Zone1
 	local adjusted: {[string]: number} = {}
 	local total = 0
-	for rarity, w in weights do
-		if w > 0 then
+	local lastValidRarity: string? = nil
+	for _, rarity in GameConfig.RarityOrder do
+		local w = weights[rarity]
+		if w and w > 0 then
 			local rank = GameConfig.RarityRank[rarity] or 1
 			local boost = rank >= 3 and (1 + (luck - 1) * (rank - 1) * 0.35) or 1
 			local aw = w * boost
 			adjusted[rarity] = aw
 			total += aw
+			lastValidRarity = rarity
 		end
 	end
-	local roll = math.random() * total
+	if total <= 0 then
+		return lastValidRarity or "Common"
+	end
+	local roll = spawnRng:NextNumber() * total
 	local acc = 0
 	for _, rarity in GameConfig.RarityOrder do
 		local aw = adjusted[rarity]
@@ -122,17 +152,19 @@ local function pickWeightedRarity(zone: string, luck: number): string
 			end
 		end
 	end
-	return "Common"
+	return lastValidRarity or "Common"
 end
 
 function RelicSpawnerService.RollRelicForZone(zone: string, luckMultiplier: number, guaranteedHighMut: boolean?): (RelicConfig.RelicDef, {string})
-	local totalLuck = math.max(1, luckMultiplier) * RelicSpawnerService.GetServerLuckMultiplier()
+	local totalLuck = math.max(1, luckMultiplier)
+		* RelicSpawnerService.GetServerLuckMultiplier()
+		* RelicSpawnerService.GetSmugglerLuckMultiplier()
 	local rarity = pickWeightedRarity(zone, totalLuck)
 	local def: RelicConfig.RelicDef? = nil
 	local exclusiveByRarity = RelicConfig.ZoneExclusiveRelics and RelicConfig.ZoneExclusiveRelics[zone]
 	local exclusiveIds = exclusiveByRarity and exclusiveByRarity[rarity]
-	if exclusiveIds and #exclusiveIds > 0 and math.random() < 0.80 then
-		local pickedId = exclusiveIds[math.random(1, #exclusiveIds)]
+	if exclusiveIds and #exclusiveIds > 0 and spawnRng:NextNumber() < 0.80 then
+		local pickedId = exclusiveIds[spawnRng:NextInteger(1, #exclusiveIds)]
 		def = RelicConfig.ById[pickedId]
 	end
 	if not def then
@@ -140,7 +172,7 @@ function RelicSpawnerService.RollRelicForZone(zone: string, luckMultiplier: numb
 		if not pool or #pool == 0 then
 			pool = RelicConfig.ByRarity.Common
 		end
-		def = pool[math.random(1, #pool)]
+		def = pool[spawnRng:NextInteger(1, #pool)]
 	end
 	local muts = MutationConfig.RollMutations(zone, totalLuck, guaranteedHighMut, RelicSpawnerService.IsMeteorBoostActive())
 	return def :: RelicConfig.RelicDef, muts
@@ -163,10 +195,47 @@ function RelicSpawnerService.BuildRelicVisual(relicId: string, mutations: {strin
 	ensureFolders()
 	local def = RelicConfig.ById[relicId] or RelicConfig.Relics[1]
 	local rarityColor = GameConfig.RarityColors[def.Rarity] or Color3.fromRGB(62, 188, 255)
-	-- Show each egg & treasure item's REAL unique 3D cartoon shape right in the world!
-	local template = relicTemplates:FindFirstChild(def.ModelKey) or relicTemplates:FindFirstChild("CyberEgg")
-	local model = template:Clone() :: Model
+	local template = relicTemplates and (relicTemplates:FindFirstChild(def.ModelKey) or relicTemplates:FindFirstChild("CyberEgg"))
+	local model: Model
+	if template and template:IsA("Model") then
+		model = template:Clone()
+	else
+		warn("[RelicSpawnerService] Missing template for ModelKey: " .. tostring(def.ModelKey))
+		model = Instance.new("Model")
+		local fallback = Instance.new("Part")
+		fallback.Name = "Body"
+		fallback.Shape = Enum.PartType.Ball
+		fallback.Size = Vector3.new(2.8, 3.4, 2.8)
+		fallback.Color = def.Color
+		fallback.Material = Enum.Material.SmoothPlastic
+		fallback.Anchored = true
+		fallback.CanCollide = false
+		fallback.CanTouch = false
+		fallback.CanQuery = false
+		fallback.CastShadow = false
+		fallback.Parent = model
+		model.PrimaryPart = fallback
+	end
 	model.Name = def.Name
+
+	-- Assign PrimaryPart BEFORE ScaleTo so scaling pivots reliably
+	local primary = model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart")
+	if not primary then
+		local fallback = Instance.new("Part")
+		fallback.Name = "Body"
+		fallback.Shape = Enum.PartType.Ball
+		fallback.Size = Vector3.new(2.8, 3.4, 2.8)
+		fallback.Color = def.Color
+		fallback.Material = Enum.Material.SmoothPlastic
+		fallback.Anchored = true
+		fallback.CanCollide = false
+		fallback.CanTouch = false
+		fallback.CanQuery = false
+		fallback.CastShadow = false
+		fallback.Parent = model
+		primary = fallback
+	end
+	model.PrimaryPart = primary :: BasePart
 
 	local scale = isRustShell and 1.0 or MutationConfig.ComputeScale(mutations)
 	if scale ~= 1.0 then
@@ -186,37 +255,49 @@ function RelicSpawnerService.BuildRelicVisual(relicId: string, mutations: {strin
 		end
 	end
 
-	local primary = model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart") :: BasePart
-	model.PrimaryPart = primary
+	local prim = primary :: BasePart
 
-	-- Apply stackable Mutation VFX!
+	-- Apply stackable Mutation VFX (zero Highlight instances to respect Roblox's 31-Highlight global cap!)
 	if not isRustShell and mutations then
 		for _, mutId in mutations do
 			if mutId == "Neon" then
-				local hl = Instance.new("Highlight")
-				hl.FillColor = Color3.fromRGB(0, 245, 255)
-				hl.FillTransparency = 0.72
-				hl.OutlineColor = Color3.fromRGB(255, 80, 220)
-				hl.OutlineTransparency = 0.1
-				hl.Parent = model
+				local neonRing = Instance.new("Part")
+				neonRing.Name = "NeonGlowRing"
+				neonRing.Shape = Enum.PartType.Cylinder
+				neonRing.Size = Vector3.new(0.18, 3.6 * scale, 3.6 * scale)
+				neonRing.CFrame = prim.CFrame * CFrame.Angles(0, 0, math.rad(90))
+				neonRing.Color = Color3.fromRGB(0, 245, 255)
+				neonRing.Material = Enum.Material.Neon
+				neonRing.Transparency = 0.35
+				neonRing.Anchored = true
+				neonRing.CanCollide = false
+				neonRing.CanTouch = false
+				neonRing.CanQuery = false
+				neonRing.CastShadow = false
+				neonRing.Parent = model
+
+				addMutationParticles(prim, "NeonVFX", Color3.fromRGB(0, 245, 255), Color3.fromRGB(255, 80, 220), 0.35, 0, 8, 1.0, 2.5, 0.35, 0.65)
 			elseif mutId == "DarkMatter" then
-				addMutationParticles(primary, "DarkMatterVFX", Color3.fromRGB(160, 40, 255), Color3.fromRGB(20, 5, 45), 0.7, 0, 18, 1.5, 4, 0.6, 1.1)
+				addMutationParticles(prim, "DarkMatterVFX", Color3.fromRGB(160, 40, 255), Color3.fromRGB(20, 5, 45), 0.7, 0, 18, 1.5, 4, 0.6, 1.1)
 			elseif mutId == "Glitch" then
-				addMutationParticles(primary, "GlitchVFX", Color3.fromRGB(45, 255, 140), Color3.fromRGB(255, 45, 140), 0.5, 0.1, 24, 3, 7, 0.25, 0.45)
+				addMutationParticles(prim, "GlitchVFX", Color3.fromRGB(45, 255, 140), Color3.fromRGB(255, 45, 140), 0.5, 0.1, 24, 3, 7, 0.25, 0.45)
 			elseif mutId == "Cosmic" then
 				local ring = Instance.new("Part")
 				ring.Name = "CosmicHalo"
 				ring.Shape = Enum.PartType.Cylinder
 				ring.Size = Vector3.new(0.2, 4.4 * scale, 4.4 * scale)
-				ring.CFrame = primary.CFrame * CFrame.Angles(math.rad(20), 0, math.rad(90))
+				ring.CFrame = prim.CFrame * CFrame.Angles(math.rad(20), 0, math.rad(90))
 				ring.Color = Color3.fromRGB(255, 218, 84)
 				ring.Material = Enum.Material.SmoothPlastic
 				ring.Transparency = 0.25
 				ring.Anchored = true
 				ring.CanCollide = false
+				ring.CanTouch = false
+				ring.CanQuery = false
+				ring.CastShadow = false
 				ring.Parent = model
 
-				addMutationParticles(primary, "CosmicStarsVFX", Color3.fromRGB(255, 230, 110), Color3.fromRGB(110, 185, 255), 0.55, 0, 22, 2, 5, 0.7, 1.3)
+				addMutationParticles(prim, "CosmicStarsVFX", Color3.fromRGB(255, 230, 110), Color3.fromRGB(110, 185, 255), 0.55, 0, 22, 2, 5, 0.7, 1.3)
 			end
 		end
 	end
@@ -230,12 +311,14 @@ function RelicSpawnerService.BuildRelicVisual(relicId: string, mutations: {strin
 		beam.Name = "RarityBeaconBeam"
 		beam.Shape = Enum.PartType.Cylinder
 		beam.Size = Vector3.new(beamHeight, beamWidth, beamWidth)
-		beam.CFrame = primary.CFrame * CFrame.new(0, beamHeight * 0.5, 0) * CFrame.Angles(0, 0, math.rad(90))
+		beam.CFrame = prim.CFrame * CFrame.new(0, beamHeight * 0.5, 0) * CFrame.Angles(0, 0, math.rad(90))
 		beam.Color = rarityColor
 		beam.Material = Enum.Material.SmoothPlastic
 		beam.Transparency = rank >= 5 and 0.62 or 0.78
 		beam.Anchored = true
 		beam.CanCollide = false
+		beam.CanTouch = false
+		beam.CanQuery = false
 		beam.CastShadow = false
 		beam.Parent = model
 	end
@@ -254,6 +337,8 @@ local function attachTemporaryCrater(model: Model, groundPos: Vector3)
 	outer.Color = Color3.fromRGB(36, 28, 48)
 	outer.Anchored = true
 	outer.CanCollide = false
+	outer.CanTouch = false
+	outer.CanQuery = false
 	outer.CastShadow = false
 	outer.Parent = model
 
@@ -267,6 +352,8 @@ local function attachTemporaryCrater(model: Model, groundPos: Vector3)
 	inner.Transparency = 0.25
 	inner.Anchored = true
 	inner.CanCollide = false
+	inner.CanTouch = false
+	inner.CanQuery = false
 	inner.CastShadow = false
 	inner.Parent = model
 
@@ -280,6 +367,8 @@ local function attachTemporaryCrater(model: Model, groundPos: Vector3)
 	coreRing.Transparency = 0.15
 	coreRing.Anchored = true
 	coreRing.CanCollide = false
+	coreRing.CanTouch = false
+	coreRing.CanQuery = false
 	coreRing.CastShadow = false
 	coreRing.Parent = model
 
@@ -295,6 +384,8 @@ local function attachTemporaryCrater(model: Model, groundPos: Vector3)
 		shard.Color = Color3.fromRGB(48, 34, 62)
 		shard.Anchored = true
 		shard.CanCollide = false
+		shard.CanTouch = false
+		shard.CanQuery = false
 		shard.CastShadow = false
 		shard.Parent = model
 	end
@@ -351,7 +442,8 @@ local function attachPickupBillboardAndPrompt(model: Model, def: RelicConfig.Rel
 	elseif isMeteorDrop then
 		t2.Text = "LIMITED EVENT DROP! GRAB & SCAN NOW!"
 	elseif isStarter then
-		t2.Text = "GRAB & CARRY TO BASE (+$15/s)"
+		local starterIncome = math.max(1, math.floor(def.BaseIncome * MutationConfig.ComputeMultiplier(mutations) + 0.5))
+		t2.Text = string.format("GRAB & CARRY TO BASE (+$%d/s)", starterIncome)
 	elseif isRustShell then
 		t2.Text = "Carry to Base -> 3s Scanner for Mutations!"
 	else
@@ -383,6 +475,9 @@ function RelicSpawnerService.SpawnWorldRelic(zone: string, pos: Vector3, opts: {
 	IsMeteorDrop: boolean?,
 	IsSmugglerDrop: boolean?,
 	BountyAwarded: boolean?,
+	MeteorBonusApplied: boolean?,
+	ReservedForUserId: number?,
+	ReservedUntil: number?,
 }?): Model
 	local o = opts or {}
 	ensureFolders()
@@ -402,10 +497,12 @@ function RelicSpawnerService.SpawnWorldRelic(zone: string, pos: Vector3, opts: {
 	local isRust = not o.AlreadyHatched
 	local isMeteorDrop = o.IsMeteorDrop == true
 	local isSmugglerDrop = o.IsSmugglerDrop == true
+	local scale = isRust and 1.0 or MutationConfig.ComputeScale(muts)
+	local baseOffsetY = ((isMeteorDrop or isSmugglerDrop) and 2.5 or 2.2) * scale
 	local model = RelicSpawnerService.BuildRelicVisual(def.Id, muts, isRust, not isMeteorDrop and not isSmugglerDrop)
 	model.Name = (isSmugglerDrop and "SmugglerRelic_" or (isMeteorDrop and "MeteorRelic_" or "WorldRelic_")) .. HttpService:GenerateGUID(false):sub(1, 8)
 	model:PivotTo(
-		CFrame.new(pos + Vector3.new(0, (isMeteorDrop or isSmugglerDrop) and 2.5 or 2.2, 0))
+		CFrame.new(pos + Vector3.new(0, baseOffsetY, 0))
 			* CFrame.Angles(0, spawnRng:NextNumber(0, math.pi * 2), 0)
 	)
 
@@ -421,6 +518,11 @@ function RelicSpawnerService.SpawnWorldRelic(zone: string, pos: Vector3, opts: {
 	model:SetAttribute("IsMeteorDrop", isMeteorDrop)
 	model:SetAttribute("IsSmugglerDrop", isSmugglerDrop)
 	model:SetAttribute("BountyAwarded", o.BountyAwarded == true)
+	model:SetAttribute("MeteorBonusApplied", o.MeteorBonusApplied == true or isMeteorDrop)
+	if o.ReservedForUserId and o.ReservedUntil then
+		model:SetAttribute("ReservedForUserId", o.ReservedForUserId)
+		model:SetAttribute("ReservedUntil", o.ReservedUntil)
+	end
 	if o.StarterPadIndex then
 		model:SetAttribute("StarterPadIndex", o.StarterPadIndex)
 	end
@@ -470,6 +572,8 @@ function RelicSpawnerService.SpawnWorldRelic(zone: string, pos: Vector3, opts: {
 		beam.Transparency = 0.45
 		beam.Anchored = true
 		beam.CanCollide = false
+		beam.CanTouch = false
+		beam.CanQuery = false
 		beam.CastShadow = false
 		beam.Parent = model
 
@@ -486,7 +590,18 @@ function RelicSpawnerService.SpawnWorldRelic(zone: string, pos: Vector3, opts: {
 	return model
 end
 
-function RelicSpawnerService.SpawnDroppedRelic(pos: Vector3, item: {Uid: string, RelicId: string, Mutations: {string}, IsRustShell: boolean?, Zone: string?, InsurancePaid: boolean?, BountyAwarded: boolean?}): Model
+function RelicSpawnerService.SpawnDroppedRelic(pos: Vector3, item: {
+	Uid: string,
+	RelicId: string,
+	Mutations: {string},
+	IsRustShell: boolean?,
+	Zone: string?,
+	InsurancePaid: boolean?,
+	BountyAwarded: boolean?,
+	MeteorBonusApplied: boolean?,
+	ReservedForUserId: number?,
+	ReservedUntil: number?,
+}): Model
 	local def = RelicConfig.ById[item.RelicId] or RelicConfig.Relics[1]
 	return RelicSpawnerService.SpawnWorldRelic(item.Zone or "Zone1", pos, {
 		ForcedDef = def,
@@ -496,6 +611,9 @@ function RelicSpawnerService.SpawnDroppedRelic(pos: Vector3, item: {Uid: string,
 		InsurancePaid = item.InsurancePaid,
 		IsDropped = true,
 		BountyAwarded = item.BountyAwarded,
+		MeteorBonusApplied = item.MeteorBonusApplied,
+		ReservedForUserId = item.ReservedForUserId,
+		ReservedUntil = item.ReservedUntil,
 	})
 end
 
@@ -529,14 +647,28 @@ local function isAwayFromPoints(pt: Vector3, avoid: {Vector3}, minDist: number):
 	return true
 end
 
-local function isClearGroundPoint(pt: Vector3, expectedY: number?): boolean
+local function refreshGroundQueryExclusions()
+	local exclude: {Instance} = {}
 	if runtimeRelics then
-		sharedOverlapParams.FilterDescendantsInstances = {runtimeRelics}
-		sharedRayParams.FilterDescendantsInstances = {runtimeRelics}
-	else
-		sharedOverlapParams.FilterDescendantsInstances = {}
-		sharedRayParams.FilterDescendantsInstances = {}
+		table.insert(exclude, runtimeRelics)
 	end
+	local world = workspace:FindFirstChild("World")
+	if world then
+		local hazards = world:FindFirstChild("RuntimeHazards")
+		if hazards then table.insert(exclude, hazards) end
+		local vfx = world:FindFirstChild("RuntimeVFX")
+		if vfx then table.insert(exclude, vfx) end
+	end
+	for _, p in Players:GetPlayers() do
+		if p.Character then
+			table.insert(exclude, p.Character)
+		end
+	end
+	sharedOverlapParams.FilterDescendantsInstances = exclude
+	sharedRayParams.FilterDescendantsInstances = exclude
+end
+
+local function isClearGroundPoint(pt: Vector3, expectedY: number?): boolean
 	if expectedY ~= nil then
 		local hit = workspace:Raycast(Vector3.new(pt.X, expectedY + 12, pt.Z), Vector3.new(0, -18, 0), sharedRayParams)
 		if not hit or not hit.Instance.CanCollide or math.abs(hit.Position.Y - expectedY) > 1.5 then
@@ -593,14 +725,14 @@ local function randomPointInSegment(
 	local segMaxZ = math.max(seg.MinZ, seg.MaxZ) - 5
 	local baseSpacing = minSpacing or 22
 
-	-- Pass 1: organic continuous pick inside assigned jittered cell (if provided)
+	-- Pass 1: organic continuous pick inside assigned jittered cell (capped retry budget)
 	if cellBounds then
 		local cxMin = math.max(segMinX, cellBounds.MinX)
 		local cxMax = math.min(segMaxX, cellBounds.MaxX)
 		local czMin = math.max(segMinZ, cellBounds.MinZ)
 		local czMax = math.min(segMaxZ, cellBounds.MaxZ)
 		if cxMax > cxMin and czMax > czMin then
-			for _ = 1, 16 do
+			for _ = 1, 6 do
 				local pt = Vector3.new(spawnRng:NextNumber(cxMin, cxMax), seg.FloorY, spawnRng:NextNumber(czMin, czMax))
 				if not TsunamiConfig.IsNearAnyShelterFootprint(pt, pad)
 					and (not avoid or isAwayFromPoints(pt, avoid, baseSpacing))
@@ -612,10 +744,10 @@ local function randomPointInSegment(
 		end
 	end
 
-	-- Pass 2: full-segment continuous scatter with progressive spacing relaxation (never stacks on fixed ±36!)
-	local spacingTiers = {baseSpacing, math.max(14, baseSpacing * 0.68), 10}
+	-- Pass 2: full-segment scatter with spacing relaxation (total <= 16 ground queries!)
+	local spacingTiers = {baseSpacing, math.max(12, baseSpacing * 0.65)}
 	for _, spacing in spacingTiers do
-		for _ = 1, 24 do
+		for _ = 1, 4 do
 			local pt = Vector3.new(spawnRng:NextNumber(segMinX, segMaxX), seg.FloorY, spawnRng:NextNumber(segMinZ, segMaxZ))
 			if not TsunamiConfig.IsNearAnyShelterFootprint(pt, pad)
 				and (not avoid or isAwayFromPoints(pt, avoid, spacing))
@@ -626,12 +758,10 @@ local function randomPointInSegment(
 		end
 	end
 
-	-- Pass 3: any clear shelter-free random spot inside segment
-	for _ = 1, 20 do
+	-- Fallback: still enforce shelter footprint clearance so eggs never spawn inside domes!
+	for _ = 1, 10 do
 		local pt = Vector3.new(spawnRng:NextNumber(segMinX, segMaxX), seg.FloorY, spawnRng:NextNumber(segMinZ, segMaxZ))
-		if not TsunamiConfig.IsNearAnyShelterFootprint(pt, math.max(4, pad - 2))
-			and isClearGroundPoint(pt, seg.FloorY)
-		then
+		if not TsunamiConfig.IsNearAnyShelterFootprint(pt, 4) then
 			return pt
 		end
 	end
@@ -667,6 +797,7 @@ local function buildJitteredSegmentCells(seg: TsunamiConfig.SegmentDef, count: n
 end
 
 local function randomPointForZone(zone: string, meteorMode: boolean?): Vector3
+	refreshGroundQueryExclusions()
 	local seg = getSegmentForZone(zone)
 	local existing = collectRelicPositions(function(child)
 		return child:GetAttribute("Zone") == zone or child:GetAttribute("SegmentIndex") == seg.Index
@@ -676,32 +807,35 @@ end
 
 function RelicSpawnerService.SpawnMeteorDrops(onStrike: ((Vector3) -> ())?): (number, {string})
 	ensureFolders()
+	local myEpoch = restockEpoch
 	local midPool = {"Zone7", "Zone8", "Zone9", "Zone10", "Zone11"}
 	local deepPool = {"Zone12", "Zone13", "Zone14", "Zone15", "Zone16"}
-	local midZone = midPool[math.random(1, #midPool)]
-	local deepZone = deepPool[math.random(1, #deepPool)]
+	local midZone = midPool[spawnRng:NextInteger(1, #midPool)]
+	local deepZone = deepPool[spawnRng:NextInteger(1, #deepPool)]
 	local targetZones = {"Zone3", "Zone6", midZone, deepZone}
 	local labels: {string} = {}
 	for i, z in targetZones do
 		table.insert(labels, ZONE_DISPLAY_LABELS[z] or z)
+		local seg = getSegmentForZone(z)
 		local pos = randomPointForZone(z, true)
 		local poolZone = (z == "Zone3") and "MeteorMid" or "Meteor"
 		local def, muts = RelicSpawnerService.RollRelicForZone(poolZone, 1.8, true)
 		local delaySec = (i - 1) * 0.7
 		task.delay(delaySec, function()
-			if not runtimeRelics or not runtimeRelics.Parent then return end
+			if myEpoch ~= restockEpoch or not runtimeRelics or not runtimeRelics.Parent then return end
 			if onStrike then
 				onStrike(pos)
 			end
 			task.delay(1.75, function()
-				if not runtimeRelics or not runtimeRelics.Parent then return end
-				RelicSpawnerService.SpawnWorldRelic("Meteor", pos, {
+				if myEpoch ~= restockEpoch or not runtimeRelics or not runtimeRelics.Parent then return end
+				local m = RelicSpawnerService.SpawnWorldRelic("Meteor", pos, {
 					ForcedDef = def,
 					ForcedMutations = muts,
 					AlreadyHatched = false,
 					DespawnSeconds = 120,
 					IsMeteorDrop = true,
 				})
+				m:SetAttribute("SegmentIndex", seg.Index)
 			end)
 		end)
 	end
@@ -847,19 +981,21 @@ local function hasStarterPadRelic(padIndex: number): boolean
 end
 
 local function pickStarterPoint(padIndex: number): Vector3
+	refreshGroundQueryExclusions()
 	local anchor = getStarterAnchor(padIndex)
 	local centerX = anchor and anchor.Pos.X or 0
 	local centerZ = anchor and anchor.Pos.Z or -25
+	local expectedY = anchor and (anchor.Pos.Y - 0.5) or 0.0
 	local existingStarters = collectRelicPositions(function(child)
 		return child:GetAttribute("IsStarter") == true
 	end)
-	for _ = 1, 18 do
-		local pt = Vector3.new(centerX + spawnRng:NextNumber(-15, 15), 0.5, math.clamp(centerZ + spawnRng:NextNumber(-20, 12), -68, -16))
-		if isAwayFromPoints(pt, existingStarters, 16) and isClearGroundPoint(pt, 0.0) then
+	for _ = 1, 10 do
+		local pt = Vector3.new(centerX + spawnRng:NextNumber(-15, 15), expectedY + 0.5, math.clamp(centerZ + spawnRng:NextNumber(-20, 12), -68, -16))
+		if isAwayFromPoints(pt, existingStarters, 16) and isClearGroundPoint(pt, expectedY) then
 			return pt
 		end
 	end
-	return Vector3.new(centerX, 0.5, math.clamp(centerZ, -68, -16))
+	return Vector3.new(centerX, expectedY + 0.5, math.clamp(centerZ, -68, -16))
 end
 
 local function spawnStarterRelicAtPad(padIndex: number)
@@ -899,12 +1035,17 @@ function RelicSpawnerService.DealZoneSegment(segIndex: number, waveType: string,
 	local seg = TsunamiConfig.Segments[segIndex]
 	if not seg then return 0 end
 
-	-- 1. Sweep uncollected non-dropped, non-starter, non-smuggler relics belonging to this segment
+	refreshGroundQueryExclusions()
+	local now = workspace:GetServerTimeNow()
+	-- 1. Sweep uncollected non-dropped, non-starter, non-smuggler, non-reserved relics belonging to this segment
 	for _, child in runtimeRelics:GetChildren() do
+		local reservedUntil = tonumber(child:GetAttribute("ReservedUntil")) or 0
+		local isReserved = child:GetAttribute("ReservedForUserId") ~= nil and reservedUntil > now
 		if child:GetAttribute("SegmentIndex") == segIndex
 			and child:GetAttribute("IsStarter") ~= true
 			and child:GetAttribute("Dropped") ~= true
 			and child:GetAttribute("IsSmugglerDrop") ~= true
+			and not isReserved
 		then
 			child:Destroy()
 		end
@@ -973,10 +1114,14 @@ function RelicSpawnerService.RefillAllZones()
 end
 
 function RelicSpawnerService.RestockAllZonesForNewDay(): number
+	restockEpoch += 1
 	table.clear(starterRestockTokens)
-	-- Clear uncollected spawns while preserving player-dropped & active smuggler relics!
+	local now = workspace:GetServerTimeNow()
+	-- Clear uncollected spawns while preserving player-dropped, reserved & active smuggler relics!
 	for _, child in runtimeRelics:GetChildren() do
-		if child:GetAttribute("Dropped") ~= true and child:GetAttribute("IsSmugglerDrop") ~= true then
+		local reservedUntil = tonumber(child:GetAttribute("ReservedUntil")) or 0
+		local isReserved = child:GetAttribute("ReservedForUserId") ~= nil and reservedUntil > now
+		if child:GetAttribute("Dropped") ~= true and child:GetAttribute("IsSmugglerDrop") ~= true and not isReserved then
 			child:Destroy()
 		end
 	end

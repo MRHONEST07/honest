@@ -20,6 +20,7 @@ GameConfig.FriendBonusPerFriend = 0.10 -- +10% per friend in server
 GameConfig.DayDuration = 180
 GameConfig.NightDuration = 90
 GameConfig.WorldMinZ = -4020
+GameConfig.SafeHarborZ = -180 -- Shared Safe Harbor boundary (matches TsunamiConfig.Track.EndZ)
 GameConfig.Zones = {
 	{Id = "Zone1",  Folder = "Zone1_OuterRuins",       Name = "Sunny Neon Park",            MinZ = -380,  MaxZ = 0},
 	{Id = "Zone2",  Folder = "Zone2_MidWreck",         Name = "Sunset Candy Canyon",        MinZ = -620,  MaxZ = -380},
@@ -38,15 +39,10 @@ GameConfig.Zones = {
 	{Id = "Zone15", Folder = "Zone15_AstralNebula",    Name = "Astral Starforge Nebula",    MinZ = -3760, MaxZ = -3520},
 	{Id = "Zone16", Folder = "Zone16_OmegaApex",       Name = "Omega Chronos Nexus",        MinZ = -4020, MaxZ = -3760},
 }
-GameConfig.ZoneFolderById = {} :: {[string]: string}
-for _, z in GameConfig.Zones do
-	GameConfig.ZoneFolderById[z.Id] = z.Folder
-end
 
 GameConfig.Lighting = {
 	Day = {ClockTime = 14.0, Brightness = 2.6, Ambient = Color3.fromRGB(145, 162, 188), OutdoorAmbient = Color3.fromRGB(165, 185, 215)},
 	Night = {ClockTime = 20.5, Brightness = 1.6, Ambient = Color3.fromRGB(108, 124, 178), OutdoorAmbient = Color3.fromRGB(115, 132, 192)},
-	Meteor = {ClockTime = 16.5, Ambient = Color3.fromRGB(165, 140, 195), OutdoorAmbient = Color3.fromRGB(190, 160, 220)},
 }
 
 GameConfig.RarityOrder = {"Common", "Rare", "Epic", "Legendary", "Mythic", "Secret"}
@@ -81,7 +77,6 @@ GameConfig.CollectionIndex = {
 		{Id = "M100", Percent = 100, Count = 100, IncomeDelta = 0.15, IncomeBonus = 0.50, LuckBonus = 0.75, Label = "Black Market Sovereign"},
 	},
 }
-GameConfig.IndexMilestones = GameConfig.CollectionIndex.Milestones
 
 -- Every 6 minutes: 90s Smuggler Overload / Harbor Barge Event (15s pre-warning, guaranteed high-rarity drops + income/sell boost)
 GameConfig.SmugglerEvent = {

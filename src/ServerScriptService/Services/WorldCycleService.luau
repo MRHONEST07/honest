@@ -156,6 +156,7 @@ function WorldCycleService.GetTsunamiState()
 		NextWaveAt = nextWaveAt,
 		StartZ = track.StartZ,
 		EndZ = track.EndZ,
+		DissipateTailZ = track.DissipateTailZ,
 		CenterX = track.CenterX,
 		HalfWidth = track.HalfWidth,
 	}
@@ -214,6 +215,7 @@ function WorldCycleService.GetDayNightState()
 	return {
 		IsNight = isNight,
 		DayNumber = dayNumber,
+		PhaseEndsAt = phaseEndsAt,
 		Remaining = math.max(0, phaseEndsAt - workspace:GetServerTimeNow()),
 	}
 end
@@ -328,6 +330,7 @@ function WorldCycleService.SummonSmugglerEventNow(sponsorName: string, allowExte
 		smugglerEndsAt = math.max(t, smugglerEndsAt) + SMUGGLER_DURATION
 		local remDur = math.max(SMUGGLER_DURATION, smugglerEndsAt - t)
 		RelicSpawnerService.SetSmugglerBoost(true, remDur)
+		RelicSpawnerService.ClearSmugglerDrops()
 		smugglerManifest = RelicSpawnerService.SpawnSmugglerCargoDrops(remDur)
 		DataProfileService.Broadcast(
 			string.format("★ SMUGGLER OVERLOAD EXTENDED BY %s! (+%s · Fresh Guaranteed High-Tier Cargo!)", sponsorName, FormatUtil.Time(SMUGGLER_DURATION)),
@@ -435,6 +438,9 @@ function WorldCycleService.Start()
 		smugglerNextStartAt = now + SMUGGLER_INTERVAL
 	end
 
+	-- Wire single source of truth for Smuggler luck into RelicSpawnerService (zero circular require!)
+	RelicSpawnerService.SetSmugglerLuckProvider(WorldCycleService.GetSmugglerLuckMultiplier)
+
 	-- Initialize formal 1600-stud Tsunami Wave Director schedule
 	waveId = 0
 	wavePhase = "Idle"
@@ -496,8 +502,6 @@ function WorldCycleService.Start()
 			local t = workspace:GetServerTimeNow()
 			if phaseEndsAt - t <= 0 then
 				WorldCycleService.SetNight(not isNight)
-			else
-				broadcastDayNight()
 			end
 
 			if globalCashMult > 1.0 and t >= globalCashEndsAt then

@@ -23,6 +23,11 @@ local alertUntilByBase: {[number]: number} = {}
 local defaultLintelColors: {[number]: Color3} = {}
 local defaultOwnerLabelColors: {[number]: Color3} = {}
 local defaultHeaderStrokeColors: {[number]: Color3} = {}
+local baseReleasedHandler: ((baseIndex: number) -> ())? = nil
+
+function BaseService.SetBaseReleasedHandler(fn: (baseIndex: number) -> ())
+	baseReleasedHandler = fn
+end
 
 local function getHeaderFrameStroke(base: Model): UIStroke?
 	local lintel = base:FindFirstChild("DoorLintel") or base:FindFirstChild("DoorLintel", true)
@@ -95,14 +100,22 @@ local function setupCollisionGroups()
 	for _, idx in baseIndices do
 		local pGroup = "BaseOwner_" .. idx
 		local wGroup = "BaseShield_" .. idx
-		pcall(function() PhysicsService:RegisterCollisionGroup(pGroup) end)
-		pcall(function() PhysicsService:RegisterCollisionGroup(wGroup) end)
+		local okP, errP = pcall(function() PhysicsService:RegisterCollisionGroup(pGroup) end)
+		if not okP then warn("[BaseService] RegisterCollisionGroup failed for " .. pGroup .. ": " .. tostring(errP)) end
+		local okW, errW = pcall(function() PhysicsService:RegisterCollisionGroup(wGroup) end)
+		if not okW then warn("[BaseService] RegisterCollisionGroup failed for " .. wGroup .. ": " .. tostring(errW)) end
+	end
+	if #baseIndices > 15 then
+		warn(string.format("[BaseService] %d bases exceed Roblox's 31 custom collision group budget!", #baseIndices))
 	end
 	for _, idx in baseIndices do
 		-- Owner passes right through their own shield wall & owner-pass window; everyone else collides!
-		pcall(function()
+		local ok, err = pcall(function()
 			PhysicsService:CollisionGroupSetCollidable("BaseOwner_" .. idx, "BaseShield_" .. idx, false)
 		end)
+		if not ok then
+			warn(string.format("[BaseService] CollisionGroupSetCollidable failed for Base_%d: %s", idx, tostring(err)))
+		end
 	end
 end
 
@@ -185,9 +198,16 @@ function BaseService.FindOwningBase(inst: Instance): Model?
 	return nil
 end
 
-function BaseService.EnsureOwnBase(inst: Instance, player: Player, denyMsg: string): (boolean, Model?)
+function BaseService.EnsureOwnBase(inst: Instance, player: Player, denyMsg: string, allowShared: boolean?): (boolean, Model?)
 	local base = BaseService.FindOwningBase(inst)
-	if base and base:GetAttribute("OwnerUserId") ~= player.UserId then
+	if not base then
+		if allowShared == false then
+			DataProfileService.Notify(player, denyMsg, "Warning", 2.5)
+			return false, nil
+		end
+		return true, nil
+	end
+	if base:GetAttribute("OwnerUserId") ~= player.UserId then
 		DataProfileService.Notify(player, denyMsg, "Warning", 2.5)
 		return false, base
 	end
@@ -239,7 +259,7 @@ end
 
 function BaseService.TriggerBaseAlert(baseIndex: number, durationSec: number?)
 	if (baseOwners[baseIndex] or 0) == 0 then return end
-	local dur = math.clamp(durationSec or DEFAULT_ALERT_DURATION, 8.0, 10.0)
+	local dur = math.clamp(durationSec or DEFAULT_ALERT_DURATION, 1.0, 30.0)
 	local targetUntil = workspace:GetServerTimeNow() + dur
 	alertUntilByBase[baseIndex] = math.max(alertUntilByBase[baseIndex] or 0, targetUntil)
 	BaseService.SyncHarborVisualState(baseIndex)
@@ -327,8 +347,7 @@ function BaseService.RefreshBaseVisuals(player: Player)
 	local idx = userToBase[player.UserId]
 	local base = idx and baseModels[idx]
 	local prof = DataProfileService.GetProfile(player)
-	local meta = DataProfileService.GetMeta(player)
-	if not base or not prof or not meta then return end
+	if not base or not prof then return end
 
 	base:SetAttribute("OwnerUserId", player.UserId)
 	base:SetAttribute("OwnerName", player.DisplayName)
@@ -444,6 +463,23 @@ function BaseService.TeleportToOwnBase(player: Player)
 	root.AssemblyLinearVelocity = Vector3.zero
 end
 
+local function persistNewbieShieldRemaining(player: Player)
+	local prof = DataProfileService.GetProfile(player)
+	local meta = DataProfileService.GetMeta(player)
+	if not prof or not meta then return end
+	if meta.NewbieEndTime > 0 then
+		local rem = meta.NewbieEndTime - workspace:GetServerTimeNow()
+		if rem ~= rem or math.abs(rem) == math.huge then
+			rem = 0
+		end
+		prof.NewbieShieldRemaining = math.clamp(rem, 0, GameConfig.NewbieShieldSeconds)
+	elseif prof.FirstDeRustDone then
+		prof.NewbieShieldRemaining = 0
+	elseif prof.NewbieShieldRemaining == nil then
+		prof.NewbieShieldRemaining = 0
+	end
+end
+
 function BaseService.AssignBase(player: Player): number
 	if userToBase[player.UserId] then
 		return userToBase[player.UserId]
@@ -456,7 +492,11 @@ function BaseService.AssignBase(player: Player): number
 			break
 		end
 	end
-	if chosen == 0 then return 0 end
+	if chosen == 0 then
+		warn(string.format("[BaseService] No available base plots for %s (%d)", player.Name, player.UserId))
+		DataProfileService.Notify(player, "All harbor bases are currently occupied!", "Warning", 4.0)
+		return 0
+	end
 
 	baseOwners[chosen] = player.UserId
 	userToBase[player.UserId] = chosen
@@ -468,12 +508,29 @@ function BaseService.AssignBase(player: Player): number
 
 	local prof = DataProfileService.GetProfile(player)
 	local newbieActivated = false
-	if meta and prof and not prof.FirstDeRustDone then
-		local now = workspace:GetServerTimeNow()
-		local dur = GameConfig.NewbieShieldSeconds
-		meta.NewbieEndTime = now + dur
-		meta.ShieldManualOff = false
-		newbieActivated = true
+	local newbieDur = 0
+	if meta and prof then
+		local rem = prof.NewbieShieldRemaining
+		if rem == nil then
+			rem = (not prof.FirstDeRustDone) and GameConfig.NewbieShieldSeconds or 0
+		end
+		if typeof(rem) ~= "number" or rem ~= rem or math.abs(rem) == math.huge then
+			rem = 0
+		end
+		if prof.FirstDeRustDone then
+			rem = 0
+		end
+		rem = math.clamp(rem, 0, GameConfig.NewbieShieldSeconds)
+		prof.NewbieShieldRemaining = rem
+		if rem > 0 then
+			local now = workspace:GetServerTimeNow()
+			meta.NewbieEndTime = now + rem
+			meta.ShieldManualOff = false
+			newbieActivated = true
+			newbieDur = rem
+		else
+			meta.NewbieEndTime = 0
+		end
 	end
 
 	BaseService.RefreshBaseVisuals(player)
@@ -492,10 +549,10 @@ function BaseService.AssignBase(player: Player): number
 			end
 			local _, shieldLbl = BaseService.GetHeaderLabels(base)
 			if shieldLbl then
-				shieldLbl.Text = "NEWBIE: " .. FormatUtil.Time(GameConfig.NewbieShieldSeconds)
+				shieldLbl.Text = "NEWBIE: " .. FormatUtil.Time(newbieDur)
 				shieldLbl.TextColor3 = Color3.fromRGB(70, 225, 255)
 			end
-			DataProfileService.Notify(player, "NEWBIE SHIELD ACTIVE (3:00)! Your base is protected while you start out!", "Success", 4.5)
+			DataProfileService.Notify(player, string.format("NEWBIE SHIELD ACTIVE (%s)! Your base is protected while you start out!", FormatUtil.Time(newbieDur)), "Success", 4.5)
 		else
 			base:SetAttribute("NewbieEndTime", 0)
 			base:SetAttribute("ShieldProtected", false)
@@ -506,6 +563,7 @@ function BaseService.AssignBase(player: Player): number
 end
 
 function BaseService.ReleaseBase(player: Player)
+	persistNewbieShieldRemaining(player)
 	if charDescConns[player.UserId] then
 		charDescConns[player.UserId]:Disconnect()
 		charDescConns[player.UserId] = nil
@@ -517,6 +575,9 @@ function BaseService.ReleaseBase(player: Player)
 	alertUntilByBase[idx] = 0
 
 	local base = baseModels[idx]
+	if baseReleasedHandler then
+		baseReleasedHandler(idx)
+	end
 	if not base then return end
 	base:SetAttribute("OwnerUserId", 0)
 	base:SetAttribute("OwnerName", "")
@@ -548,16 +609,58 @@ function BaseService.ReleaseBase(player: Player)
 	end
 	if sl then sl.Text = "OPEN" end
 
-	-- Clear displayed relic models
+	-- Reset 2F & 3F Rebirth expansion gates
+	local f2 = base:FindFirstChild("Floor2Expansion")
+	local f2Gate = (f2 and f2:FindFirstChild("Floor2LockGate") or findPart(base, "Floor2LockGate")) :: BasePart?
+	if f2Gate then
+		f2Gate.CanCollide = true
+		f2Gate.Transparency = 0.45
+	end
+	local f3 = base:FindFirstChild("Floor3Expansion")
+	local f3Gate = (f3 and f3:FindFirstChild("Floor3LockGate") or findPart(base, "Floor3LockGate")) :: BasePart?
+	if f3Gate then
+		f3Gate.CanCollide = true
+		f3Gate.Transparency = 0.45
+	end
+
+	-- Clear displayed relic models & reset pedestal visuals/prompts
 	local peds = base:FindFirstChild("Pedestals") or base:FindFirstChild("Pedestals", true)
 	if peds then
 		for _, ped in peds:GetChildren() do
 			local disp = ped:FindFirstChild("DisplayedRelic")
 			if disp then disp:Destroy() end
-			local tl, rl, bl = BaseService.GetPedestalLabels(ped)
-			local slot = ped:GetAttribute("SlotIndex") or 1
-			if tl then tl.Text = "SLOT #" .. tostring(slot) .. " (EMPTY)" end
-			if rl then rl.Text = "Place Relic Here" end
+			local slot = tonumber(ped:GetAttribute("SlotIndex")) or tonumber(string.match(ped.Name, "^Pedestal_(%d+)$")) or 1
+			local isUnlocked = slot <= 4
+			ped:SetAttribute("Unlocked", isUnlocked)
+			local trim = ped:FindFirstChild("PlinthTrim") :: BasePart?
+			if trim then
+				trim.Color = isUnlocked and Color3.fromRGB(0, 240, 255) or Color3.fromRGB(70, 75, 95)
+			end
+			local plinth = ped:FindFirstChild("Plinth") :: BasePart?
+			local prompt = plinth and plinth:FindFirstChild("PedestalPrompt") :: ProximityPrompt?
+			if prompt then
+				prompt.ActionText = "Place Relic"
+				prompt.ObjectText = "Pedestal #" .. tostring(slot)
+			end
+			local tl, rl, bl, st = BaseService.GetPedestalLabels(ped)
+			if st then
+				st.Color = isUnlocked and Color3.fromRGB(0, 240, 255) or Color3.fromRGB(70, 75, 95)
+			end
+			if tl then
+				tl.Text = isUnlocked and ("SLOT #" .. tostring(slot) .. " (EMPTY)") or ("SLOT #" .. tostring(slot) .. " (LOCKED)")
+				tl.TextColor3 = isUnlocked and Color3.fromRGB(235, 244, 255) or Color3.fromRGB(150, 160, 185)
+			end
+			if rl then
+				if isUnlocked then
+					rl.Text = "Place Relic Here"
+				elseif slot > 16 then
+					rl.Text = "Requires Rebirth 2 + Expand"
+				elseif slot > 8 then
+					rl.Text = "Requires Rebirth 1 + Expand"
+				else
+					rl.Text = "Buy Expand Pedestals"
+				end
+			end
 			if bl then bl.Text = "$0" end
 		end
 	end
@@ -606,6 +709,10 @@ function BaseService.Start()
 				defaultHeaderStrokeColors[idx] = hStroke.Color
 			end
 		end
+	end
+
+	if DataProfileService.RegisterPreShutdownHook then
+		DataProfileService.RegisterPreShutdownHook(persistNewbieShieldRemaining)
 	end
 
 	MovementAuthorityService.SetSafeRescueProvider(function(player: Player): Vector3?

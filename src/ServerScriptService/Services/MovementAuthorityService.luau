@@ -1,5 +1,5 @@
 --!strict
--- Server-Authoritative Movement, Speed Validation, Shield Collision Integrity & Jump/Updraft Pads
+-- Server-Authoritative Movement, Speed/Fly/Noclip Validation & Jump/Updraft Pads
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -13,6 +13,13 @@ local DataProfileService = require(script.Parent.DataProfileService)
 local MovementAuthorityService = {}
 
 local lastValidPos: {[number]: Vector3} = {}
+local lastCharByUser: {[number]: Model} = {}
+local moveBudget: {[number]: number} = {}
+local vertBudget: {[number]: number} = {}
+local airborneClimbTime: {[number]: number} = {}
+local lastAttrSpeed: {[number]: number} = {}
+local lastAttrFuel: {[number]: number} = {}
+local lastAttrMaxFuel: {[number]: number} = {}
 local carryPenaltyProvider: ((Player) -> number)? = nil
 local stolenCarryProvider: ((Player) -> boolean)? = nil
 local jetpackFuel: {[number]: number} = {}
@@ -23,6 +30,16 @@ local overdriveCooldownUntil: {[number]: number} = {}
 local stolenBlockNoticeAt: {[number]: number} = {}
 local protoSpeedOverride: {[number]: number} = {}
 local safeRescueProvider: ((Player) -> Vector3?)? = nil
+local wiredInstances: {[Instance]: boolean} = setmetatable({}, {__mode = "k"}) :: any
+local shieldWalls: {BasePart} = {}
+local shieldRayParams = RaycastParams.new()
+shieldRayParams.FilterType = Enum.RaycastFilterType.Include
+local started = false
+
+local MAX_HORIZ_BURST = 24.0
+local MAX_VERT_BURST = 16.0
+local MAX_GRACE_SPEED = 165.0
+local MAX_AIR_CLIMB_SEC = 1.25
 
 local function notifyStolenMovementLock(player: Player, msg: string)
 	local now = workspace:GetServerTimeNow()
@@ -102,22 +119,68 @@ function MovementAuthorityService.ComputeAuthorizedSpeed(player: Player): number
 	return math.clamp(speed, 6, 130)
 end
 
-function MovementAuthorityService.ApplyAuthorizedStats(player: Player)
+function MovementAuthorityService.ApplyAuthorizedStats(player: Player, skipFuelAttr: boolean?)
 	local char = player.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
 	if not hum or not root then return end
 
+	local uid = player.UserId
 	local authorizedSpeed = MovementAuthorityService.ComputeAuthorizedSpeed(player)
 	if math.abs(hum.WalkSpeed - authorizedSpeed) > 0.2 then
 		hum.WalkSpeed = authorizedSpeed
 	end
-	root:SetAttribute("AuthorizedWalkSpeed", authorizedSpeed)
-	root:SetAttribute("JetpackFuel", jetpackFuel[player.UserId] or 0)
+	if math.abs((lastAttrSpeed[uid] or -1) - authorizedSpeed) > 0.1 then
+		lastAttrSpeed[uid] = authorizedSpeed
+		root:SetAttribute("AuthorizedWalkSpeed", authorizedSpeed)
+	end
+	if not skipFuelAttr then
+		local fuel = jetpackFuel[uid] or 0
+		if math.abs((lastAttrFuel[uid] or -1) - fuel) > 0.05 then
+			lastAttrFuel[uid] = fuel
+			root:SetAttribute("JetpackFuel", fuel)
+		end
+	end
 end
 
 function MovementAuthorityService.AllowTeleport(player: Player, targetPos: Vector3)
-	lastValidPos[player.UserId] = targetPos
+	local uid = player.UserId
+	lastValidPos[uid] = targetPos
+	moveBudget[uid] = MAX_HORIZ_BURST
+	vertBudget[uid] = MAX_VERT_BURST
+	airborneClimbTime[uid] = 0
+end
+
+function MovementAuthorityService.ResetCharacterTracking(player: Player)
+	local uid = player.UserId
+	lastValidPos[uid] = nil
+	lastCharByUser[uid] = nil
+	moveBudget[uid] = MAX_HORIZ_BURST
+	vertBudget[uid] = MAX_VERT_BURST
+	airborneClimbTime[uid] = 0
+	lastLaunchPadAt[uid] = nil
+	launchGraceUntil[uid] = nil
+	lastAttrSpeed[uid] = nil
+	lastAttrFuel[uid] = nil
+	lastAttrMaxFuel[uid] = nil
+	local meta = DataProfileService.GetMeta(player)
+	if meta then
+		meta.IsJetpacking = false
+	end
+end
+
+function MovementAuthorityService.ResetForRebirth(player: Player)
+	local uid = player.UserId
+	overdriveUntil[uid] = nil
+	overdriveCooldownUntil[uid] = nil
+	jetpackFuel[uid] = 0
+	lastAttrFuel[uid] = nil
+	lastAttrMaxFuel[uid] = nil
+	local meta = DataProfileService.GetMeta(player)
+	if meta then
+		meta.IsJetpacking = false
+	end
+	MovementAuthorityService.ApplyAuthorizedStats(player)
 end
 
 function MovementAuthorityService.GrantLaunchGrace(player: Player, durationSec: number?)
@@ -131,15 +194,27 @@ function MovementAuthorityService.GrantOverdrive(player: Player, durationSec: nu
 	MovementAuthorityService.ApplyAuthorizedStats(player)
 end
 
-local function wireOverdriveGates()
-	local world = workspace:FindFirstChild("World")
-	local z6 = world and world:FindFirstChild("Zone6_SingularityVault")
+local function refreshShieldWallCache(world: Instance)
+	table.clear(shieldWalls)
+	for _, desc in world:GetDescendants() do
+		if desc:IsA("BasePart") and (desc.Name == "ShieldWall" or desc.Name == "LaserShieldWall") then
+			table.insert(shieldWalls, desc)
+		end
+	end
+	shieldRayParams.FilterDescendantsInstances = shieldWalls
+end
+
+local function wireOverdriveGates(world: Instance)
+	local z6 = world:FindFirstChild("Zone6_SingularityVault")
 	local layout = z6 and z6:FindFirstChild("Layout")
 	local trigger = layout and layout:FindFirstChild("OverdriveGateTrigger", true)
 	local prompt = trigger and trigger:FindFirstChild("OverdriveGatePrompt") :: ProximityPrompt?
-	if not prompt or not trigger:IsA("BasePart") then return end
+	if not prompt or not trigger or not trigger:IsA("BasePart") or wiredInstances[prompt] then return end
+	wiredInstances[prompt] = true
 
 	prompt.Triggered:Connect(function(player: Player)
+		local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+		if not hum or hum.Health <= 0 then return end
 		if stolenCarryProvider and stolenCarryProvider(player) then
 			notifyStolenMovementLock(player, "MOVEMENT BOOST LOCKED while carrying stolen loot!")
 			return
@@ -157,47 +232,66 @@ local function wireOverdriveGates()
 	end)
 end
 
-local function wireJumpPads()
-	local world = workspace:FindFirstChild("World")
-	if not world then return end
+local function wireSinglePad(pad: Instance)
+	if not pad:IsA("BasePart") or wiredInstances[pad] then return end
+	local launchVel = pad:GetAttribute("LaunchVelocity")
+	if typeof(launchVel) ~= "Vector3" then return end
+	wiredInstances[pad] = true
 
+	pad.Touched:Connect(function(hit)
+		local char = hit.Parent
+		local player = char and Players:GetPlayerFromCharacter(char)
+		if not player then return end
+		local hum = char:FindFirstChildOfClass("Humanoid")
+		if not hum or hum.Health <= 0 then return end
+		local meta = DataProfileService.GetMeta(player)
+		local now = workspace:GetServerTimeNow()
+		if meta and now < meta.StunnedUntil then return end
+		if stolenCarryProvider and stolenCarryProvider(player) then
+			notifyStolenMovementLock(player, "MOVEMENT BOOST LOCKED while carrying stolen loot!")
+			return
+		end
+		if (now - (lastLaunchPadAt[player.UserId] or 0)) < 0.7 then return end
+		local root = char:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if not root then return end
+		lastLaunchPadAt[player.UserId] = now
+		root.AssemblyLinearVelocity = launchVel
+		MovementAuthorityService.GrantLaunchGrace(player, 1.5)
+		DataProfileService.FireVFX(player, "JumpPadBoost", pad.Position)
+	end)
+end
+
+local function wireJumpPads(world: Instance)
 	for _, zoneFolder in world:GetChildren() do
 		local layout = zoneFolder:FindFirstChild("Layout")
 		local pads = layout and layout:FindFirstChild("JumpBoostPads")
-		if not pads then continue end
-
-		for _, pad in pads:GetChildren() do
-			if pad:IsA("BasePart") then
-				local launchVel = pad:GetAttribute("LaunchVelocity")
-				if typeof(launchVel) == "Vector3" then
-					pad.Touched:Connect(function(hit)
-						local char = hit.Parent
-						local player = char and Players:GetPlayerFromCharacter(char)
-						if not player then return end
-						if stolenCarryProvider and stolenCarryProvider(player) then
-							notifyStolenMovementLock(player, "MOVEMENT BOOST LOCKED while carrying stolen loot!")
-							return
-						end
-						local now = workspace:GetServerTimeNow()
-						if (now - (lastLaunchPadAt[player.UserId] or 0)) < 0.7 then return end
-						lastLaunchPadAt[player.UserId] = now
-							local root = char:FindFirstChild("HumanoidRootPart") :: BasePart?
-							if root then
-								root.AssemblyLinearVelocity = launchVel
-								MovementAuthorityService.GrantLaunchGrace(player, 1.5)
-								DataProfileService.FireVFX(player, "JumpPadBoost", pad.Position)
-							end
-					end)
-				end
+		if pads then
+			for _, pad in pads:GetChildren() do
+				wireSinglePad(pad)
 			end
 		end
 	end
 end
 
+local function bindWorld(world: Instance)
+	wireJumpPads(world)
+	wireOverdriveGates(world)
+	refreshShieldWallCache(world)
+	world.ChildAdded:Connect(function()
+		task.defer(function()
+			wireJumpPads(world)
+			wireOverdriveGates(world)
+			refreshShieldWallCache(world)
+		end)
+	end)
+end
+
 function MovementAuthorityService.SetSprint(player: Player, isSprinting: boolean)
 	local meta = DataProfileService.GetMeta(player)
 	if not meta then return end
-	meta.IsSprinting = isSprinting
+	local flag = isSprinting == true
+	if meta.IsSprinting == flag then return end
+	meta.IsSprinting = flag
 	MovementAuthorityService.ApplyAuthorizedStats(player)
 end
 
@@ -211,37 +305,105 @@ function MovementAuthorityService.SetJetpack(player: Player, isJetpacking: boole
 	end
 	local prof = DataProfileService.GetProfile(player)
 	local jpLv = prof and (prof.Upgrades.Jetpack or 0) or 0
-	meta.IsJetpacking = isJetpacking and (jpLv >= 1)
+	local nextState = (isJetpacking == true) and (jpLv >= 1)
+	if meta.IsJetpacking == nextState then return end
+	meta.IsJetpacking = nextState
+end
+
+local function crossesLockedEnemyShield(player: Player, prevPos: Vector3, curPos: Vector3): boolean
+	if #shieldWalls == 0 then return false end
+	local delta = curPos - prevPos
+	if delta.Magnitude < 0.2 then return false end
+	local hit = workspace:Raycast(prevPos, delta, shieldRayParams)
+	if not hit or not hit.Instance or not hit.Instance:IsA("BasePart") then
+		return false
+	end
+	local wall = hit.Instance :: BasePart
+	if not wall.CanCollide then return false end
+	-- Walk up to the base model holding OwnerUserId / ShieldProtected
+	local cur: Instance? = wall.Parent
+	while cur and cur ~= workspace do
+		local ownerAttr = cur:GetAttribute("OwnerUserId")
+		if ownerAttr ~= nil then
+			local ownerId = tonumber(ownerAttr) or 0
+			local protected = cur:GetAttribute("ShieldProtected") == true
+			if protected and ownerId ~= 0 and ownerId ~= player.UserId then
+				return true
+			end
+			return false
+		end
+		cur = cur.Parent
+	end
+	return false
 end
 
 function MovementAuthorityService.Start()
-	wireJumpPads()
-	wireOverdriveGates()
+	if started then return end
+	started = true
+
+	local world = workspace:FindFirstChild("World")
+	if world then
+		bindWorld(world)
+	else
+		task.spawn(function()
+			local w = workspace:WaitForChild("World", 20)
+			if w then
+				bindWorld(w)
+			end
+		end)
+	end
 
 	Players.PlayerRemoving:Connect(function(player)
-		lastValidPos[player.UserId] = nil
-		jetpackFuel[player.UserId] = nil
-		lastLaunchPadAt[player.UserId] = nil
-		launchGraceUntil[player.UserId] = nil
-		overdriveUntil[player.UserId] = nil
-		overdriveCooldownUntil[player.UserId] = nil
-		stolenBlockNoticeAt[player.UserId] = nil
-		protoSpeedOverride[player.UserId] = nil
+		local uid = player.UserId
+		lastValidPos[uid] = nil
+		lastCharByUser[uid] = nil
+		moveBudget[uid] = nil
+		vertBudget[uid] = nil
+		airborneClimbTime[uid] = nil
+		lastAttrSpeed[uid] = nil
+		lastAttrFuel[uid] = nil
+		lastAttrMaxFuel[uid] = nil
+		jetpackFuel[uid] = nil
+		lastLaunchPadAt[uid] = nil
+		launchGraceUntil[uid] = nil
+		overdriveUntil[uid] = nil
+		overdriveCooldownUntil[uid] = nil
+		stolenBlockNoticeAt[uid] = nil
+		protoSpeedOverride[uid] = nil
 	end)
 
-	-- Server-Authoritative Heartbeat enforcement (speed cap, jetpack lift, anti-teleport, shield intrusion check)
+	-- Server-Authoritative Heartbeat enforcement (speed budget, jetpack lift, vertical/noclip checks, relative void rescue)
 	RunService.Heartbeat:Connect(function(dt: number)
 		local now = workspace:GetServerTimeNow()
+		local effDt = math.clamp(dt, 0.005, 0.25)
+		local safeHarborZ = GameConfig.SafeHarborZ or -180
+		local minZ = GameConfig.WorldMinZ or -4020
+
 		for _, player in Players:GetPlayers() do
+			local uid = player.UserId
 			local char = player.Character
 			local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
 			local hum = char and char:FindFirstChildOfClass("Humanoid")
 			local prof = DataProfileService.GetProfile(player)
 			local meta = DataProfileService.GetMeta(player)
-			if not root or not hum or not prof or not meta then continue end
+			if not char or not root or not hum or not prof or not meta or hum.Health <= 0 then
+				continue
+			end
 
-			-- 1. Enforce authoritative WalkSpeed
-			MovementAuthorityService.ApplyAuthorizedStats(player)
+			-- Detect character swap/respawn automatically so stale lastValidPos never snaps players back across the map
+			if lastCharByUser[uid] ~= char then
+				lastCharByUser[uid] = char
+				lastValidPos[uid] = root.Position
+				moveBudget[uid] = MAX_HORIZ_BURST
+				vertBudget[uid] = MAX_VERT_BURST
+				airborneClimbTime[uid] = 0
+				lastAttrSpeed[uid] = nil
+				lastAttrFuel[uid] = nil
+				lastAttrMaxFuel[uid] = nil
+			end
+
+			-- 1. Enforce authoritative WalkSpeed (skip redundant fuel attr write here)
+			MovementAuthorityService.ApplyAuthorizedStats(player, true)
 
 			-- 2. Authoritative Jetpack thrust & fuel regen (blocked while carrying stolen loot)
 			local carryingStolen = stolenCarryProvider ~= nil and stolenCarryProvider(player)
@@ -250,48 +412,98 @@ function MovementAuthorityService.Start()
 			end
 			local jpLv = prof.Upgrades.Jetpack or 0
 			local maxFuel = jpLv * 1.4
-			local fuel = jetpackFuel[player.UserId]
+			local fuel = jetpackFuel[uid]
 			if fuel == nil then fuel = maxFuel end
+			local thrusting = false
 			if not carryingStolen and meta.IsJetpacking and jpLv >= 1 and fuel > 0 and now >= meta.StunnedUntil then
-				fuel = math.max(0, fuel - dt)
+				thrusting = true
+				fuel = math.max(0, fuel - effDt)
 				local curVel = root.AssemblyLinearVelocity
 				if curVel.Y < 26 then
-					root.AssemblyLinearVelocity = Vector3.new(curVel.X, math.min(28, curVel.Y + 95 * dt), curVel.Z)
+					root.AssemblyLinearVelocity = Vector3.new(curVel.X, math.min(28, curVel.Y + 95 * effDt), curVel.Z)
 				end
 			else
-				fuel = math.min(maxFuel, fuel + dt * 0.75)
+				fuel = math.min(maxFuel, fuel + effDt * 0.75)
 			end
-			jetpackFuel[player.UserId] = fuel
-			root:SetAttribute("JetpackFuel", fuel)
-			root:SetAttribute("JetpackMaxFuel", maxFuel)
+			jetpackFuel[uid] = fuel
+			if math.abs((lastAttrFuel[uid] or -1) - fuel) > 0.05 then
+				lastAttrFuel[uid] = fuel
+				root:SetAttribute("JetpackFuel", fuel)
+			end
+			if math.abs((lastAttrMaxFuel[uid] or -1) - maxFuel) > 0.05 then
+				lastAttrMaxFuel[uid] = maxFuel
+				root:SetAttribute("JetpackMaxFuel", maxFuel)
+			end
 
-			-- 3. Anti-speedhack / anti-teleport sanity check (generous tolerance for jump pads & grapple)
-			local prev = lastValidPos[player.UserId]
+			-- 3. Sliding-window speed budget + vertical anti-fly + locked-shield noclip check
+			local prev = lastValidPos[uid]
 			local cur = root.Position
 			if prev then
+				local inGrace = (now - (lastLaunchPadAt[uid] or 0)) <= 1.5 or now < (launchGraceUntil[uid] or 0)
+				local authSpeed = lastAttrSpeed[uid] or MovementAuthorityService.ComputeAuthorizedSpeed(player)
 				local horizDist = Vector3.new(cur.X - prev.X, 0, cur.Z - prev.Z).Magnitude
-				local maxAllowed = math.max(95, (hum.WalkSpeed + 35)) * math.max(dt, 0.05) + 18
-				if horizDist > maxAllowed and (now - (lastLaunchPadAt[player.UserId] or 0)) > 1.5 and now >= (launchGraceUntil[player.UserId] or 0) then
-					root.CFrame = CFrame.new(prev)
+				local dy = cur.Y - prev.Y
+
+				local maxAllowedRate = inGrace and math.max(authSpeed * 1.5, MAX_GRACE_SPEED) or math.max(authSpeed * 1.35, 24.0)
+				local maxBurst = inGrace and 42.0 or MAX_HORIZ_BURST
+				local hBudget = math.min(maxBurst, (moveBudget[uid] or maxBurst) + maxAllowedRate * effDt)
+				local rolledBack = false
+
+				if horizDist > hBudget then
+					rolledBack = true
+				else
+					moveBudget[uid] = hBudget - horizDist
+				end
+
+				-- Vertical climb / fly envelope check (ignore climbing ladders, swimming, jetpack thrust, or launch grace)
+				if not rolledBack then
+					local state = hum:GetState()
+					local grounded = hum.FloorMaterial ~= Enum.Material.Air
+					local exemptVert = grounded or inGrace or thrusting or state == Enum.HumanoidStateType.Climbing or state == Enum.HumanoidStateType.Swimming
+					if exemptVert then
+						airborneClimbTime[uid] = 0
+						vertBudget[uid] = MAX_VERT_BURST
+					else
+						local vBudget = math.min(MAX_VERT_BURST, (vertBudget[uid] or MAX_VERT_BURST) + 65.0 * effDt)
+						if dy > 0 then
+							airborneClimbTime[uid] = (airborneClimbTime[uid] or 0) + effDt
+							if dy > vBudget or (airborneClimbTime[uid] or 0) > MAX_AIR_CLIMB_SEC then
+								rolledBack = true
+							else
+								vertBudget[uid] = vBudget - dy
+							end
+						else
+							vertBudget[uid] = vBudget
+						end
+					end
+				end
+
+				-- Noclip check against locked enemy base shields
+				if not rolledBack and crossesLockedEnemyShield(player, prev, cur) then
+					rolledBack = true
+				end
+
+				if rolledBack then
+					root.CFrame = CFrame.new(prev) * root.CFrame.Rotation
+					root.AssemblyLinearVelocity = Vector3.zero
 					cur = prev
 				end
 			end
 
-			-- 4. Keep players safely out of void (Y < -45) and enforce corridor Z >= WorldMinZ (-1600)
-			-- Safe Sector (Z >= -180) stays within Z >= 0 and supports future +Z 10-base 180-degree harbor expansion.
-			local minZ = GameConfig.WorldMinZ or -1600
-			if cur.Y < -45 then
+			-- 4. Keep players safely out of relative void (FloorY - 45) and enforce corridor Z >= WorldMinZ (-4020)
+			local floorY = TsunamiConfig.GetFloorYAtZ(cur.Z)
+			if cur.Y < (floorY - 45) then
 				local safePos: Vector3
-				if cur.Z < -180 then
-					local clampedZ = math.clamp(cur.Z, minZ, -180)
-					safePos = Vector3.new(math.clamp(cur.X, -100, 100), TsunamiConfig.GetFloorYAtZ(clampedZ) + 4, clampedZ)
+				if cur.Z < safeHarborZ then
+					local clampedZ = math.clamp(cur.Z, minZ, safeHarborZ)
+					safePos = Vector3.new(math.clamp(cur.X, -85, 85), TsunamiConfig.GetFloorYAtZ(clampedZ) + 4, clampedZ)
 				else
 					local rescuePos = safeRescueProvider and safeRescueProvider(player) or nil
 					if rescuePos then
 						safePos = rescuePos
 					else
-						local world = workspace:FindFirstChild("World")
-						local safeAve = world and world:FindFirstChild("SafeAvenue")
+						local w = workspace:FindFirstChild("World")
+						local safeAve = w and w:FindFirstChild("SafeAvenue")
 						local fallback = safeAve and safeAve:FindFirstChild("FallbackSpawn") :: BasePart?
 						if fallback then
 							safePos = fallback.Position + Vector3.new(0, 4, 0)
@@ -300,17 +512,21 @@ function MovementAuthorityService.Start()
 						end
 					end
 				end
-				root.CFrame = CFrame.new(safePos)
+				root.CFrame = CFrame.new(safePos) * root.CFrame.Rotation
 				root.AssemblyLinearVelocity = Vector3.zero
 				cur = safePos
+				moveBudget[uid] = MAX_HORIZ_BURST
+				vertBudget[uid] = MAX_VERT_BURST
+				airborneClimbTime[uid] = 0
 			elseif cur.Z < minZ then
-				local safePos = Vector3.new(math.clamp(cur.X, -100, 100), TsunamiConfig.GetFloorYAtZ(minZ) + 4, minZ)
-				root.CFrame = CFrame.new(safePos)
+				local safePos = Vector3.new(math.clamp(cur.X, -85, 85), TsunamiConfig.GetFloorYAtZ(minZ) + 4, minZ)
+				root.CFrame = CFrame.new(safePos) * root.CFrame.Rotation
 				root.AssemblyLinearVelocity = Vector3.zero
 				cur = safePos
+				moveBudget[uid] = MAX_HORIZ_BURST
 			end
 
-			lastValidPos[player.UserId] = cur
+			lastValidPos[uid] = cur
 		end
 	end)
 end

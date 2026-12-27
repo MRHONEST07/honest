@@ -20,6 +20,7 @@ export type RelicItem = {
 	RelicId: string,
 	Mutations: {string},
 	Locked: boolean?,
+	InsurancePaid: boolean?,
 }
 
 export type PedestalData = {
@@ -51,12 +52,13 @@ export type PlayerProfile = {
 	ClaimedWheelMilestones: {[string]: boolean},
 	FreeSpins: number,
 	RecentPurchaseIds: {string},
-	Receipts: {[string]: boolean}?,
-	ReceiptOrder: {string}?,
+	NewbieShieldRemaining: number?,
+	PendingSmugglerCredits: number?,
 	ActiveJobId: string?,
 	SessionHeartbeat: number?,
 	SessionLock: string?,
 	SessionTimestamp: number?,
+	SessionToken: string?,
 }
 
 local DataProfileService = {}
@@ -68,7 +70,12 @@ local ACTIVE_JOB_ID = if game.JobId ~= "" then game.JobId else ("Studio_" .. SES
 local MAX_LOAD_RETRIES = 4
 local SESSION_LOCK_STALE_SECONDS = 120
 local SESSION_HEARTBEAT_INTERVAL = 45
-local MAX_RECENT_PURCHASE_IDS = 50
+local LB_REFRESH_INTERVAL = 60
+local LB_WRITE_MIN_INTERVAL = 120
+local MAX_RECENT_PURCHASE_IDS = 150
+local MAX_NAME_CACHE = 250
+local NAME_CACHE_TTL = 600
+local INITIAL_STATE_COOLDOWN = 1.0
 
 local profileStore: GlobalDataStore? = nil
 local topCoinsStore: OrderedDataStore? = nil
@@ -81,8 +88,16 @@ if game.PlaceId > 0 then
 end
 
 local profiles: {[number]: PlayerProfile} = {}
-local nameCache: {[number]: string} = {}
+local nameCache: {[number]: {Name: string, CachedAt: number}} = {}
+local nameCacheCount = 0
 local activeSaves = 0
+local saveInFlight: {[number]: boolean} = {}
+local lastLeaderboardWriteAt: {[number]: number} = {}
+local lastInitialStateAt: {[number]: number} = {}
+local friendPairCache: {[string]: boolean} = {}
+local preShutdownHooks: {(Player) -> ()} = {}
+local started = false
+local cachedLbLines: {string}? = nil
 local runtimeMeta: {[number]: {
 	BaseIndex: number,
 	FriendCount: number,
@@ -94,6 +109,7 @@ local runtimeMeta: {[number]: {
 	ShieldToggleCooldownUntil: number,
 	Unsaved: boolean,
 	Unloading: boolean,
+	SessionToken: string,
 	PolicyRestrictedRandom: boolean,
 	IncomePerSec: number,
 	LoadedAt: number,
@@ -104,6 +120,30 @@ local runtimeMeta: {[number]: {
 	SlowedUntil: number,
 	CloakedUntil: number,
 }} = {}
+
+local function sanitizeNumber(v: any, defaultVal: number, minVal: number?, maxVal: number?, isInt: boolean?): number
+	if not FormatUtil.IsFiniteNumber(v) then
+		return defaultVal
+	end
+	local n = v :: number
+	if isInt then
+		n = math.floor(n)
+	end
+	if minVal ~= nil and n < minVal then
+		n = minVal
+	end
+	if maxVal ~= nil and n > maxVal then
+		n = maxVal
+	end
+	return n
+end
+
+local function makeFriendPairKey(a: number, b: number): string
+	if a < b then
+		return tostring(a) .. ":" .. tostring(b)
+	end
+	return tostring(b) .. ":" .. tostring(a)
+end
 
 local function deepClone(v: any): any
 	if typeof(v) ~= "table" then
@@ -148,12 +188,13 @@ local function createDefaultProfile(): PlayerProfile
 		ClaimedWheelMilestones = {},
 		FreeSpins = 1,
 		RecentPurchaseIds = {},
-		Receipts = {},
-		ReceiptOrder = {},
+		NewbieShieldRemaining = GameConfig.NewbieShieldSeconds,
+		PendingSmugglerCredits = 0,
 		ActiveJobId = ACTIVE_JOB_ID,
 		SessionHeartbeat = os.time(),
 		SessionLock = ACTIVE_JOB_ID,
 		SessionTimestamp = os.time(),
+		SessionToken = nil,
 	}
 end
 
@@ -162,8 +203,8 @@ local function reconcileProfile(raw: any): PlayerProfile
 	if typeof(raw) ~= "table" then
 		return def
 	end
-	if typeof(raw.Scrap) == "number" and raw.Scrap > 0 then
-		raw.Coins = (tonumber(raw.Coins) or 0) + math.floor(raw.Scrap * 4)
+	if FormatUtil.IsFiniteNumber(raw.Scrap) and raw.Scrap > 0 and raw.Scrap < 1e12 then
+		raw.Coins = sanitizeNumber(raw.Coins, 0, 0) + math.floor(raw.Scrap * 4)
 	end
 	raw.Scrap = nil
 	raw.FusionPity = nil
@@ -172,20 +213,61 @@ local function reconcileProfile(raw: any): PlayerProfile
 			raw[k] = v
 		end
 	end
+	raw.Coins = sanitizeNumber(raw.Coins, 0, 0)
+	raw.TotalEarned = sanitizeNumber(raw.TotalEarned, 0, 0)
+	raw.RebirthLevel = sanitizeNumber(raw.RebirthLevel, 0, 0, #GameConfig.RebirthTiers, true)
+	raw.SpeedTrainXP = sanitizeNumber(raw.SpeedTrainXP, 0, 0, 1e9, true)
+	raw.OnboardingStep = sanitizeNumber(raw.OnboardingStep, 1, 1, 100, true)
+	raw.LuckBoostUntil = sanitizeNumber(raw.LuckBoostUntil, 0, 0)
+	raw.DailyStreak = sanitizeNumber(raw.DailyStreak, 0, 0, 7, true)
+	raw.LastDailyClaim = sanitizeNumber(raw.LastDailyClaim, 0, 0, nil, true)
+	raw.SessionPlaySeconds = sanitizeNumber(raw.SessionPlaySeconds, 0, 0, nil, true)
+	raw.FreeSpins = sanitizeNumber(raw.FreeSpins, 1, 0, 10000, true)
+	raw.PendingSmugglerCredits = sanitizeNumber(raw.PendingSmugglerCredits, 0, 0, 1000, true)
+	if raw.NewbieShieldRemaining ~= nil then
+		raw.NewbieShieldRemaining = sanitizeNumber(raw.NewbieShieldRemaining, 0, 0, GameConfig.NewbieShieldSeconds)
+	elseif raw.FirstDeRustDone == true then
+		raw.NewbieShieldRemaining = 0
+	else
+		raw.NewbieShieldRemaining = GameConfig.NewbieShieldSeconds
+	end
 	if typeof(raw.Upgrades) ~= "table" then raw.Upgrades = def.Upgrades end
-	if typeof(raw.Upgrades.DualCarry) == "number" and raw.Upgrades.DualCarry > 0 then
-		raw.Upgrades.CarryCapacity = math.max(tonumber(raw.Upgrades.CarryCapacity) or 0, math.min(3, math.floor(raw.Upgrades.DualCarry)))
+	if FormatUtil.IsFiniteNumber(raw.Upgrades.DualCarry) and raw.Upgrades.DualCarry > 0 then
+		raw.Upgrades.CarryCapacity = math.max(sanitizeNumber(raw.Upgrades.CarryCapacity, 0, 0, 3, true), math.min(3, math.floor(raw.Upgrades.DualCarry)))
 	end
 	for _, oldId in {"DualCarry", "AutoTurret", "TripwireTrap", "HoloDecoy", "RecallBeacon"} do
 		raw.Upgrades[oldId] = nil
 	end
 	for _, id in UpgradeConfig.OrderedIds do
+		local uDef = UpgradeConfig.Upgrades[id]
+		local maxLv = (uDef and uDef.MaxLevel > 0) and uDef.MaxLevel or nil
+		local defaultLv = (id == "StunBaton") and 1 or 0
 		if raw.Upgrades[id] == nil then
-			raw.Upgrades[id] = (id == "StunBaton") and 1 or 0
+			raw.Upgrades[id] = defaultLv
+		else
+			raw.Upgrades[id] = sanitizeNumber(raw.Upgrades[id], defaultLv, 0, maxLv, true)
 		end
 	end
 	if typeof(raw.Pedestals) ~= "table" then raw.Pedestals = {} end
-	if typeof(raw.Inventory) ~= "table" then raw.Inventory = {} end
+	for _, pData in raw.Pedestals do
+		if typeof(pData) == "table" then
+			pData.StoredCash = sanitizeNumber(pData.StoredCash, 0, 0)
+		end
+	end
+	if typeof(raw.Inventory) ~= "table" then
+		raw.Inventory = {}
+	else
+		local cleanInv: {RelicItem} = {}
+		for _, item in raw.Inventory do
+			if typeof(item) == "table" and typeof(item.RelicId) == "string" and typeof(item.Uid) == "string" then
+				if typeof(item.Mutations) ~= "table" then
+					item.Mutations = {}
+				end
+				table.insert(cleanInv, item :: RelicItem)
+			end
+		end
+		raw.Inventory = cleanInv
+	end
 	if typeof(raw.Index) ~= "table" then raw.Index = {} end
 	if typeof(raw.UnlockedRelics) ~= "table" then raw.UnlockedRelics = {} end
 	if typeof(raw.CollectionMilestones) ~= "table" then raw.CollectionMilestones = {} end
@@ -196,7 +278,7 @@ local function reconcileProfile(raw: any): PlayerProfile
 	end
 	if typeof(raw.ClaimedWheelMilestones) ~= "table" then raw.ClaimedWheelMilestones = {} end
 
-	-- Backward-compatible migration to 50-entry RecentPurchaseIds ring buffer
+	-- Backward-compatible migration to MAX_RECENT_PURCHASE_IDS ring buffer (preserve newest IDs!)
 	local recentIds: {string} = {}
 	local seenIds: {[string]: boolean} = {}
 	local function pushUniqueId(idVal: any)
@@ -215,19 +297,23 @@ local function reconcileProfile(raw: any): PlayerProfile
 			pushUniqueId(idVal)
 		end
 	end
+	-- Trim ordered lists first so arbitrary-order hash entries from legacy raw.Receipts never evict newer IDs
+	while #recentIds > MAX_RECENT_PURCHASE_IDS do
+		table.remove(recentIds, 1)
+	end
 	if typeof(raw.Receipts) == "table" then
 		for idVal, recorded in raw.Receipts do
+			if #recentIds >= MAX_RECENT_PURCHASE_IDS then
+				break
+			end
 			if recorded == true then
 				pushUniqueId(idVal)
 			end
 		end
 	end
-	while #recentIds > MAX_RECENT_PURCHASE_IDS do
-		table.remove(recentIds, 1)
-	end
 	raw.RecentPurchaseIds = recentIds
-	raw.Receipts = {}
-	raw.ReceiptOrder = {}
+	raw.Receipts = nil
+	raw.ReceiptOrder = nil
 
 	-- Backward-compatible migration: legacy Index -> permanent UnlockedRelics (combo keys)
 	local speciesHasVariant: {[string]: boolean} = {}
@@ -281,17 +367,19 @@ local function reconcileProfile(raw: any): PlayerProfile
 		end
 	end
 
-	-- Rebuild legacy Index mirror from permanent UnlockedRelics & compute IndexCount
+	-- Rebuild legacy Index mirror from permanent UnlockedRelics & compute IndexCount (valid relics only)
 	local cnt = 0
 	for comboKey, unlocked in raw.UnlockedRelics do
 		if unlocked == true and typeof(comboKey) == "string" then
-			cnt += 1
 			local rId, variant = FormatUtil.ParseRelicComboKey(comboKey)
-			raw.Index[rId] = true
-			if variant ~= "Standard" then
-				for mut in string.gmatch(variant, "[^+]+") do
-					if MutationConfig.Mutations[mut] then
-						raw.Index[rId .. "_" .. mut] = true
+			if RelicConfig.ById[rId] then
+				cnt += 1
+				raw.Index[rId] = true
+				if variant ~= "Standard" then
+					for mut in string.gmatch(variant, "[^+]+") do
+						if MutationConfig.Mutations[mut] then
+							raw.Index[rId .. "_" .. mut] = true
+						end
 					end
 				end
 			end
@@ -335,9 +423,9 @@ function DataProfileService.IsUnsaved(player: Player): boolean
 	return not meta or meta.Unsaved == true
 end
 
-local function readLockOwner(oldData: any): (string?, number)
+local function readLockOwner(oldData: any): (string?, number, string?)
 	if typeof(oldData) ~= "table" then
-		return nil, 0
+		return nil, 0, nil
 	end
 	local owner: string? = nil
 	if typeof(oldData.ActiveJobId) == "string" and oldData.ActiveJobId ~= "" then
@@ -345,8 +433,16 @@ local function readLockOwner(oldData: any): (string?, number)
 	elseif typeof(oldData.SessionLock) == "string" and oldData.SessionLock ~= "" then
 		owner = oldData.SessionLock
 	end
+	local token: string? = nil
+	if typeof(oldData.SessionToken) == "string" and oldData.SessionToken ~= "" then
+		token = oldData.SessionToken
+	end
 	local hb = tonumber(oldData.SessionHeartbeat) or tonumber(oldData.SessionTimestamp) or 0
-	return owner, hb
+	return owner, hb, token
+end
+
+function DataProfileService.RegisterPreShutdownHook(fn: (Player) -> ())
+	table.insert(preShutdownHooks, fn)
 end
 
 function DataProfileService.HasReceipt(player: Player, purchaseId: string): boolean
@@ -376,6 +472,16 @@ function DataProfileService.RecordReceipt(player: Player, purchaseId: string)
 	table.insert(prof.RecentPurchaseIds, purchaseId)
 	while #prof.RecentPurchaseIds > MAX_RECENT_PURCHASE_IDS do
 		table.remove(prof.RecentPurchaseIds, 1)
+	end
+end
+
+function DataProfileService.ForgetReceipt(player: Player, purchaseId: string)
+	local prof = profiles[player.UserId]
+	if not prof or typeof(prof.RecentPurchaseIds) ~= "table" then return end
+	for i = #prof.RecentPurchaseIds, 1, -1 do
+		if prof.RecentPurchaseIds[i] == purchaseId then
+			table.remove(prof.RecentPurchaseIds, i)
+		end
 	end
 end
 
@@ -458,6 +564,7 @@ function DataProfileService.SyncClient(player: Player)
 			NewbieRemaining = meta.ShieldManualOff and 0 or math.max(0, meta.NewbieEndTime - workspace:GetServerTimeNow()),
 			ShieldManualOff = meta.ShieldManualOff == true,
 			PolicyRestrictedRandom = meta.PolicyRestrictedRandom,
+			PendingSmugglerCredits = prof.PendingSmugglerCredits or 0,
 			IsPrivateServer = game.PrivateServerId ~= "",
 			IsStudio = RunService:IsStudio(),
 		})
@@ -518,12 +625,21 @@ end
 
 function DataProfileService.ComputeFriendCount(player: Player): number
 	local cnt = 0
+	local uid = player.UserId
 	for _, other in Players:GetPlayers() do
 		if other ~= player then
-			local ok, isFriend = pcall(function()
-				return player:IsFriendsWith(other.UserId)
-			end)
-			if ok and isFriend then
+			local pairKey = makeFriendPairKey(uid, other.UserId)
+			local cached = friendPairCache[pairKey]
+			if cached == nil then
+				local ok, isFriend = pcall(function()
+					return player:IsFriendsWith(other.UserId)
+				end)
+				cached = (ok and isFriend == true)
+				if ok then
+					friendPairCache[pairKey] = cached
+				end
+			end
+			if cached then
 				cnt += 1
 			end
 		end
@@ -532,7 +648,21 @@ function DataProfileService.ComputeFriendCount(player: Player): number
 end
 
 function DataProfileService.RefreshAllFriendCounts()
-	for _, p in Players:GetPlayers() do
+	local onlineIds: {[number]: boolean} = {}
+	local players = Players:GetPlayers()
+	for _, p in players do
+		onlineIds[p.UserId] = true
+	end
+	-- Prune pair cache entries involving departed players
+	for pairKey in friendPairCache do
+		local aStr, bStr = string.match(pairKey, "^(%-?%d+):(%-?%d+)$")
+		local a = tonumber(aStr)
+		local b = tonumber(bStr)
+		if not a or not b or not onlineIds[a] or not onlineIds[b] then
+			friendPairCache[pairKey] = nil
+		end
+	end
+	for _, p in players do
 		local m = runtimeMeta[p.UserId]
 		if m then
 			m.FriendCount = DataProfileService.ComputeFriendCount(p)
@@ -543,6 +673,7 @@ end
 function DataProfileService.LoadPlayer(player: Player): PlayerProfile?
 	local userId = player.UserId
 	local key = DataProfileService.GetKey(userId)
+	local sessionToken = ACTIVE_JOB_ID .. "_" .. HttpService:GenerateGUID(false)
 	local loaded: PlayerProfile? = nil
 	local lockConflict = false
 	local lastErr: any = nil
@@ -556,9 +687,9 @@ function DataProfileService.LoadPlayer(player: Player): PlayerProfile?
 				return profileStore:UpdateAsync(key, function(oldData)
 					lockConflict = false
 					local now = os.time()
-					local owner, hb = readLockOwner(oldData)
+					local owner, hb, token = readLockOwner(oldData)
 					if owner ~= nil
-						and owner ~= ACTIVE_JOB_ID
+						and token ~= sessionToken
 						and (now - hb) < SESSION_LOCK_STALE_SECONDS
 					then
 						lockConflict = true
@@ -569,11 +700,13 @@ function DataProfileService.LoadPlayer(player: Player): PlayerProfile?
 					data.SessionHeartbeat = now
 					data.SessionLock = ACTIVE_JOB_ID
 					data.SessionTimestamp = now
+					data.SessionToken = sessionToken
 					return data, {userId}
 				end)
 			end)
 			if ok and res ~= nil and not lockConflict then
-				loaded = reconcileProfile(res)
+				-- UpdateAsync already returns the reconciled profile table
+				loaded = res :: PlayerProfile
 				break
 			end
 			lastErr = res
@@ -589,13 +722,14 @@ function DataProfileService.LoadPlayer(player: Player): PlayerProfile?
 			task.spawn(function()
 				pcall(function()
 					profileStore:UpdateAsync(key, function(oldData)
-						local owner = readLockOwner(oldData)
-						if typeof(oldData) == "table" and owner == ACTIVE_JOB_ID then
+						local owner, _, token = readLockOwner(oldData)
+						if typeof(oldData) == "table" and owner == ACTIVE_JOB_ID and token == sessionToken then
 							local now = os.time()
 							oldData.ActiveJobId = nil
 							oldData.SessionHeartbeat = now
 							oldData.SessionLock = nil
 							oldData.SessionTimestamp = now
+							oldData.SessionToken = nil
 							return oldData, {userId}
 						end
 						return nil
@@ -623,6 +757,7 @@ function DataProfileService.LoadPlayer(player: Player): PlayerProfile?
 	end
 
 	local prof = loaded or createDefaultProfile()
+	prof.SessionToken = sessionToken
 	-- Reset per-session online spin wheel timer & claimed milestones on every join
 	prof.SessionPlaySeconds = 0
 	prof.ClaimedWheelMilestones = {}
@@ -640,6 +775,7 @@ function DataProfileService.LoadPlayer(player: Player): PlayerProfile?
 		ShieldToggleCooldownUntil = 0,
 		Unsaved = unsaved,
 		Unloading = false,
+		SessionToken = sessionToken,
 		PolicyRestrictedRandom = false,
 		IncomePerSec = 0,
 		LoadedAt = nowServer,
@@ -678,7 +814,35 @@ function DataProfileService.SavePlayer(player: Player, releaseLock: boolean?): b
 	if not prof or not meta or meta.Unsaved then
 		return false
 	end
+	if not releaseLock and meta.Unloading then
+		return false
+	end
 
+	local sessionToken = meta.SessionToken
+	-- Serialize concurrent saves per user so older heartbeat snapshots never overwrite unload releases
+	local waitDeadline = os.clock() + (releaseLock and 10.0 or 5.0)
+	while saveInFlight[userId] do
+		if os.clock() >= waitDeadline then
+			warn(string.format("[DataProfileService] Timed out waiting for in-flight save for user %d", userId))
+			return false
+		end
+		if profiles[userId] ~= prof or runtimeMeta[userId] ~= meta or meta.Unsaved then
+			return false
+		end
+		if not releaseLock and meta.Unloading then
+			return false
+		end
+		task.wait(0.05)
+	end
+
+	if profiles[userId] ~= prof or runtimeMeta[userId] ~= meta or meta.Unsaved then
+		return false
+	end
+	if not releaseLock and meta.Unloading then
+		return false
+	end
+
+	saveInFlight[userId] = true
 	local saveOk = true
 	if profileStore then
 		local key = DataProfileService.GetKey(userId)
@@ -688,8 +852,8 @@ function DataProfileService.SavePlayer(player: Player, releaseLock: boolean?): b
 		local ok, err = pcall(function()
 			profileStore:UpdateAsync(key, function(oldData)
 				lockLost = false
-				local owner = readLockOwner(oldData)
-				if owner ~= nil and owner ~= ACTIVE_JOB_ID then
+				local owner, _, token = readLockOwner(oldData)
+				if (owner ~= nil and owner ~= ACTIVE_JOB_ID) or (token ~= nil and token ~= sessionToken) then
 					lockLost = true
 					return nil
 				end
@@ -700,9 +864,11 @@ function DataProfileService.SavePlayer(player: Player, releaseLock: boolean?): b
 				if releaseLock then
 					copy.ActiveJobId = nil
 					copy.SessionLock = nil
+					copy.SessionToken = nil
 				else
 					copy.ActiveJobId = ACTIVE_JOB_ID
 					copy.SessionLock = ACTIVE_JOB_ID
+					copy.SessionToken = sessionToken
 				end
 				return copy, {userId}
 			end)
@@ -720,10 +886,21 @@ function DataProfileService.SavePlayer(player: Player, releaseLock: boolean?): b
 			saveOk = false
 		end
 	end
+	saveInFlight[userId] = nil
 
-	if saveOk and topCoinsStore and userId > 0 and prof.TotalEarned > 0 then
+	local nowSec = os.time()
+	local totalEarned = prof.TotalEarned
+	if saveOk
+		and topCoinsStore
+		and userId > 0
+		and FormatUtil.IsFiniteNumber(totalEarned)
+		and totalEarned > 0
+		and (releaseLock or (nowSec - (lastLeaderboardWriteAt[userId] or 0)) >= LB_WRITE_MIN_INTERVAL)
+	then
+		lastLeaderboardWriteAt[userId] = nowSec
+		local score = math.floor(totalEarned)
 		pcall(function()
-			topCoinsStore:SetAsync(tostring(userId), math.floor(prof.TotalEarned))
+			topCoinsStore:SetAsync(tostring(userId), score)
 		end)
 	end
 
@@ -732,69 +909,94 @@ end
 
 function DataProfileService.UnloadPlayer(player: Player)
 	local userId = player.UserId
-	if not profiles[userId] then return end
+	local prof = profiles[userId]
 	local meta = runtimeMeta[userId]
-	if meta and meta.Unloading then return end
-	if meta then
-		meta.Unloading = true
-	end
+	if not prof or not meta then return end
+	if meta.Unloading then return end
+	meta.Unloading = true
 	DataProfileService.SavePlayer(player, true)
-	profiles[userId] = nil
-	runtimeMeta[userId] = nil
+	-- Only clear if this session still owns the slot (prevents wiping a fast same-server rejoin)
+	if profiles[userId] == prof then
+		profiles[userId] = nil
+	end
+	if runtimeMeta[userId] == meta then
+		runtimeMeta[userId] = nil
+	end
+	lastLeaderboardWriteAt[userId] = nil
+	lastInitialStateAt[userId] = nil
 end
 
 local function resolveDisplayName(userId: number): string
+	local now = os.time()
 	local online = Players:GetPlayerByUserId(userId)
 	if online then
-		nameCache[userId] = online.DisplayName
+		if not nameCache[userId] then
+			nameCacheCount += 1
+		end
+		nameCache[userId] = {Name = online.DisplayName, CachedAt = now}
 		return online.DisplayName
 	end
-	if nameCache[userId] then
-		return nameCache[userId]
+	local cached = nameCache[userId]
+	if cached and (now - cached.CachedAt) < NAME_CACHE_TTL then
+		return cached.Name
 	end
 	local ok, name = pcall(function()
 		return Players:GetNameFromUserIdAsync(userId)
 	end)
 	local resolved = (ok and typeof(name) == "string" and name ~= "") and name or ("Player_" .. tostring(userId))
-	nameCache[userId] = resolved
+	if nameCacheCount >= MAX_NAME_CACHE and not nameCache[userId] then
+		table.clear(nameCache)
+		nameCacheCount = 0
+	end
+	if not nameCache[userId] then
+		nameCacheCount += 1
+	end
+	nameCache[userId] = {Name = resolved, CachedAt = now}
 	return resolved
 end
 
-function DataProfileService.UpdateWorldLeaderboard()
+function DataProfileService.UpdateWorldLeaderboard(forceRefresh: boolean?)
 	local entries: {{Name: string, Score: number}} = {}
-	if topCoinsStore then
-		local ok, pages = pcall(function()
-			return topCoinsStore:GetSortedAsync(false, 8)
-		end)
-		if ok and pages then
-			local top = pages:GetCurrentPage()
-			for _, row in top do
-				local uid = tonumber(row.key)
-				if uid and tonumber(row.value) then
-					table.insert(entries, {Name = resolveDisplayName(uid), Score = tonumber(row.value) :: number})
+	local lines: {string}
+	if forceRefresh or cachedLbLines == nil then
+		if topCoinsStore then
+			local ok, pages = pcall(function()
+				return topCoinsStore:GetSortedAsync(false, 8)
+			end)
+			if ok and pages then
+				local top = pages:GetCurrentPage()
+				for _, row in top do
+					local uid = tonumber(row.key)
+					local val = tonumber(row.value)
+					if uid and val and FormatUtil.IsFiniteNumber(val) then
+						table.insert(entries, {Name = resolveDisplayName(uid), Score = val})
+					end
 				end
 			end
 		end
-	end
 
-	-- Fall back to current server players when OrderedDataStore is empty or API access is disabled
-	if #entries == 0 then
-		for _, p in Players:GetPlayers() do
-			local prof = profiles[p.UserId]
-			if prof then
-				table.insert(entries, {Name = p.DisplayName, Score = math.max(prof.Coins, prof.TotalEarned)})
+		-- Fall back to current server players when OrderedDataStore is empty or API access is disabled
+		if #entries == 0 then
+			for _, p in Players:GetPlayers() do
+				local prof = profiles[p.UserId]
+				if prof then
+					table.insert(entries, {Name = p.DisplayName, Score = math.max(prof.Coins, prof.TotalEarned)})
+				end
 			end
+			table.sort(entries, function(a, b) return a.Score > b.Score end)
 		end
-		table.sort(entries, function(a, b) return a.Score > b.Score end)
-	end
 
-	local lines = {}
-	for idx = 1, math.min(8, #entries) do
-		local e = entries[idx]
-		table.insert(lines, string.format("#%d  %s  -  %s", idx, e.Name, FormatUtil.Cash(e.Score)))
-	end
-	if #lines == 0 then
-		lines = {"No raiders online yet!"}
+		lines = {}
+		for idx = 1, math.min(8, #entries) do
+			local e = entries[idx]
+			table.insert(lines, string.format("#%d  %s  -  %s", idx, e.Name, FormatUtil.Cash(e.Score)))
+		end
+		if #lines == 0 then
+			lines = {"No raiders online yet!"}
+		end
+		cachedLbLines = lines
+	else
+		lines = cachedLbLines :: {string}
 	end
 	local text = table.concat(lines, "\n")
 
@@ -813,66 +1015,101 @@ function DataProfileService.UpdateWorldLeaderboard()
 end
 
 function DataProfileService.Start()
-	-- RemoteFunction for client bootstrap
+	if started then return end
+	started = true
+
+	-- RemoteFunction for client bootstrap (rate-limited after profile is loaded)
 	local rf = RS.Remotes:WaitForChild("GetInitialState") :: RemoteFunction
 	rf.OnServerInvoke = function(player: Player)
+		local uid = player.UserId
 		local tries = 0
-		while not profiles[player.UserId] and player.Parent and tries < 80 do
+		while not profiles[uid] and player.Parent and tries < 80 do
 			task.wait(0.1)
 			tries += 1
 		end
-		if not player.Parent or not profiles[player.UserId] then
+		if not player.Parent or not profiles[uid] then
 			return false
 		end
-		DataProfileService.SyncClient(player)
+		local nowClock = os.clock()
+		if (nowClock - (lastInitialStateAt[uid] or -10)) >= INITIAL_STATE_COOLDOWN then
+			lastInitialStateAt[uid] = nowClock
+			DataProfileService.SyncClient(player)
+		end
 		return true
 	end
 
-	-- Periodic auto-save (every 90s) + live world leaderboard refresh (every 5s) + session play timer (1s)
+	-- Periodic auto-save (every 45s) + cached world leaderboard refresh (every 60s) + session play timer (1s)
 	task.spawn(function()
 		local elapsed = 0
+		local okInit, errInit = pcall(DataProfileService.UpdateWorldLeaderboard, true)
+		if not okInit then
+			warn("[DataProfileService] Initial leaderboard refresh error: " .. tostring(errInit))
+		end
 		while true do
 			task.wait(1)
 			elapsed += 1
-			for _, p in Players:GetPlayers() do
-				local prof = profiles[p.UserId]
-				if prof then
-					prof.SessionPlaySeconds += 1
-					-- Grant 10/20/30 min free spin wheel tokens automatically!
-					for idx, sec in GameConfig.OnlineWheelMilestones do
-						local mKey = "M_" .. idx
-						if prof.SessionPlaySeconds >= sec and not prof.ClaimedWheelMilestones[mKey] then
-							prof.ClaimedWheelMilestones[mKey] = true
-							prof.FreeSpins += 1
-							DataProfileService.Notify(p, string.format("ONLINE REWARD! +%dm reached: +1 Free Spin Wheel!", math.floor(sec / 60)), "Success", 4.5)
-							DataProfileService.SyncClient(p)
+			local okLoop, errLoop = pcall(function()
+				for _, p in Players:GetPlayers() do
+					local prof = profiles[p.UserId]
+					if prof then
+						prof.SessionPlaySeconds += 1
+						-- Grant 10/20/30 min free spin wheel tokens automatically!
+						for idx, sec in GameConfig.OnlineWheelMilestones do
+							local mKey = "M_" .. idx
+							if prof.SessionPlaySeconds >= sec and not prof.ClaimedWheelMilestones[mKey] then
+								prof.ClaimedWheelMilestones[mKey] = true
+								prof.FreeSpins += 1
+								DataProfileService.Notify(p, string.format("ONLINE REWARD! +%dm reached: +1 Free Spin Wheel!", math.floor(sec / 60)), "Success", 4.5)
+								DataProfileService.SyncClient(p)
+							end
 						end
 					end
 				end
-			end
-			if elapsed % 5 == 0 then
-				DataProfileService.UpdateWorldLeaderboard()
-			end
-			if elapsed % SESSION_HEARTBEAT_INTERVAL == 0 then
-				for _, p in Players:GetPlayers() do
-					task.spawn(DataProfileService.SavePlayer, p, false)
+				if elapsed % LB_REFRESH_INTERVAL == 0 then
+					DataProfileService.UpdateWorldLeaderboard(true)
 				end
+				if elapsed % SESSION_HEARTBEAT_INTERVAL == 0 then
+					for _, p in Players:GetPlayers() do
+						local meta = runtimeMeta[p.UserId]
+						if meta and not meta.Unloading and not meta.Unsaved then
+							task.spawn(DataProfileService.SavePlayer, p, false)
+						end
+					end
+				end
+			end)
+			if not okLoop then
+				warn("[DataProfileService] 1s tick error: " .. tostring(errLoop))
 			end
 		end
 	end)
 
 	game:BindToClose(function()
+		local onlinePlayers = Players:GetPlayers()
+		-- Invoke pre-shutdown hooks (e.g. ReturnStolenRelics, FlushPendingHatchOnLeave) BEFORE saving any profile
+		for _, p in onlinePlayers do
+			for _, hook in preShutdownHooks do
+				local okHook, errHook = pcall(hook, p)
+				if not okHook then
+					warn(string.format("[DataProfileService] Pre-shutdown hook error for %d: %s", p.UserId, tostring(errHook)))
+				end
+			end
+		end
 		local pending = 0
-		for _, p in Players:GetPlayers() do
+		for _, p in onlinePlayers do
 			local uid = p.UserId
+			local prof = profiles[uid]
 			local meta = runtimeMeta[uid]
-			if profiles[uid] and meta and not meta.Unsaved and not meta.Unloading then
+			if prof and meta and not meta.Unsaved and not meta.Unloading then
 				meta.Unloading = true
 				pending += 1
 				task.spawn(function()
 					DataProfileService.SavePlayer(p, true)
-					profiles[uid] = nil
-					runtimeMeta[uid] = nil
+					if profiles[uid] == prof then
+						profiles[uid] = nil
+					end
+					if runtimeMeta[uid] == meta then
+						runtimeMeta[uid] = nil
+					end
 					pending -= 1
 				end)
 			end

@@ -12,6 +12,7 @@ local CollectionService = game:GetService("CollectionService")
 local player = Players.LocalPlayer
 local GameConfig = require(RS:WaitForChild("Config"):WaitForChild("GameConfig"))
 local TsunamiConfig = require(RS:WaitForChild("Config"):WaitForChild("TsunamiConfig"))
+local FormatUtil = require(RS:WaitForChild("Shared"):WaitForChild("FormatUtil"))
 local UIKit = require(script.Parent:WaitForChild("HUD"):WaitForChild("UIKit"))
 local Remotes = RS:WaitForChild("Remotes")
 local VFXEvent = Remotes:WaitForChild("VFXEvent") :: RemoteEvent
@@ -19,8 +20,22 @@ local FloatingCash = Remotes:WaitForChild("FloatingCash") :: RemoteEvent
 local OnboardingSync = Remotes:WaitForChild("OnboardingSync") :: RemoteEvent
 local TsunamiSync = Remotes:WaitForChild("TsunamiSync") :: RemoteEvent
 local ShelterStateSync = Remotes:WaitForChild("ShelterStateSync") :: RemoteEvent
+local DayNightSync = Remotes:WaitForChild("DayNightSync") :: RemoteEvent
 
 local clientBus = UIKit.GetClientBus()
+local currentIsNight = false
+local baseFieldOfView = 70
+do
+	local initCam = workspace.CurrentCamera
+	if initCam and initCam.FieldOfView > 20 and initCam.FieldOfView < 120 then
+		baseFieldOfView = initCam.FieldOfView
+	end
+end
+
+DayNightSync.OnClientEvent:Connect(function(dn: any)
+	if typeof(dn) ~= "table" then return end
+	currentIsNight = dn.IsNight == true
+end)
 
 -- === CAMERA SAFETY CONTROLLER (Never show blank blue sky while loading, always lock Custom onto Humanoid!) ===
 local function attachCameraToCharacter(char: Model)
@@ -50,9 +65,13 @@ end
 local MAX_BURST_RINGS = 20
 local MAX_PARTICLE_POPS = 8
 local MAX_FLOATING_TEXTS = 14
+local MAX_METEOR_VFX = 3
+local MAX_LASER_VFX = 4
 local activeBurstRings = 0
 local activeParticlePops = 0
 local activeFloatingTexts = 0
+local activeMeteorVfx = 0
+local activeLaserVfx = 0
 
 local function spawnParticlePop(
 	pos: Vector3,
@@ -264,6 +283,10 @@ local function findNearestSafeShelterTarget(rootPos: Vector3, isActive: boolean,
 		if isDomeCurrentlyDisabled(s.Id) then continue end
 		local cand = Vector3.new(s.Center.X, s.DeckY + 2.0, s.Center.Z)
 		local score = (cand - rootPos).Magnitude
+		local rec = shelterStates[s.Id]
+		if rec and rec.State == "OVERLOAD" then
+			score += 400
+		end
 		if isActive and s.Center.Z < waveZ + halfFront then
 			score += 999
 		end
@@ -297,10 +320,33 @@ local function findMyBase(): Model?
 	return nil
 end
 
+local baseTargetPartCache: {[Model]: {[string]: Instance?}} = setmetatable({}, { __mode = "k" }) :: any
+local cachedStarterTargetPos: Vector3? = nil
+local cachedStarterLookupAt = -10
+local cachedStarterBaseIndex = -1
+
 local function findBaseTargetPos(base: Model, names: {string}, fallbackOffset: Vector3?): Vector3?
+	local cache = baseTargetPartCache[base]
+	if not cache then
+		cache = {}
+		baseTargetPartCache[base] = cache
+	end
 	for _, name in names do
+		local cached = cache[name]
+		if cached ~= nil then
+			if cached.Parent and cached:IsDescendantOf(base) then
+				if cached:IsA("BasePart") then
+					return cached.Position + (fallbackOffset or Vector3.zero)
+				elseif cached:IsA("Model") then
+					return cached:GetPivot().Position + (fallbackOffset or Vector3.zero)
+				end
+			else
+				cache[name] = nil
+			end
+		end
 		local inst = base:FindFirstChild(name) or base:FindFirstChild(name, true)
 		if inst then
+			cache[name] = inst
 			if inst:IsA("BasePart") then
 				return inst.Position + (fallbackOffset or Vector3.zero)
 			elseif inst:IsA("Model") then
@@ -324,6 +370,13 @@ local function findPedestal1CollectPadPos(base: Model): Vector3?
 end
 
 local function findStarterRelicTarget(myBase: Model, rootPos: Vector3?): Vector3
+	local now = os.clock()
+	if cachedStarterTargetPos and cachedStarterBaseIndex == myBaseIndex and (now - cachedStarterLookupAt) < 0.2 then
+		return cachedStarterTargetPos
+	end
+	cachedStarterLookupAt = now
+	cachedStarterBaseIndex = myBaseIndex
+
 	local world = workspace:FindFirstChild("World")
 	local relics = world and world:FindFirstChild("RuntimeRelics")
 	if relics then
@@ -344,15 +397,23 @@ local function findStarterRelicTarget(myBase: Model, rootPos: Vector3?): Vector3
 				nearestPos = p
 			end
 		end
-		if exactMatch then return exactMatch end
-		if nearestPos then return nearestPos end
+		if exactMatch then
+			cachedStarterTargetPos = exactMatch
+			return exactMatch
+		end
+		if nearestPos then
+			cachedStarterTargetPos = nearestPos
+			return nearestPos
+		end
 	end
 	local fl = (myBase:FindFirstChild("Floor1") or myBase:FindFirstChild("Floor1", true)) :: BasePart?
 	local piv = fl and fl.CFrame or myBase:GetPivot()
 	local flat = Vector3.new(piv.LookVector.X, 0, piv.LookVector.Z)
 	local outDir = (flat.Magnitude > 0.01) and flat.Unit or Vector3.new(0, 0, -1)
 	local est = piv.Position + outDir * 55
-	return Vector3.new(est.X, 2.5, math.min(-25, est.Z))
+	local fallback = Vector3.new(est.X, 2.5, math.min(-25, est.Z))
+	cachedStarterTargetPos = fallback
+	return fallback
 end
 
 local function computeGuideTarget(root: BasePart?, hum: Humanoid?): (Vector3?, number, string?)
@@ -491,8 +552,36 @@ type BaseCacheEntry = {
 	PedestalPrompts: {ProximityPrompt},
 	BreachPrompts: {ProximityPrompt},
 	BreachWindowModel: Model?,
+	DescConn: RBXScriptConnection?,
+	DestroyConn: RBXScriptConnection?,
 }
 local baseCache: {[Model]: BaseCacheEntry} = {}
+
+local function cleanupBaseCache(base: Model)
+	local entry = baseCache[base]
+	if not entry then return end
+	baseCache[base] = nil
+	baseTargetPartCache[base] = nil
+	if entry.DescConn then
+		entry.DescConn:Disconnect()
+		entry.DescConn = nil
+	end
+	if entry.DestroyConn then
+		entry.DestroyConn:Disconnect()
+		entry.DestroyConn = nil
+	end
+	table.clear(entry.OwnerPrompts)
+	table.clear(entry.PedestalPrompts)
+	table.clear(entry.BreachPrompts)
+end
+
+local function prunePromptList(list: {ProximityPrompt}, idx: number)
+	local last = #list
+	if idx < last then
+		list[idx] = list[last]
+	end
+	list[last] = nil
+end
 
 local function registerPromptInEntry(entry: BaseCacheEntry, inst: Instance)
 	if not inst:IsA("ProximityPrompt") then return end
@@ -519,11 +608,13 @@ local function ensureBaseCache(base: Model): BaseCacheEntry
 		PedestalPrompts = {},
 		BreachPrompts = {},
 		BreachWindowModel = (bwInst and bwInst:IsA("Model")) and bwInst or nil,
+		DescConn = nil,
+		DestroyConn = nil,
 	}
 	for _, desc in base:GetDescendants() do
 		registerPromptInEntry(entry, desc)
 	end
-	base.DescendantAdded:Connect(function(desc)
+	entry.DescConn = base.DescendantAdded:Connect(function(desc)
 		if desc.Name == "ShieldWall" and desc:IsA("BasePart") then
 			entry.ShieldWall = desc
 		elseif desc.Name == "BreachWindow_2F" and desc:IsA("Model") then
@@ -531,6 +622,9 @@ local function ensureBaseCache(base: Model): BaseCacheEntry
 		else
 			registerPromptInEntry(entry, desc)
 		end
+	end)
+	entry.DestroyConn = base.Destroying:Connect(function()
+		cleanupBaseCache(base)
 	end)
 	baseCache[base] = entry
 	return entry
@@ -541,6 +635,11 @@ task.spawn(function()
 		task.wait(0.25)
 		local bases = getBasesFolder()
 		if not bases then continue end
+		for base in baseCache do
+			if not base.Parent or base.Parent ~= bases then
+				cleanupBaseCache(base)
+			end
+		end
 		for _, base in bases:GetChildren() do
 			if not base:IsA("Model") then continue end
 			local entry = ensureBaseCache(base)
@@ -549,14 +648,22 @@ task.spawn(function()
 			local isProtected = base:GetAttribute("ShieldProtected") == true
 
 			local wall = entry.ShieldWall
-			if wall then
+			if wall and wall.Parent then
 				wall.CanCollide = (not isMine) and isProtected
+			elseif wall then
+				entry.ShieldWall = nil
 			end
 
-			for _, pr in entry.OwnerPrompts do
-				if pr.Parent then pr.Enabled = isMine end
+			for i = #entry.OwnerPrompts, 1, -1 do
+				local pr = entry.OwnerPrompts[i]
+				if pr.Parent then
+					pr.Enabled = isMine
+				else
+					prunePromptList(entry.OwnerPrompts, i)
+				end
 			end
-			for _, pr in entry.PedestalPrompts do
+			for i = #entry.PedestalPrompts, 1, -1 do
+				local pr = entry.PedestalPrompts[i]
 				if pr.Parent then
 					if isMine then
 						pr.Enabled = true
@@ -565,10 +672,15 @@ task.spawn(function()
 						local hasRelic = ped and ped:FindFirstChild("DisplayedRelic") ~= nil
 						pr.Enabled = (ownerId ~= 0) and (not isProtected) and hasRelic
 					end
+				else
+					prunePromptList(entry.PedestalPrompts, i)
 				end
 			end
-			local bwState = entry.BreachWindowModel and tostring(entry.BreachWindowModel:GetAttribute("BreachState") or "Intact") or "Intact"
-			for _, pr in entry.BreachPrompts do
+			local bwState = (entry.BreachWindowModel and entry.BreachWindowModel.Parent)
+				and tostring(entry.BreachWindowModel:GetAttribute("BreachState") or "Intact")
+				or "Intact"
+			for i = #entry.BreachPrompts, 1, -1 do
+				local pr = entry.BreachPrompts[i]
 				if pr.Parent then
 					if ownerId == 0 or bwState ~= "Intact" then
 						pr.Enabled = false
@@ -581,6 +693,8 @@ task.spawn(function()
 						pr.ObjectText = "2F Breach Escape"
 						pr.Enabled = not isProtected
 					end
+				else
+					prunePromptList(entry.BreachPrompts, i)
 				end
 			end
 		end
@@ -750,52 +864,70 @@ local cachedOmegaCore: Model? = nil
 local cachedOmegaInner: BasePart? = nil
 local cachedOmegaOuter: BasePart? = nil
 local cachedOmegaBaseCF: CFrame? = nil
+local HOLO_CULL_DIST_SQ = 250 * 250
+local lastHoloLookupAt = -10
+local lastOmegaLookupAt = -10
 
 local function updateHoloEgg(now: number)
+	local cam = workspace.CurrentCamera
+	local camPos = cam and cam.CFrame.Position or nil
+
 	if not cachedHoloEgg or not cachedHoloEgg.Parent then
-		local world = workspace:FindFirstChild("World")
-		local z6 = world and world:FindFirstChild("Zone6_SingularityVault")
-		local egg = z6 and z6:FindFirstChild("Zone6GiantHoloEgg")
-		if egg and egg:IsA("Model") and egg.PrimaryPart then
-			cachedHoloEgg = egg
-			cachedHoloInner = egg:FindFirstChild("InnerRing") :: BasePart?
-			cachedHoloOuter = egg:FindFirstChild("OuterRing") :: BasePart?
-			cachedHoloBaseCF = egg.PrimaryPart.CFrame
+		if (now - lastHoloLookupAt) >= 1.0 then
+			lastHoloLookupAt = now
+			local world = workspace:FindFirstChild("World")
+			local z6 = world and world:FindFirstChild("Zone6_SingularityVault")
+			local egg = z6 and z6:FindFirstChild("Zone6GiantHoloEgg")
+			if egg and egg:IsA("Model") and egg.PrimaryPart then
+				cachedHoloEgg = egg
+				cachedHoloInner = egg:FindFirstChild("InnerRing") :: BasePart?
+				cachedHoloOuter = egg:FindFirstChild("OuterRing") :: BasePart?
+				cachedHoloBaseCF = egg.PrimaryPart.CFrame
+			end
 		end
 	end
 	if cachedHoloEgg and cachedHoloBaseCF and cachedHoloEgg.PrimaryPart then
-		local bobY = math.sin(now * 1.4) * 3.5
-		local centerCF = CFrame.new(cachedHoloBaseCF.Position + Vector3.new(0, bobY, 0))
-		cachedHoloEgg.PrimaryPart.CFrame = centerCF * CFrame.Angles(0, now * 0.65, 0)
-		if cachedHoloInner and cachedHoloInner.Parent then
-			cachedHoloInner.CFrame = centerCF * CFrame.Angles(math.rad(28), now * 1.35, 0)
-		end
-		if cachedHoloOuter and cachedHoloOuter.Parent then
-			cachedHoloOuter.CFrame = centerCF * CFrame.Angles(math.rad(-24), -now * 0.95, math.rad(18))
+		local delta = camPos and (cachedHoloBaseCF.Position - camPos) or nil
+		if not delta or (delta.X * delta.X + delta.Y * delta.Y + delta.Z * delta.Z) <= HOLO_CULL_DIST_SQ then
+			local bobY = math.sin(now * 1.4) * 3.5
+			local centerCF = CFrame.new(cachedHoloBaseCF.Position + Vector3.new(0, bobY, 0))
+			cachedHoloEgg.PrimaryPart.CFrame = centerCF * CFrame.Angles(0, now * 0.65, 0)
+			if cachedHoloInner and cachedHoloInner.Parent then
+				cachedHoloInner.CFrame = centerCF * CFrame.Angles(math.rad(28), now * 1.35, 0)
+			end
+			if cachedHoloOuter and cachedHoloOuter.Parent then
+				cachedHoloOuter.CFrame = centerCF * CFrame.Angles(math.rad(-24), -now * 0.95, math.rad(18))
+			end
 		end
 	end
 
 	-- Animate Zone 16 Grand Summit Omega Core
 	if not cachedOmegaCore or not cachedOmegaCore.Parent then
-		local world = workspace:FindFirstChild("World")
-		local z16 = world and world:FindFirstChild("Zone16_OmegaApex")
-		local oc = z16 and z16:FindFirstChild("Zone16OmegaCore")
-		if oc and oc:IsA("Model") and oc.PrimaryPart then
-			cachedOmegaCore = oc
-			cachedOmegaInner = oc:FindFirstChild("InnerRing") :: BasePart?
-			cachedOmegaOuter = oc:FindFirstChild("OuterRing") :: BasePart?
-			cachedOmegaBaseCF = oc.PrimaryPart.CFrame
+		if (now - lastOmegaLookupAt) >= 1.0 then
+			lastOmegaLookupAt = now
+			local world = workspace:FindFirstChild("World")
+			local z16 = world and world:FindFirstChild("Zone16_OmegaApex")
+			local oc = z16 and z16:FindFirstChild("Zone16OmegaCore")
+			if oc and oc:IsA("Model") and oc.PrimaryPart then
+				cachedOmegaCore = oc
+				cachedOmegaInner = oc:FindFirstChild("InnerRing") :: BasePart?
+				cachedOmegaOuter = oc:FindFirstChild("OuterRing") :: BasePart?
+				cachedOmegaBaseCF = oc.PrimaryPart.CFrame
+			end
 		end
 	end
 	if cachedOmegaCore and cachedOmegaBaseCF and cachedOmegaCore.PrimaryPart then
-		local bobY = math.sin(now * 1.6) * 4.0
-		local centerCF = CFrame.new(cachedOmegaBaseCF.Position + Vector3.new(0, bobY, 0))
-		cachedOmegaCore.PrimaryPart.CFrame = centerCF * CFrame.Angles(0, now * 0.85, 0)
-		if cachedOmegaInner and cachedOmegaInner.Parent then
-			cachedOmegaInner.CFrame = centerCF * CFrame.Angles(math.rad(28), now * 1.6, math.rad(90))
-		end
-		if cachedOmegaOuter and cachedOmegaOuter.Parent then
-			cachedOmegaOuter.CFrame = centerCF * CFrame.Angles(math.rad(-24), -now * 1.15, math.rad(90))
+		local delta = camPos and (cachedOmegaBaseCF.Position - camPos) or nil
+		if not delta or (delta.X * delta.X + delta.Y * delta.Y + delta.Z * delta.Z) <= HOLO_CULL_DIST_SQ then
+			local bobY = math.sin(now * 1.6) * 4.0
+			local centerCF = CFrame.new(cachedOmegaBaseCF.Position + Vector3.new(0, bobY, 0))
+			cachedOmegaCore.PrimaryPart.CFrame = centerCF * CFrame.Angles(0, now * 0.85, 0)
+			if cachedOmegaInner and cachedOmegaInner.Parent then
+				cachedOmegaInner.CFrame = centerCF * CFrame.Angles(math.rad(28), now * 1.6, math.rad(90))
+			end
+			if cachedOmegaOuter and cachedOmegaOuter.Parent then
+				cachedOmegaOuter.CFrame = centerCF * CFrame.Angles(math.rad(-24), -now * 1.15, math.rad(90))
+			end
 		end
 	end
 end
@@ -837,7 +969,14 @@ local function resetWaveFeedbackVisuals()
 		lastAppliedCamOffset = Vector3.zero
 	end
 	local cam = workspace.CurrentCamera
-	if cam then cam.FieldOfView = 70 end
+	if cam then
+		cam.FieldOfView = baseFieldOfView
+		local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+		if hum and (cam.CameraType == Enum.CameraType.Scriptable or cam.CameraType == Enum.CameraType.Fixed) then
+			cam.CameraType = Enum.CameraType.Custom
+			cam.CameraSubject = hum
+		end
+	end
 end
 
 player.CharacterAdded:Connect(function()
@@ -913,7 +1052,7 @@ local function applyClientWashBack(tier: any, info: any)
 	playFovTween((mode == "HeavySlam") and 85 or 81, 0.14)
 	task.delay(0.42, function()
 		if washToken == myToken then
-			playFovTween(70, (mode == "HeavySlam") and 0.55 or 0.48)
+			playFovTween(baseFieldOfView, (mode == "HeavySlam") and 0.55 or 0.48)
 		end
 	end)
 
@@ -922,22 +1061,29 @@ local function applyClientWashBack(tier: any, info: any)
 	clearWashConstraints()
 	hum.PlatformStand = true
 
-	-- Crisp EMP static spark burst (mobile budget friendly)
-	local splash = Instance.new("ParticleEmitter")
-	splash.Name = "EMPHitSparks"
-	splash.Color = TIER_FOAM_COLORS[tier.Id] or ColorSequence.new(tier.CrestColor, tier.Color)
-	splash.LightEmission = 0.55
-	splash.Size = NumberSequence.new({NumberSequenceKeypoint.new(0, 1.4), NumberSequenceKeypoint.new(1, 0)})
-	splash.Rate = 20
-	splash.Speed = NumberRange.new(12, 26)
-	splash.Lifetime = NumberRange.new(0.20, 0.42)
-	splash.SpreadAngle = Vector2.new(180, 180)
-	splash.Parent = root
-	splash:Emit(20)
-	task.delay(math.max(0.25, carry * 0.85), function()
-		if splash.Parent then splash.Enabled = false end
-	end)
-	Debris:AddItem(splash, tumble + 0.2)
+	-- Crisp EMP static spark burst (capped to shared mobile particle budget)
+	if activeParticlePops < MAX_PARTICLE_POPS then
+		activeParticlePops += 1
+		local splash = Instance.new("ParticleEmitter")
+		splash.Name = "EMPHitSparks"
+		splash.Color = TIER_FOAM_COLORS[tier.Id] or ColorSequence.new(tier.CrestColor, tier.Color)
+		splash.LightEmission = 0.55
+		splash.Size = NumberSequence.new({NumberSequenceKeypoint.new(0, 1.4), NumberSequenceKeypoint.new(1, 0)})
+		splash.Rate = 20
+		splash.Speed = NumberRange.new(12, 26)
+		splash.Lifetime = NumberRange.new(0.20, 0.42)
+		splash.SpreadAngle = Vector2.new(180, 180)
+		splash.Parent = root
+		splash:Emit(20)
+		task.delay(math.max(0.25, carry * 0.85), function()
+			if splash.Parent then splash.Enabled = false end
+		end)
+		local splashLife = tumble + 0.2
+		Debris:AddItem(splash, splashLife)
+		task.delay(splashLife, function()
+			activeParticlePops = math.max(0, activeParticlePops - 1)
+		end)
+	end
 
 	local att = Instance.new("Attachment")
 	att.Name = "TsunamiWashAtt"
@@ -945,7 +1091,7 @@ local function applyClientWashBack(tier: any, info: any)
 	local lv = Instance.new("LinearVelocity")
 	lv.Name = "TsunamiWashLV"
 	lv.Attachment0 = att
-	lv.MaxForce = 1e6
+	lv.MaxForce = 5e4
 	lv.VectorVelocity = Vector3.new(pushX, pushY, pushZ)
 	lv.Parent = root
 	currentWashAtt = att
@@ -1315,6 +1461,7 @@ local function updateClientWave(root: BasePart?, hum: Humanoid?, dt: number)
 			isSubmerged = TsunamiConfig.IsInTrackHitBounds(root.Position)
 				and root.Position.Z >= backZ
 				and root.Position.Z <= frontZ
+				and root.Position.Y <= (TsunamiConfig.GetFloorYAtZ(root.Position.Z) + track.WaveHeight)
 				and (not inShelter)
 				and fade < 0.8
 
@@ -1372,6 +1519,13 @@ end
 
 TsunamiSync.OnClientEvent:Connect(function(payload: any)
 	if typeof(payload) ~= "table" then return end
+	if payload.Phase ~= nil and typeof(payload.Phase) ~= "string" then return end
+	if payload.WaveType ~= nil and typeof(payload.WaveType) ~= "string" then return end
+	if payload.WaveId ~= nil and typeof(payload.WaveId) ~= "number" then return end
+	if payload.StartZ ~= nil and typeof(payload.StartZ) ~= "number" then return end
+	if payload.StartTime ~= nil and typeof(payload.StartTime) ~= "number" then return end
+	if payload.TelegraphStartTime ~= nil and typeof(payload.TelegraphStartTime) ~= "number" then return end
+	if payload.Speed ~= nil and typeof(payload.Speed) ~= "number" then return end
 	local prevPhase = tsunamiState and tsunamiState.Phase or "Idle"
 	tsunamiState = payload
 	if payload.Phase == "Telegraph" and (payload.WaveId ~= lastTelegraphedWaveId or prevPhase ~= "Telegraph") then
@@ -1391,18 +1545,13 @@ end)
 
 local updateBossRigs: (number, number) -> ()
 
--- Update guide beam, tsunami wave, holo egg, shake & camera safety each frame!
+-- Update guide beam, tsunami wave, holo egg, shake & boss rigs each frame!
 RunService.RenderStepped:Connect(function(rawDt: number)
 	local dt = math.min(rawDt, 0.1)
 	local now = os.clock()
 	local char = player.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
-	local cam = workspace.CurrentCamera
-	if hum and cam and (cam.CameraType == Enum.CameraType.Scriptable or cam.CameraType == Enum.CameraType.Fixed) then
-		cam.CameraType = Enum.CameraType.Custom
-		cam.CameraSubject = hum
-	end
 
 	updateClientWave(root, hum, dt)
 	updateCameraShake(hum, now, dt)
@@ -1519,6 +1668,15 @@ end
 
 -- === METEOR STRIKE VFX ===
 local function playMeteorStrike(impactPos: Vector3)
+	if activeMeteorVfx >= MAX_METEOR_VFX then return end
+	activeMeteorVfx += 1
+	local released = false
+	local function releaseMeteorBudget()
+		if released then return end
+		released = true
+		activeMeteorVfx = math.max(0, activeMeteorVfx - 1)
+	end
+
 	local meteor = Instance.new("Part")
 	meteor.Shape = Enum.PartType.Ball
 	meteor.Anchored = true
@@ -1532,13 +1690,20 @@ local function playMeteorStrike(impactPos: Vector3)
 	meteor.Position = impactPos + Vector3.new(130, 280, -110)
 	meteor.Parent = workspace
 	Debris:AddItem(meteor, 2.5)
+	task.delay(2.55, releaseMeteorBudget)
 
-	local trail = Instance.new("ParticleEmitter")
-	trail.Color = ColorSequence.new(Color3.fromRGB(255, 220, 72), Color3.fromRGB(255, 58, 204))
-	trail.Size = NumberSequence.new({NumberSequenceKeypoint.new(0, 10), NumberSequenceKeypoint.new(1, 0)})
-	trail.Rate = 45
-	trail.Lifetime = NumberRange.new(0.4, 0.75)
-	trail.Parent = meteor
+	if activeParticlePops < MAX_PARTICLE_POPS then
+		activeParticlePops += 1
+		local trail = Instance.new("ParticleEmitter")
+		trail.Color = ColorSequence.new(Color3.fromRGB(255, 220, 72), Color3.fromRGB(255, 58, 204))
+		trail.Size = NumberSequence.new({NumberSequenceKeypoint.new(0, 10), NumberSequenceKeypoint.new(1, 0)})
+		trail.Rate = 45
+		trail.Lifetime = NumberRange.new(0.4, 0.75)
+		trail.Parent = meteor
+		task.delay(2.55, function()
+			activeParticlePops = math.max(0, activeParticlePops - 1)
+		end)
+	end
 
 	-- Brief sky flash beacon showing players across the whole map where the meteor is about to hit
 	local telegraph = Instance.new("Part")
@@ -1554,8 +1719,13 @@ local function playMeteorStrike(impactPos: Vector3)
 	telegraph.Size = Vector3.new(280, 4.5, 4.5)
 	telegraph.CFrame = CFrame.new(impactPos + Vector3.new(0, 140, 0)) * CFrame.Angles(0, 0, math.rad(90))
 	telegraph.Parent = workspace
-	Debris:AddItem(telegraph, 2.6)
+	local telegraphFading = false
 	TweenService:Create(telegraph, TweenInfo.new(1.75), {Transparency = 0.25}):Play()
+	task.delay(2.6, function()
+		if not telegraphFading and telegraph.Parent then
+			telegraph:Destroy()
+		end
+	end)
 
 	local tw = TweenService:Create(meteor, TweenInfo.new(1.75, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
 		Position = impactPos + Vector3.new(0, 4, 0),
@@ -1573,10 +1743,12 @@ local function playMeteorStrike(impactPos: Vector3)
 			end
 		end
 		if telegraph.Parent then
+			telegraphFading = true
 			TweenService:Create(telegraph, TweenInfo.new(0.65), {Transparency = 1, Size = Vector3.new(280, 12, 12)}):Play()
 			Debris:AddItem(telegraph, 0.7)
 		end
 		if meteor.Parent then meteor:Destroy() end
+		releaseMeteorBudget()
 	end)
 end
 
@@ -1591,9 +1763,8 @@ local function playSecretSkyBurst()
 	}):Play()
 	task.delay(6.0, function()
 		if skyBurstToken ~= myToken then return end
-		-- Restore ambient matching current Day/Night state instead of stale pre-transition snapshot
-		local isNight = Lighting.ClockTime >= 18.5 or Lighting.ClockTime < 6.0
-		local target = isNight and GameConfig.Lighting.Night or GameConfig.Lighting.Day
+		-- Restore ambient matching synced Day/Night state (avoiding mid-tween ClockTime guessing)
+		local target = currentIsNight and GameConfig.Lighting.Night or GameConfig.Lighting.Day
 		TweenService:Create(Lighting, TweenInfo.new(1.5), {
 			Ambient = target.Ambient,
 			OutdoorAmbient = target.OutdoorAmbient,
@@ -1638,7 +1809,20 @@ OnboardingSync.OnClientEvent:Connect(function(step: number, baseIdx: number)
 	end
 end)
 
+local MAX_RAID_HIGHLIGHTS = 6
+local activeRaidCleanups: {() -> ()} = {}
+local raidCleanupByThief: {[number]: () -> ()} = {}
+
 local function showRaidTrackerOnThief(thiefUserId: number)
+	local existingCleanup = raidCleanupByThief[thiefUserId]
+	if existingCleanup then
+		existingCleanup()
+	end
+	while #activeRaidCleanups >= MAX_RAID_HIGHLIGHTS do
+		local oldest = table.remove(activeRaidCleanups, 1)
+		if oldest then oldest() end
+	end
+
 	local thief = Players:GetPlayerByUserId(thiefUserId)
 	local myRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
 	local tChar = thief and thief.Character
@@ -1681,28 +1865,44 @@ local function showRaidTrackerOnThief(thiefUserId: number)
 	end
 
 	local cleaned = false
+	local attrConn: RBXScriptConnection? = nil
+	local thiefDestroyConn: RBXScriptConnection? = nil
+	local myCharRemovingConn: RBXScriptConnection? = nil
 	local function cleanup()
 		if cleaned then return end
 		cleaned = true
+		if attrConn then attrConn:Disconnect(); attrConn = nil end
+		if thiefDestroyConn then thiefDestroyConn:Disconnect(); thiefDestroyConn = nil end
+		if myCharRemovingConn then myCharRemovingConn:Disconnect(); myCharRemovingConn = nil end
+		if raidCleanupByThief[thiefUserId] == cleanup then
+			raidCleanupByThief[thiefUserId] = nil
+		end
+		local idx = table.find(activeRaidCleanups, cleanup)
+		if idx then table.remove(activeRaidCleanups, idx) end
 		if hl.Parent then hl:Destroy() end
 		if beam and beam.Parent then beam:Destroy() end
 		if a0 and a0.Parent then a0:Destroy() end
 		if a1 and a1.Parent then a1:Destroy() end
 	end
 
-	local attrConn: RBXScriptConnection?
+	raidCleanupByThief[thiefUserId] = cleanup
+	table.insert(activeRaidCleanups, cleanup)
+
 	attrConn = tRoot:GetAttributeChangedSignal("CarryingStolen"):Connect(function()
 		if tRoot:GetAttribute("CarryingStolen") ~= true then
-			if attrConn then attrConn:Disconnect() end
 			cleanup()
 		end
 	end)
-
-	task.delay(15, function()
-		if attrConn and attrConn.Connected then attrConn:Disconnect() end
-		cleanup()
+	thiefDestroyConn = tChar.Destroying:Connect(cleanup)
+	myCharRemovingConn = player.CharacterRemoving:Connect(function()
+		if beam and beam.Parent then beam:Destroy(); beam = nil end
+		if a0 and a0.Parent then a0:Destroy(); a0 = nil end
 	end)
+
+	task.delay(15, cleanup)
 end
+
+local empShoveToken = 0
 
 -- === VFX EVENT DISPATCHER ===
 VFXEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any, arg3: any)
@@ -1822,73 +2022,89 @@ VFXEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any, arg3
 		spawnFloatingText(arg1 + Vector3.new(0, 5.5, 0), tier.HitMode == "DrownKO" and "PURGED!" or "EMP KNOCKBACK!", tier.CrestColor)
 		applyClientWashBack(tier, arg3)
 	elseif kind == "BountyClaimed" and typeof(arg1) == "Vector3" then
+		local amt = tonumber(arg2)
+		local label = amt and FormatUtil.Cash(amt) or tostring(arg2 or "")
 		spawnBurstRing(arg1 + Vector3.new(0, 2.0, 0), 22, Color3.fromRGB(255, 218, 55), 0.75)
 		spawnParticlePop(arg1 + Vector3.new(0, 2.2, 0), Color3.fromRGB(255, 224, 72), Color3.fromRGB(255, 250, 200), 12, 18, 0.5)
-		spawnFloatingText(arg1 + Vector3.new(0, 6.0, 0), "BOUNTY +$" .. tostring(arg2 or ""), Color3.fromRGB(255, 224, 72))
+		spawnFloatingText(arg1 + Vector3.new(0, 6.0, 0), "BOUNTY +" .. label, Color3.fromRGB(255, 224, 72))
 	elseif kind == "BountyLaunder" and typeof(arg1) == "Vector3" then
+		local amt = tonumber(arg2)
+		local label = amt and FormatUtil.Cash(amt) or tostring(arg2 or "")
 		spawnBurstRing(arg1 + Vector3.new(0, 1.5, 0), 20, Color3.fromRGB(60, 255, 145), 0.75)
 		spawnBurstRing(arg1 + Vector3.new(0, 2.6, 0), 13, Color3.fromRGB(255, 218, 55), 0.55)
-		spawnFloatingText(arg1 + Vector3.new(0, 5.5, 0), "LAUNDERED +$" .. tostring(arg2 or ""), Color3.fromRGB(60, 255, 145))
+		spawnFloatingText(arg1 + Vector3.new(0, 5.5, 0), "LAUNDERED +" .. label, Color3.fromRGB(60, 255, 145))
 	elseif kind == "BountyDroneHit" and typeof(arg1) == "Vector3" then
 		spawnBurstRing(arg1 + Vector3.new(0, 1.8, 0), 16, Color3.fromRGB(255, 58, 92), 0.55)
 		spawnFloatingText(arg1 + Vector3.new(0, 5.2, 0), "ENFORCER ZAP! -20%", Color3.fromRGB(255, 88, 108))
 	elseif kind == "BountyLaserTelegraph" and typeof(arg1) == "Vector3" then
-		local rad = tonumber(arg2) or 11
-		local dur = tonumber(arg3) or 1.6
-		local ring = Instance.new("Part")
-		ring.Shape = Enum.PartType.Cylinder
-		ring.Anchored = true
-		ring.CanCollide = false
-		ring.CanQuery = false
-		ring.CanTouch = false
-		ring.CastShadow = false
-		ring.Material = Enum.Material.Neon
-		ring.Color = Color3.fromRGB(255, 52, 92)
-		ring.Transparency = 0.45
-		ring.Size = Vector3.new(0.4, 3, 3)
-		ring.CFrame = CFrame.new(arg1 + Vector3.new(0, 0.3, 0)) * CFrame.Angles(0, 0, math.rad(90))
-		ring.Parent = workspace
-		TweenService:Create(ring, TweenInfo.new(dur, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-			Size = Vector3.new(0.45, rad * 2, rad * 2),
-			Transparency = 0.12,
-			Color = Color3.fromRGB(255, 218, 55),
-		}):Play()
-		Debris:AddItem(ring, dur + 0.08)
+		if activeLaserVfx < MAX_LASER_VFX then
+			activeLaserVfx += 1
+			local rad = tonumber(arg2) or 11
+			local dur = tonumber(arg3) or 1.6
+			local ring = Instance.new("Part")
+			ring.Shape = Enum.PartType.Cylinder
+			ring.Anchored = true
+			ring.CanCollide = false
+			ring.CanQuery = false
+			ring.CanTouch = false
+			ring.CastShadow = false
+			ring.Material = Enum.Material.Neon
+			ring.Color = Color3.fromRGB(255, 52, 92)
+			ring.Transparency = 0.45
+			ring.Size = Vector3.new(0.4, 3, 3)
+			ring.CFrame = CFrame.new(arg1 + Vector3.new(0, 0.3, 0)) * CFrame.Angles(0, 0, math.rad(90))
+			ring.Parent = workspace
+			TweenService:Create(ring, TweenInfo.new(dur, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+				Size = Vector3.new(0.45, rad * 2, rad * 2),
+				Transparency = 0.12,
+				Color = Color3.fromRGB(255, 218, 55),
+			}):Play()
+			Debris:AddItem(ring, dur + 0.08)
 
-		local lockLine = Instance.new("Part")
-		lockLine.Shape = Enum.PartType.Cylinder
-		lockLine.Anchored = true
-		lockLine.CanCollide = false
-		lockLine.CanQuery = false
-		lockLine.CanTouch = false
-		lockLine.CastShadow = false
-		lockLine.Material = Enum.Material.Neon
-		lockLine.Color = Color3.fromRGB(255, 52, 92)
-		lockLine.Transparency = 0.65
-		lockLine.Size = Vector3.new(180, 0.8, 0.8)
-		lockLine.CFrame = CFrame.new(arg1 + Vector3.new(0, 90, 0)) * CFrame.Angles(0, 0, math.rad(90))
-		lockLine.Parent = workspace
-		Debris:AddItem(lockLine, dur + 0.05)
+			local lockLine = Instance.new("Part")
+			lockLine.Shape = Enum.PartType.Cylinder
+			lockLine.Anchored = true
+			lockLine.CanCollide = false
+			lockLine.CanQuery = false
+			lockLine.CanTouch = false
+			lockLine.CastShadow = false
+			lockLine.Material = Enum.Material.Neon
+			lockLine.Color = Color3.fromRGB(255, 52, 92)
+			lockLine.Transparency = 0.65
+			lockLine.Size = Vector3.new(180, 0.8, 0.8)
+			lockLine.CFrame = CFrame.new(arg1 + Vector3.new(0, 90, 0)) * CFrame.Angles(0, 0, math.rad(90))
+			lockLine.Parent = workspace
+			Debris:AddItem(lockLine, dur + 0.05)
+			task.delay(dur + 0.08, function()
+				activeLaserVfx = math.max(0, activeLaserVfx - 1)
+			end)
+		end
 	elseif kind == "BountyLaserStrike" and typeof(arg1) == "Vector3" then
 		local rad = tonumber(arg2) or 11
-		local pillar = Instance.new("Part")
-		pillar.Shape = Enum.PartType.Cylinder
-		pillar.Anchored = true
-		pillar.CanCollide = false
-		pillar.CanQuery = false
-		pillar.CanTouch = false
-		pillar.CastShadow = false
-		pillar.Material = Enum.Material.Neon
-		pillar.Color = Color3.fromRGB(255, 42, 72)
-		pillar.Transparency = 0.15
-		pillar.Size = Vector3.new(220, rad * 1.1, rad * 1.1)
-		pillar.CFrame = CFrame.new(arg1 + Vector3.new(0, 110, 0)) * CFrame.Angles(0, 0, math.rad(90))
-		pillar.Parent = workspace
-		TweenService:Create(pillar, TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-			Transparency = 1,
-			Size = Vector3.new(220, rad * 1.9, rad * 1.9),
-		}):Play()
-		Debris:AddItem(pillar, 0.5)
+		if activeLaserVfx < MAX_LASER_VFX then
+			activeLaserVfx += 1
+			local pillar = Instance.new("Part")
+			pillar.Shape = Enum.PartType.Cylinder
+			pillar.Anchored = true
+			pillar.CanCollide = false
+			pillar.CanQuery = false
+			pillar.CanTouch = false
+			pillar.CastShadow = false
+			pillar.Material = Enum.Material.Neon
+			pillar.Color = Color3.fromRGB(255, 42, 72)
+			pillar.Transparency = 0.15
+			pillar.Size = Vector3.new(220, rad * 1.1, rad * 1.1)
+			pillar.CFrame = CFrame.new(arg1 + Vector3.new(0, 110, 0)) * CFrame.Angles(0, 0, math.rad(90))
+			pillar.Parent = workspace
+			TweenService:Create(pillar, TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+				Transparency = 1,
+				Size = Vector3.new(220, rad * 1.9, rad * 1.9),
+			}):Play()
+			Debris:AddItem(pillar, 0.5)
+			task.delay(0.5, function()
+				activeLaserVfx = math.max(0, activeLaserVfx - 1)
+			end)
+		end
 		spawnBurstRing(arg1 + Vector3.new(0, 0.8, 0), rad * 1.5, Color3.fromRGB(255, 65, 85), 0.55)
 		spawnBurstRing(arg1 + Vector3.new(0, 1.8, 0), rad * 0.95, Color3.fromRGB(255, 224, 72), 0.45)
 		local myPos = getPlayerPos()
@@ -1914,21 +2130,30 @@ VFXEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any, arg3
 		local dir = Vector3.new(arg1.X, 0, arg1.Z)
 		if dir.Magnitude > 0.05 then
 			dir = dir.Unit
-			local startT = os.clock()
-			local conn: RBXScriptConnection? = nil
-			local appliedUp = false
-			conn = RunService.Heartbeat:Connect(function()
-				local elapsed = os.clock() - startT
-				local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
-				if not root or elapsed >= 0.26 then
-					if conn then conn:Disconnect() end
-					return
-				end
-				local curVel = root.AssemblyLinearVelocity
-				local yVel = appliedUp and curVel.Y or upY
-				appliedUp = true
-				root.AssemblyLinearVelocity = Vector3.new(dir.X * speed, yVel, dir.Z * speed)
-			end)
+			empShoveToken += 1
+			local myToken = empShoveToken
+			local origChar = player.Character
+			if origChar then
+				local startT = os.clock()
+				local conn: RBXScriptConnection? = nil
+				local appliedUp = false
+				conn = RunService.Heartbeat:Connect(function()
+					local elapsed = os.clock() - startT
+					if empShoveToken ~= myToken or player.Character ~= origChar or elapsed >= 0.26 then
+						if conn then conn:Disconnect() end
+						return
+					end
+					local root = origChar:FindFirstChild("HumanoidRootPart") :: BasePart?
+					if not root or not root.Parent then
+						if conn then conn:Disconnect() end
+						return
+					end
+					local curVel = root.AssemblyLinearVelocity
+					local yVel = appliedUp and curVel.Y or upY
+					appliedUp = true
+					root.AssemblyLinearVelocity = Vector3.new(dir.X * speed, yVel, dir.Z * speed)
+				end)
+			end
 		end
 		addCameraTrauma(0.20)
 	elseif kind == "EMPShoveCooldown" then
@@ -2077,7 +2302,7 @@ end
 
 local function registerBossModel(inst: Instance)
 	if not inst:IsA("Model") then return end
-	if inst.Name ~= BOSS_MODEL_NAME and inst:GetAttribute("BossState") == nil then return end
+	if inst.Name ~= BOSS_MODEL_NAME then return end
 	if bossRigPending[inst] then return end
 	for _, rig in bossRigs do
 		if rig.Model == inst then return end
@@ -2372,7 +2597,7 @@ local SHELTER_SIGN_TEXT_STROKE = Color3.fromRGB(4, 8, 16)
 
 local styledShelterSigns: {[BillboardGui]: boolean} = setmetatable({}, { __mode = "k" }) :: any
 local shelterSignRecords: {{Gui: BillboardGui, Sub: TextLabel?, BaseSub: string, ShelterId: string?}} = {}
-local statusRingRecords: {{Model: Instance, Parts: {BasePart}, ShelterId: string?}} = {}
+local statusRingRecords: {{Model: Instance, Parts: {BasePart}, ShelterId: string?, DescConn: RBXScriptConnection?}} = {}
 
 local RING_COLOR_SAFE = Color3.fromRGB(0, 215, 255)
 local RING_COLOR_CONTESTED = Color3.fromRGB(255, 178, 42)
@@ -2410,7 +2635,16 @@ local function registerStatusRing(inst: Instance)
 	end
 	local attrId = inst:GetAttribute("ShelterId")
 	local sId: string? = (typeof(attrId) == "string" and attrId) or (samplePos and resolveNearestShelterId(samplePos, 45)) or nil
-	table.insert(statusRingRecords, {Model = inst, Parts = parts, ShelterId = sId})
+	local rec = {Model = inst, Parts = parts, ShelterId = sId, DescConn = nil :: RBXScriptConnection?}
+	rec.DescConn = inst.DescendantAdded:Connect(function(d: Instance)
+		if d:IsA("BasePart") then
+			table.insert(rec.Parts, d)
+			if not rec.ShelterId then
+				rec.ShelterId = resolveNearestShelterId(d.Position, 45)
+			end
+		end
+	end)
+	table.insert(statusRingRecords, rec)
 end
 
 local function styleShelterSignDescendants(gui: BillboardGui)
@@ -2471,20 +2705,24 @@ for _, tagged in CollectionService:GetTagged(SHELTER_SIGN_TAG) do
 end
 CollectionService:GetInstanceAddedSignal(SHELTER_SIGN_TAG):Connect(applyShelterSignStyle)
 
--- Fallback while Studio Edit places have not yet added the "ShelterSign" CollectionService tag (StreamingEnabled-safe)
-for _, desc in workspace:GetDescendants() do
-	if desc.Name == SHELTER_SIGN_TAG and desc:IsA("BillboardGui") then
-		applyShelterSignStyle(desc)
-	elseif desc.Name == "StatusRing" then
-		registerStatusRing(desc)
+-- Scope fallback scan/listener to Workspace.World (avoids global workspace.DescendantAdded churn on VFX/accessories)
+task.spawn(function()
+	local world = workspace:WaitForChild("World", 15)
+	if not world then return end
+	for _, desc in world:GetDescendants() do
+		if desc.Name == SHELTER_SIGN_TAG and desc:IsA("BillboardGui") then
+			applyShelterSignStyle(desc)
+		elseif desc.Name == "StatusRing" then
+			registerStatusRing(desc)
+		end
 	end
-end
-workspace.DescendantAdded:Connect(function(desc: Instance)
-	if desc.Name == SHELTER_SIGN_TAG and desc:IsA("BillboardGui") then
-		applyShelterSignStyle(desc)
-	elseif desc.Name == "StatusRing" then
-		task.defer(registerStatusRing, desc)
-	end
+	world.DescendantAdded:Connect(function(desc: Instance)
+		if desc.Name == SHELTER_SIGN_TAG and desc:IsA("BillboardGui") then
+			applyShelterSignStyle(desc)
+		elseif desc.Name == "StatusRing" then
+			task.defer(registerStatusRing, desc)
+		end
+	end)
 end)
 
 -- Drive StatusRing 3-state visuals & ShelterSign capacity labels (10Hz, lightweight)
@@ -2499,15 +2737,14 @@ task.spawn(function()
 		for i = #statusRingRecords, 1, -1 do
 			local rec = statusRingRecords[i]
 			if not rec.Model.Parent then
+				if rec.DescConn then
+					rec.DescConn:Disconnect()
+					rec.DescConn = nil
+				end
 				table.remove(statusRingRecords, i)
 				continue
 			end
 			local sRec = rec.ShelterId and shelterStates[rec.ShelterId] or nil
-			if #rec.Parts == 0 then
-				for _, d in rec.Model:GetDescendants() do
-					if d:IsA("BasePart") then table.insert(rec.Parts, d) end
-				end
-			end
 			local stName = (inWave and sRec and sRec.State) or "SAFE"
 			local col = RING_COLOR_SAFE
 			if stName == "CONTESTED" then

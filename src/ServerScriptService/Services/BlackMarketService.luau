@@ -2,6 +2,7 @@
 --!strict
 -- Deterministic 15-Minute Black Market Hot Demand List + Instant Cash Sell (Zero MemoryStore)
 
+local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
 local SSS = game:GetService("ServerScriptService")
 local ProximityPromptService = game:GetService("ProximityPromptService")
@@ -13,6 +14,7 @@ local FormatUtil = require(RS.Shared.FormatUtil)
 
 local DataProfileService = require(script.Parent.DataProfileService)
 local BountyService = require(script.Parent.BountyService)
+local CarryAndHatchService = require(script.Parent.CarryAndHatchService)
 local WorldCycleService = require(script.Parent.WorldCycleService)
 local Analytics = require(SSS:WaitForChild("Analytics"))
 
@@ -25,8 +27,12 @@ export type HotEntry = {
 
 local BlackMarketService = {}
 
+local SNAPSHOT_DEBOUNCE = 0.5
 local hotList: {HotEntry} = {}
 local hotListRefreshAt = 0
+local cachedBoardLabels: {TextLabel}? = nil
+local lastSnapshotAt: {[number]: number} = {}
+local cachedSnapshot: any = nil
 
 local function generateHotList(slotBucket: number): {HotEntry}
 	local candidates: {{Kind: string, Key: string, Label: string}} = {}
@@ -59,11 +65,12 @@ local function generateHotList(slotBucket: number): {HotEntry}
 end
 
 function BlackMarketService.RefreshHotList()
-	local now = os.time()
+	local now = math.floor(workspace:GetServerTimeNow())
 	local interval = GameConfig.BlackMarket.HotListRefreshSeconds
 	local slotBucket = math.floor(now / interval)
 	hotList = generateHotList(slotBucket)
 	hotListRefreshAt = (slotBucket + 1) * interval
+	cachedSnapshot = nil
 	BlackMarketService.UpdateWorldBoards()
 	BlackMarketService.BroadcastMarketState()
 end
@@ -106,32 +113,57 @@ function BlackMarketService.UpdateWorldBoards()
 	table.insert(lines, "INSTANT CASH SELL READY")
 	local bodyText = table.concat(lines, "\n")
 
-	local world = workspace:FindFirstChild("World")
-	local bmFolder = world and world:FindFirstChild("SafeAvenue") and world.SafeAvenue:FindFirstChild("BlackMarketTerminals")
-	if bmFolder then
-		for _, term in bmFolder:GetChildren() do
-			local screen = term:FindFirstChild("HoloScreen")
-			if screen then
-				for _, gui in screen:GetChildren() do
-					if gui:IsA("SurfaceGui") then
-						local fr = gui:FindFirstChildOfClass("Frame")
-						local body = fr and fr:FindFirstChild("HotListBody") :: TextLabel?
-						if body then body.Text = bodyText end
+	if not cachedBoardLabels then
+		local found: {TextLabel} = {}
+		local world = workspace:FindFirstChild("World")
+		local bmFolder = world and world:FindFirstChild("SafeAvenue") and world.SafeAvenue:FindFirstChild("BlackMarketTerminals")
+		if bmFolder then
+			for _, term in bmFolder:GetChildren() do
+				local screen = term:FindFirstChild("HoloScreen")
+				if screen then
+					for _, gui in screen:GetChildren() do
+						if gui:IsA("SurfaceGui") then
+							local fr = gui:FindFirstChildOfClass("Frame")
+							local body = fr and fr:FindFirstChild("HotListBody") :: TextLabel?
+							if body then
+								table.insert(found, body)
+							end
+						end
 					end
 				end
 			end
+		end
+		if #found > 0 then
+			cachedBoardLabels = found
+		end
+	end
+
+	if cachedBoardLabels then
+		for i = #cachedBoardLabels, 1, -1 do
+			local body = cachedBoardLabels[i]
+			if body and body.Parent then
+				body.Text = bodyText
+			else
+				table.remove(cachedBoardLabels, i)
+			end
+		end
+		if #cachedBoardLabels == 0 then
+			cachedBoardLabels = nil
 		end
 	end
 end
 
 function BlackMarketService.GetSnapshot()
-	return {
+	local rem = math.max(0, math.floor(hotListRefreshAt - workspace:GetServerTimeNow() + 0.5))
+	local snap = {
 		HotList = hotList,
 		RefreshAt = hotListRefreshAt,
-		RefreshRemaining = math.max(0, hotListRefreshAt - os.time()),
+		RefreshRemaining = rem,
 		SmugglerSellMult = WorldCycleService.GetSmugglerMarketMultiplier(),
 		GlobalCashMult = WorldCycleService.GetGlobalCashMultiplier(),
 	}
+	cachedSnapshot = snap
+	return snap
 end
 
 function BlackMarketService.BroadcastMarketState()
@@ -141,10 +173,22 @@ function BlackMarketService.BroadcastMarketState()
 	end
 end
 
--- Instant sell a relic from Inventory
+-- Instant sell a relic from Inventory (Safe Harbor only, blocked while carrying stolen loot)
 function BlackMarketService.HandleInstantSell(player: Player, itemUid: string): boolean
 	local prof = DataProfileService.GetProfile(player)
 	if not prof then return false end
+
+	if CarryAndHatchService.IsCarryingStolen(player) then
+		DataProfileService.Notify(player, "Return or drop stolen loot before selling at the Black Market!", "Warning", 3)
+		return false
+	end
+
+	local safeHarborZ = GameConfig.SafeHarborZ or -180
+	local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if not root or root.Position.Z < safeHarborZ then
+		DataProfileService.Notify(player, string.format("Return to the Safe Harbor (Z >= %d) to sell at the Black Market!", safeHarborZ), "Warning", 3)
+		return false
+	end
 
 	local foundIdx: number? = nil
 	for i, item in prof.Inventory do
@@ -164,19 +208,30 @@ function BlackMarketService.HandleInstantSell(player: Player, itemUid: string): 
 		return false
 	end
 
+	local def = RelicConfig.ById[item.RelicId]
+	if not def then
+		DataProfileService.Notify(player, "Invalid relic data; cannot sell.", "Warning", 2.5)
+		return false
+	end
+
 	local price, mult = BlackMarketService.GetSellPrice(item, player)
 	local streetCut = BountyService.GetStreetCutBonus(player)
+	local effectiveMult = mult * (1 + streetCut)
 	local finalPrice = math.floor(price * (1 + streetCut) + 0.5)
+	if finalPrice ~= finalPrice or finalPrice == math.huge or finalPrice < 0 then
+		DataProfileService.Notify(player, "Invalid sale price; transaction cancelled.", "Warning", 2.5)
+		return false
+	end
+
 	table.remove(prof.Inventory, foundIdx)
 	prof.Coins += finalPrice
 	prof.TotalEarned += finalPrice
 
 	Analytics.LogSource(player, "Coins", finalPrice, prof.Coins, Enum.AnalyticsEconomyTransactionType.Shop.Name, "BlackMarketSell")
-	Analytics.LogCustom(player, "BlackMarketInstantSell", finalPrice, "Mult - " .. string.format("%.1fx", mult))
+	Analytics.LogCustom(player, "BlackMarketInstantSell", finalPrice, "Mult - " .. string.format("%.1fx", effectiveMult))
 
-	local def = RelicConfig.ById[item.RelicId]
 	local cutNote = (streetCut > 0) and string.format(" (+%d%% BOUNTY CUT)", math.floor(streetCut * 100 + 0.5)) or ""
-	DataProfileService.Notify(player, string.format("SOLD %s for %s (%.1fx)%s!", def and def.Name or "Relic", FormatUtil.Cash(finalPrice), mult, cutNote), "Success", 3.5)
+	DataProfileService.Notify(player, string.format("SOLD %s for %s (%.1fx)%s!", def.Name, FormatUtil.Cash(finalPrice), effectiveMult, cutNote), "Success", 3.5)
 	DataProfileService.SyncClient(player)
 	return true
 end
@@ -185,9 +240,19 @@ function BlackMarketService.Start()
 	BlackMarketService.RefreshHotList()
 
 	local rf = RS.Remotes:WaitForChild("GetMarketSnapshot") :: RemoteFunction
-	rf.OnServerInvoke = function()
+	rf.OnServerInvoke = function(player: Player)
+		local uid = player.UserId
+		local now = os.clock()
+		if cachedSnapshot and (now - (lastSnapshotAt[uid] or 0)) < SNAPSHOT_DEBOUNCE then
+			return cachedSnapshot
+		end
+		lastSnapshotAt[uid] = now
 		return BlackMarketService.GetSnapshot()
 	end
+
+	Players.PlayerRemoving:Connect(function(player)
+		lastSnapshotAt[player.UserId] = nil
+	end)
 
 	ProximityPromptService.PromptTriggered:Connect(function(prompt: ProximityPrompt, player: Player)
 		if prompt.Name == "BlackMarketPrompt" then
@@ -198,9 +263,12 @@ function BlackMarketService.Start()
 	-- Lightweight Hot List refresh check loop
 	task.spawn(function()
 		while true do
-			task.wait(5)
-			if os.time() >= hotListRefreshAt then
-				BlackMarketService.RefreshHotList()
+			task.wait(1)
+			if workspace:GetServerTimeNow() >= hotListRefreshAt then
+				local ok, err = pcall(BlackMarketService.RefreshHotList)
+				if not ok then
+					warn("[BlackMarketService] RefreshHotList error: " .. tostring(err))
+				end
 			end
 		end
 	end)

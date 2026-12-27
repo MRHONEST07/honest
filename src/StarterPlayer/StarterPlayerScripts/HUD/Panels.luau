@@ -11,16 +11,52 @@ local UIKit = require(script.Parent.UIKit)
 local C = UIKit.Colors
 local Panels = {}
 
+local function canFireAction(ctx: any, key: string, cd: number?): boolean
+	if typeof(ctx.CanFireAction) == "function" then
+		return ctx.CanFireAction(key, cd)
+	end
+	return true
+end
+
+local function hasRequiredRarity(state: any, reqRank: number): boolean
+	for _, pData in (state.Pedestals or {}) do
+		if typeof(pData) == "table" and typeof(pData.Item) == "table" then
+			local d = RelicConfig.ById[pData.Item.RelicId]
+			if d and (GameConfig.RarityRank[d.Rarity] or 0) >= reqRank then
+				return true
+			end
+		end
+	end
+	for _, item in (state.Inventory or {}) do
+		if typeof(item) == "table" then
+			local d = RelicConfig.ById[item.RelicId]
+			if d and (GameConfig.RarityRank[d.Rarity] or 0) >= reqRank then
+				return true
+			end
+		end
+	end
+	return false
+end
+
 function Panels.RenderBlackMarket(ctx: any)
 	ctx.ModalTitleLbl.Text = "NEON BLACK MARKET - HOT DEMAND & INSTANT SELL"
 	local nextOrder = UIKit.ClearModalBody(ctx.ModalBody)
-	local marketState = ctx.MarketState
-	local state = ctx.State
+	local marketState = ctx.MarketState or {}
+	local state = ctx.State or {}
+	local isCarryingStolen = (ctx.IsCarryingStolen == true)
 
 	local hotCard = UIKit.MakeRowCard(ctx.ModalBody, nextOrder, 92, C.GOLD)
-	local rem = marketState.RefreshAt and math.max(0, marketState.RefreshAt - os.time()) or (marketState.RefreshRemaining or 0)
+	local rem: number
+	if typeof(marketState.RefreshRemaining) == "number" and typeof(ctx.MarketReceivedAt) == "number" then
+		rem = math.max(0, marketState.RefreshRemaining - (os.clock() - ctx.MarketReceivedAt))
+	elseif typeof(marketState.RefreshAt) == "number" then
+		rem = math.max(0, marketState.RefreshAt - workspace:GetServerTimeNow())
+	else
+		rem = math.max(0, tonumber(marketState.RefreshRemaining) or 0)
+	end
 	local smugglerSellMult = tonumber(ctx.SmugglerSellMult) or tonumber(marketState.SmugglerSellMult) or 1.0
 	local globalCashMult = tonumber(ctx.GlobalCashMult) or tonumber(marketState.GlobalCashMult) or 1.0
+	local streetCut = math.max(0, tonumber(ctx.StreetCut) or 0)
 	local hasDoubleCash = state.OwnedPasses and state.OwnedPasses.DoubleCash == true
 	local hasVIP = state.OwnedPasses and state.OwnedPasses.VIP == true
 	local passMult = FormatUtil.GetPassCashMultiplier(hasDoubleCash, hasVIP)
@@ -34,15 +70,23 @@ function Panels.RenderBlackMarket(ctx: any)
 	if passMult > 1.01 then
 		hotHeader ..= string.format("  |  PASS x%.1f", passMult)
 	end
-	UIKit.MakeLabel(hotCard, hotHeader, UDim2.new(0.96, 0, 0.34, 0), UDim2.new(0.02, 0, 0.06, 0), C.GOLD, {AlignLeft = true, Wrapped = true, ZIndex = 13, MinTextSize = 7, MaxTextSize = 15})
+	if streetCut > 0 then
+		hotHeader ..= string.format("  |  +%d%% BM CUT", math.floor(streetCut * 100 + 0.5))
+	end
+	UIKit.MakeLabel(hotCard, hotHeader, UDim2.new(0.96, 0, 0.34, 0), UDim2.new(0.02, 0, 0.06, 0), C.GOLD, {AlignLeft = true, Wrapped = true, ZIndex = 13, MinTextSize = 8, MaxTextSize = 15})
 
 	local hotTexts = {}
 	for _, h in (marketState.HotList or {}) do
-		table.insert(hotTexts, string.format("%s: %.1fx", h.Label, h.Multiplier))
+		if typeof(h) == "table" and h.Label and tonumber(h.Multiplier) then
+			table.insert(hotTexts, string.format("%s: %.1fx", tostring(h.Label), tonumber(h.Multiplier) :: number))
+		end
 	end
 	UIKit.MakeLabel(hotCard, #hotTexts > 0 and table.concat(hotTexts, "   |   ") or "Loading market trends...", UDim2.new(0.96, 0, 0.48, 0), UDim2.new(0.02, 0, 0.46, 0), C.WHITE, {AlignLeft = true, Wrapped = true, ZIndex = 13})
 
-	local invHeader = UIKit.MakeLabel(ctx.ModalBody, "YOUR INVENTORY RELICS (Pick up from pedestals to instant-sell or Vault-Lock for Rebirth):", UDim2.new(0.98, 0, 0, 26), UDim2.new(), C.CYAN, {AlignLeft = true, Wrapped = true, ZIndex = 12})
+	local invHeaderText = isCarryingStolen
+		and "HEIST LOCK: Deliver or drop stolen loot before selling at the Black Market!"
+		or "YOUR INVENTORY RELICS (Pick up from pedestals to instant-sell or Vault-Lock for Rebirth):"
+	local invHeader = UIKit.MakeLabel(ctx.ModalBody, invHeaderText, UDim2.new(0.98, 0, 0, 26), UDim2.new(), isCarryingStolen and C.CRIMSON or C.CYAN, {AlignLeft = true, Wrapped = true, ZIndex = 12})
 	invHeader.LayoutOrder = nextOrder()
 
 	local inv = state.Inventory or {}
@@ -53,49 +97,89 @@ function Panels.RenderBlackMarket(ctx: any)
 	end
 
 	for _, item in inv do
+		if typeof(item) ~= "table" then continue end
 		local def = RelicConfig.ById[item.RelicId]
 		if not def then continue end
 		local rCol = GameConfig.RarityColors[def.Rarity] or C.CYAN
 		local baseVal = FormatUtil.GetRelicMarketValue(item.RelicId, item.Mutations)
 		local hotMult = 1.0
 		for _, h in (marketState.HotList or {}) do
-			if h.Kind == "Series" and h.Key == def.Series then hotMult = math.max(hotMult, h.Multiplier) end
+			if typeof(h) ~= "table" or not tonumber(h.Multiplier) then continue end
+			local hMult = tonumber(h.Multiplier) :: number
+			if h.Kind == "Series" and h.Key == def.Series then hotMult = math.max(hotMult, hMult) end
 			if h.Kind == "Mutation" then
 				for _, m in (item.Mutations or {}) do
-					if m == h.Key then hotMult = math.max(hotMult, h.Multiplier) end
+					if m == h.Key then hotMult = math.max(hotMult, hMult) end
 				end
 			end
 		end
-		local multShown = hotMult * smugglerSellMult * globalCashMult * passMult
-		local sellPrice = math.floor(baseVal * multShown + 0.5)
+		local baseTotalMult = hotMult * smugglerSellMult * globalCashMult * passMult
+		local priceBeforeCut = math.floor(baseVal * baseTotalMult + 0.5)
+		local sellPrice = math.floor(priceBeforeCut * (1 + streetCut) + 0.5)
+		local displayMult = baseTotalMult * (1 + streetCut)
 
 		local row = UIKit.MakeRowCard(ctx.ModalBody, nextOrder, 68, rCol)
 		UIKit.MakeLabel(row, string.format("%s (%s) %s %s", def.Name, def.Rarity, FormatUtil.FormatMutations(item.Mutations), item.Locked and "[LOCKED]" or ""), UDim2.new(0.52, 0, 0.46, 0), UDim2.new(0.02, 0, 0.08, 0), rCol, {AlignLeft = true, ZIndex = 13})
-		UIKit.MakeLabel(row, string.format("Series: %s  |  Instant Payout: %s (%.1fx)", def.Series, FormatUtil.Cash(sellPrice), multShown), UDim2.new(0.52, 0, 0.38, 0), UDim2.new(0.02, 0, 0.56, 0), C.WHITE, {AlignLeft = true, Bold = false, ZIndex = 13})
+		UIKit.MakeLabel(row, string.format("Series: %s  |  Instant Payout: %s (%.1fx)", def.Series, FormatUtil.Cash(sellPrice), displayMult), UDim2.new(0.52, 0, 0.38, 0), UDim2.new(0.02, 0, 0.56, 0), C.WHITE, {AlignLeft = true, Bold = false, ZIndex = 13})
 
 		local lockBtn = UIKit.MakeButton(row, item.Locked and "UNLOCK" or "LOCK", UDim2.new(0.18, 0, 0.66, 0), UDim2.new(0.56, 0, 0.17, 0), item.Locked and C.GOLD or C.SURFACE_ALT, item.Locked and C.TEXT_DARK or C.WHITE, item.Locked and C.GOLD or C.OUTLINE, 13)
 		lockBtn.MouseButton1Click:Connect(function()
+			if not canFireAction(ctx, "ToggleLock:" .. tostring(item.Uid)) then return end
 			ctx.ShopAction:FireServer("ToggleLock", item.Uid)
 		end)
 
-		local sellBtn = UIKit.MakeButton(row, "SELL " .. FormatUtil.Cash(sellPrice), UDim2.new(0.22, 0, 0.66, 0), UDim2.new(0.76, 0, 0.17, 0), C.EMERALD, C.TEXT_DARK, C.EMERALD, 13)
-		sellBtn.MouseButton1Click:Connect(function()
-			ctx.ShopAction:FireServer("InstantSell", item.Uid)
-		end)
+		local canSell = (not item.Locked) and (not isCarryingStolen)
+		local sellText = isCarryingStolen and "HEIST LOCK" or (item.Locked and "VAULT LOCKED" or ("SELL " .. FormatUtil.Cash(sellPrice)))
+		local sellBg = canSell and C.EMERALD or C.MUTED
+		local sellFg = canSell and C.TEXT_DARK or C.TEXT_MUTED
+		local sellStroke = canSell and C.EMERALD or C.OUTLINE
+		local sellBtn = UIKit.MakeButton(row, sellText, UDim2.new(0.22, 0, 0.66, 0), UDim2.new(0.76, 0, 0.17, 0), sellBg, sellFg, sellStroke, 13)
+		if canSell then
+			sellBtn.MouseButton1Click:Connect(function()
+				if not canFireAction(ctx, "InstantSell:" .. tostring(item.Uid)) then return end
+				ctx.ShopAction:FireServer("InstantSell", item.Uid)
+			end)
+		end
 	end
 end
 
 function Panels.RenderForge(ctx: any)
-	ctx.ModalTitleLbl.Text = "ABYSS FUSION FORGE - 3-TO-1 SYNTHESIS"
+	local reqCount = (GameConfig.Fusion and GameConfig.Fusion.RequiredCount) or 3
+	local secretPct = math.floor(((GameConfig.Fusion and GameConfig.Fusion.MythicSecretChance) or 0.15) * 100 + 0.5)
+	ctx.ModalTitleLbl.Text = string.format("ABYSS FUSION FORGE - %d-TO-1 SYNTHESIS", reqCount)
 	local nextOrder = UIKit.ClearModalBody(ctx.ModalBody)
-	local state = ctx.State
+	local state = ctx.State or {}
 
-	local counts: {[string]: number} = {Common = 0, Rare = 0, Epic = 0, Legendary = 0, Mythic = 0}
+	local byRarity: {[string]: {any}} = {Common = {}, Rare = {}, Epic = {}, Legendary = {}, Mythic = {}}
+	local unlockedByUid: {[string]: string} = {}
 	for _, item in (state.Inventory or {}) do
-		if not item.Locked then
+		if typeof(item) == "table" and not item.Locked and typeof(item.Uid) == "string" then
 			local def = RelicConfig.ById[item.RelicId]
-			if def and counts[def.Rarity] ~= nil then
-				counts[def.Rarity] += 1
+			if def and byRarity[def.Rarity] ~= nil then
+				table.insert(byRarity[def.Rarity], {
+					Item = item,
+					Def = def,
+					Val = FormatUtil.GetRelicMarketValue(item.RelicId, item.Mutations),
+				})
+				unlockedByUid[item.Uid] = def.Rarity
+			end
+		end
+	end
+	for _, list in byRarity do
+		table.sort(list, function(a, b)
+			if a.Val ~= b.Val then return a.Val < b.Val end
+			return a.Item.Uid < b.Item.Uid
+		end)
+	end
+
+	local pickRarity = (typeof(ctx.ActiveForgePickRarity) == "string" and ctx.ActiveForgePickRarity ~= "") and ctx.ActiveForgePickRarity or nil
+	local selectedUids: {string} = {}
+	local selectedSet: {[string]: boolean} = {}
+	if pickRarity and typeof(ctx.SelectedFuseUids) == "table" then
+		for _, uid in ctx.SelectedFuseUids do
+			if typeof(uid) == "string" and unlockedByUid[uid] == pickRarity and not selectedSet[uid] and #selectedUids < reqCount then
+				selectedSet[uid] = true
+				table.insert(selectedUids, uid)
 			end
 		end
 	end
@@ -105,21 +189,118 @@ function Panels.RenderForge(ctx: any)
 		{In = "Rare", Out = "Epic"},
 		{In = "Epic", Out = "Legendary"},
 		{In = "Legendary", Out = "Mythic"},
-		{In = "Mythic", Out = "Secret (15%) / High Mythic"},
+		{In = "Mythic", Out = string.format("Secret (%d%%) / High Mythic", secretPct)},
 	}
 	for _, pr in pairsList do
-		local have = counts[pr.In] or 0
-		local ready = have >= 3
+		local list = byRarity[pr.In] or {}
+		local have = #list
+		local ready = have >= reqCount
+		local isPicking = (pickRarity == pr.In)
 		local rCol = GameConfig.RarityColors[pr.In] or C.CYAN
-		local row = UIKit.MakeRowCard(ctx.ModalBody, nextOrder, 66, ready and C.EMERALD or rCol)
-		UIKit.MakeLabel(row, string.format("Fuse 3x %s  ->  1x %s", pr.In, pr.Out), UDim2.new(0.68, 0, 0.46, 0), UDim2.new(0.02, 0, 0.08, 0), rCol, {AlignLeft = true, ZIndex = 13})
-		UIKit.MakeLabel(row, string.format("Unlocked in Inventory: %d / 3", have), UDim2.new(0.68, 0, 0.38, 0), UDim2.new(0.02, 0, 0.56, 0), C.WHITE, {AlignLeft = true, Bold = false, ZIndex = 13})
+		local row = UIKit.MakeRowCard(ctx.ModalBody, nextOrder, 68, isPicking and C.GOLD or (ready and C.EMERALD or rCol))
+		UIKit.MakeLabel(row, string.format("Fuse %dx %s  ->  1x %s", reqCount, pr.In, pr.Out), UDim2.new(0.54, 0, 0.46, 0), UDim2.new(0.02, 0, 0.08, 0), rCol, {AlignLeft = true, ZIndex = 13})
+		UIKit.MakeLabel(row, string.format("Unlocked: %d / %d  (Auto picks lowest value)", have, reqCount), UDim2.new(0.54, 0, 0.38, 0), UDim2.new(0.02, 0, 0.56, 0), C.WHITE, {AlignLeft = true, Bold = false, ZIndex = 13})
 
-		local fBtn = UIKit.MakeButton(row, ready and "FUSE 3 -> 1" or "NEED 3", UDim2.new(0.24, 0, 0.66, 0), UDim2.new(0.74, 0, 0.17, 0), ready and C.MAGENTA or C.MUTED, ready and C.PURE_WHITE or C.TEXT_MUTED, ready and C.MAGENTA or C.OUTLINE, 13)
+		local pickBtn = UIKit.MakeButton(
+			row,
+			isPicking and "HIDE PICK" or string.format("PICK %d", reqCount),
+			UDim2.new(0.18, 0, 0.66, 0),
+			UDim2.new(0.58, 0, 0.17, 0),
+			isPicking and C.GOLD or (ready and C.SURFACE_ALT or C.MUTED),
+			isPicking and C.TEXT_DARK or (ready and C.WHITE or C.TEXT_MUTED),
+			isPicking and C.GOLD or (ready and C.CYAN or C.OUTLINE),
+			13
+		)
+		if ready then
+			pickBtn.MouseButton1Click:Connect(function()
+				if ctx.SetForgePickRarity then
+					ctx.SetForgePickRarity(isPicking and nil or pr.In)
+				end
+				ctx.RenderActiveModal()
+			end)
+		end
+
+		local fBtn = UIKit.MakeButton(
+			row,
+			ready and string.format("AUTO %d->1", reqCount) or string.format("NEED %d", reqCount),
+			UDim2.new(0.20, 0, 0.66, 0),
+			UDim2.new(0.78, 0, 0.17, 0),
+			ready and C.MAGENTA or C.MUTED,
+			ready and C.PURE_WHITE or C.TEXT_MUTED,
+			ready and C.MAGENTA or C.OUTLINE,
+			13
+		)
 		if ready then
 			fBtn.MouseButton1Click:Connect(function()
-				ctx.ShopAction:FireServer("FuseRelics", pr.In)
+				if not canFireAction(ctx, "FuseRelics:" .. pr.In) then return end
+				ctx.ShopAction:FireServer("FuseRelics", pr.In, "")
 			end)
+		end
+
+		if isPicking and ready then
+			local hdr = UIKit.MakeRowCard(ctx.ModalBody, nextOrder, 44, C.GOLD)
+			UIKit.MakeLabel(
+				hdr,
+				string.format("SELECT %d %s RELICS (%d / %d SELECTED)", reqCount, string.upper(pr.In), #selectedUids, reqCount),
+				UDim2.new(0.62, 0, 0.78, 0),
+				UDim2.new(0.02, 0, 0.11, 0),
+				C.GOLD,
+				{AlignLeft = true, ZIndex = 13, MinTextSize = 8, MaxTextSize = 14}
+			)
+			local selReady = (#selectedUids == reqCount)
+			local confirmBtn = UIKit.MakeButton(
+				hdr,
+				selReady and "FUSE SELECTED" or string.format("PICK %d MORE", reqCount - #selectedUids),
+				UDim2.new(0.32, 0, 0.74, 0),
+				UDim2.new(0.66, 0, 0.13, 0),
+				selReady and C.EMERALD or C.MUTED,
+				selReady and C.TEXT_DARK or C.TEXT_MUTED,
+				selReady and C.EMERALD or C.OUTLINE,
+				13
+			)
+			if selReady then
+				confirmBtn.MouseButton1Click:Connect(function()
+					if not canFireAction(ctx, "FuseRelicsSel:" .. pr.In) then return end
+					local uidCsv = table.concat(selectedUids, ",")
+					if #uidCsv <= 200 then
+						ctx.ShopAction:FireServer("FuseRelics", pr.In, uidCsv)
+						if ctx.SetForgePickRarity then
+							ctx.SetForgePickRarity(nil)
+						end
+					end
+				end)
+			end
+
+			for _, entry in list do
+				local it = entry.Item
+				local def = entry.Def
+				local isSel = selectedSet[it.Uid] == true
+				local pickRow = UIKit.MakeRowCard(ctx.ModalBody, nextOrder, 48, isSel and C.EMERALD or C.OUTLINE)
+				UIKit.MakeLabel(
+					pickRow,
+					string.format("%s %s  ·  %s", def.Name, FormatUtil.FormatMutations(it.Mutations), FormatUtil.Cash(entry.Val)),
+					UDim2.new(0.72, 0, 0.78, 0),
+					UDim2.new(0.02, 0, 0.11, 0),
+					isSel and C.EMERALD or C.WHITE,
+					{AlignLeft = true, ZIndex = 13, MinTextSize = 8, MaxTextSize = 14}
+				)
+				local togBtn = UIKit.MakeButton(
+					pickRow,
+					isSel and "SELECTED ✓" or "SELECT",
+					UDim2.new(0.22, 0, 0.74, 0),
+					UDim2.new(0.76, 0, 0.13, 0),
+					isSel and C.EMERALD or C.SURFACE_ALT,
+					isSel and C.TEXT_DARK or C.WHITE,
+					isSel and C.EMERALD or C.OUTLINE,
+					13
+				)
+				togBtn.MouseButton1Click:Connect(function()
+					if ctx.ToggleFuseUid then
+						ctx.ToggleFuseUid(pr.In, it.Uid, reqCount)
+					end
+					ctx.RenderActiveModal()
+				end)
+			end
 		end
 	end
 end
@@ -175,8 +356,9 @@ function Panels.RenderUpgrades(ctx: any)
 
 		local btnText = isMax and "MAXED" or ("BUY " .. FormatUtil.Cash(cost))
 		local buyBtn = UIKit.MakeButton(row, btnText, UDim2.new(0.26, 0, 0.68, 0), UDim2.new(0.72, 0, 0.16, 0), isMax and C.MUTED or (canAfford and C.EMERALD or C.MUTED), canAfford and C.TEXT_DARK or C.TEXT_MUTED, canAfford and C.EMERALD or C.OUTLINE, 13)
-		if not isMax then
+		if canAfford then
 			buyBtn.MouseButton1Click:Connect(function()
+				if not canFireAction(ctx, "BuyUpgrade:" .. upgId) then return end
 				ctx.ShopAction:FireServer("BuyUpgrade", upgId)
 			end)
 		end
@@ -297,7 +479,7 @@ function Panels.RenderIndex(ctx: any)
 	-- Rarity Filter Bar
 	local filterBar = Instance.new("Frame")
 	filterBar.LayoutOrder = nextOrder()
-	filterBar.Size = UDim2.new(0.98, 0, 0, 32)
+	filterBar.Size = UDim2.new(0.98, 0, 0, ctx.IsCompact and 44 or 38)
 	filterBar.BackgroundTransparency = 1
 	filterBar.ZIndex = 12
 	filterBar.Parent = ctx.ModalBody
@@ -472,11 +654,20 @@ function Panels.RenderRebirth(ctx: any)
 	UIKit.MakeLabel(fairCard, "FAIR REBIRTH RULES: Resets ordinary Cash, basic upgrades & unlocked relics. YOU KEEP: Full Relic Index, All Game Passes, All 3 Gadgets, and up to 4 VAULT-LOCKED Relics!", UDim2.new(0.96, 0, 0.84, 0), UDim2.new(0.02, 0, 0.08, 0), C.CYAN, {Bold = false, Wrapped = true, ZIndex = 13})
 
 	local canCash = (state.Coins or 0) >= nextTier.CostCoins
-	local rebBtn = UIKit.MakeButton(ctx.ModalBody, canCash and ("ASCEND TO REBIRTH " .. nextTier.Level) or ("NEED " .. FormatUtil.Cash(nextTier.CostCoins)), UDim2.new(0.98, 0, 0, 56), UDim2.new(), canCash and C.GOLD or C.MUTED, canCash and C.TEXT_DARK or C.TEXT_MUTED, canCash and C.GOLD or C.OUTLINE, 13)
+	local reqRank = GameConfig.RarityRank[nextTier.RequiredRarity] or 3
+	local hasRelic = hasRequiredRarity(state, reqRank)
+	local canRebirth = canCash and hasRelic
+	local btnLabel = canRebirth
+		and ("ASCEND TO REBIRTH " .. nextTier.Level)
+		or (not canCash and ("NEED " .. FormatUtil.Cash(nextTier.CostCoins)) or ("NEED " .. nextTier.RequiredRarity .. "+ RELIC"))
+	local rebBtn = UIKit.MakeButton(ctx.ModalBody, btnLabel, UDim2.new(0.98, 0, 0, 56), UDim2.new(), canRebirth and C.GOLD or C.MUTED, canRebirth and C.TEXT_DARK or C.TEXT_MUTED, canRebirth and C.GOLD or C.OUTLINE, 13)
 	rebBtn.LayoutOrder = nextOrder()
-	rebBtn.MouseButton1Click:Connect(function()
-		ctx.ShopAction:FireServer("DoRebirth")
-	end)
+	if canRebirth then
+		rebBtn.MouseButton1Click:Connect(function()
+			if not canFireAction(ctx, "DoRebirth", 0.5) then return end
+			ctx.ShopAction:FireServer("DoRebirth")
+		end)
+	end
 end
 
 function Panels.RenderRewards(ctx: any)
@@ -496,6 +687,7 @@ function Panels.RenderRewards(ctx: any)
 	local claimBtn = UIKit.MakeButton(dCard, state.CanClaimDaily and "CLAIM DAILY!" or "CLAIMED", UDim2.new(0.25, 0, 0.58, 0), UDim2.new(0.73, 0, 0.21, 0), state.CanClaimDaily and C.EMERALD or C.MUTED, state.CanClaimDaily and C.TEXT_DARK or C.TEXT_MUTED, state.CanClaimDaily and C.EMERALD or C.OUTLINE, 13)
 	if state.CanClaimDaily then
 		claimBtn.MouseButton1Click:Connect(function()
+			if not canFireAction(ctx, "ClaimDaily", 0.4) then return end
 			ctx.ActionRequest:FireServer("ClaimDaily")
 		end)
 	end
@@ -514,6 +706,7 @@ function Panels.RenderRewards(ctx: any)
 	local spinBtn = UIKit.MakeButton(wCard, spins > 0 and ("SPIN (" .. spins .. ")") or "PLAY TO EARN", UDim2.new(0.24, 0, 0.56, 0), UDim2.new(0.74, 0, 0.22, 0), spins > 0 and C.GOLD or C.MUTED, spins > 0 and C.TEXT_DARK or C.TEXT_MUTED, spins > 0 and C.GOLD or C.OUTLINE, 13)
 	if spins > 0 then
 		spinBtn.MouseButton1Click:Connect(function()
+			if not canFireAction(ctx, "SpinWheel", 0.4) then return end
 			ctx.ActionRequest:FireServer("SpinWheel")
 		end)
 	end
@@ -607,6 +800,7 @@ function Panels.RenderShop(ctx: any)
 			)
 			if not owned then
 				b.MouseButton1Click:Connect(function()
+					if not canFireAction(ctx, "BuyPass:" .. passKey, 0.5) then return end
 					ctx.ShopAction:FireServer("BuyPass", passKey)
 				end)
 			end
@@ -656,6 +850,7 @@ function Panels.RenderShop(ctx: any)
 			)
 			if not btnDisabled then
 				b.MouseButton1Click:Connect(function()
+					if not canFireAction(ctx, "BuyProduct:" .. prodKey, 0.5) then return end
 					ctx.ShopAction:FireServer("BuyProduct", prodKey)
 				end)
 			end

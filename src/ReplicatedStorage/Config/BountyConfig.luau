@@ -19,11 +19,18 @@ export type BountyTierDef = {
 local BountyConfig = {}
 
 BountyConfig.MaxBounty = 100000
+BountyConfig.LaunderSafeZ = -180 -- Safe Harbor boundary (matches GameConfig.SafeHarborZ)
 BountyConfig.LaunderRate = 0.40
 BountyConfig.DeliveryDividendRate = 0.15
 BountyConfig.TsunamiSurvivalRate = 0.25
 BountyConfig.TsunamiSurvivalCap = 2500
 BountyConfig.EnforcerFineRate = 0.20
+BountyConfig.HeatFreshSeconds = 60
+BountyConfig.HeatCooldownRatePerSec = 0.02
+BountyConfig.HeatCooldownMinPerSec = 100
+BountyConfig.PvPClaimRate = 0.60
+BountyConfig.PvPClaimPairCooldownSec = 90
+BountyConfig.RaidStealBountyPairCooldownSec = 60
 BountyConfig.DroneSafeDespawnSec = 8.0
 BountyConfig.DroneHitCooldownSec = 3.5
 BountyConfig.LaserRadius = 11.0
@@ -90,7 +97,7 @@ BountyConfig.Tiers = {
 } :: {BountyTierDef}
 
 function BountyConfig.GetTierForBounty(bounty: number): BountyTierDef?
-	if bounty <= 0 then
+	if bounty ~= bounty or bounty <= 0 then
 		return nil
 	end
 	local chosen: BountyTierDef? = nil
@@ -103,7 +110,7 @@ function BountyConfig.GetTierForBounty(bounty: number): BountyTierDef?
 end
 
 function BountyConfig.GetTierIndex(bounty: number): number
-	if bounty <= 0 then
+	if bounty ~= bounty or bounty <= 0 then
 		return 0
 	end
 	local idx = 0

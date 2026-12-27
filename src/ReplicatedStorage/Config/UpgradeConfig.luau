@@ -78,7 +78,7 @@ UpgradeConfig.Upgrades = {
 		Id = "PedestalSlots",
 		Category = "Base",
 		Name = "Expand Pedestals",
-		Description = "Unlock additional display pedestals (+2 slots per upgrade, up to 8/floor; Rebirth unlocks 2F & 3F).",
+		Description = "Unlock +2 display pedestals per level (R0: max Lv.2/8 · R1: Lv.6/16 · R2+: Lv.10/24).",
 		MaxLevel = 10,
 		BaseCost = 350,
 		CostScale = 2.4,
@@ -140,9 +140,9 @@ function UpgradeConfig.GetCost(upgradeId: string, currentLevel: number): number
 	return math.floor(u.BaseCost * (u.CostScale ^ currentLevel))
 end
 
--- Compute authoritative WalkSpeed for a player
+-- Compute authoritative WalkSpeed for a player (capped below Gold wave speed 102 stud/s)
 function UpgradeConfig.GetBaseWalkSpeed(speedLevel: number, isSprinting: boolean): number
-	-- Default Roblox WalkSpeed is 16; Lv.1 gives +18% (~18.9) matching GDD Section 2.1!
+	-- Base walk speed is 17.5; Lv.1 gives +18% (20.65 walk / 27.26 sprint).
 	local mult = 1
 	if speedLevel >= 1 then
 		if speedLevel <= 10 then
@@ -156,7 +156,7 @@ function UpgradeConfig.GetBaseWalkSpeed(speedLevel: number, isSprinting: boolean
 	if isSprinting then
 		speed *= 1.32
 	end
-	return speed
+	return math.min(isSprinting and 95 or 72, speed)
 end
 
 function UpgradeConfig.GetSpeedTrainRequired(speedLevel: number): number

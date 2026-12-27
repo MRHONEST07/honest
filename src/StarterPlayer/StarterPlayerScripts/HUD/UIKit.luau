@@ -45,16 +45,36 @@ export type LabelOpts = {
 	MaxTextSize: number?,
 }
 
+function UIKit.MakeDebouncer(defaultSec: number?): (string, number?) -> boolean
+	local fallback = defaultSec or 0.20
+	local lastAt: {[string]: number} = {}
+	return function(key: string, sec: number?): boolean
+		local now = os.clock()
+		local cd = sec or fallback
+		if (now - (lastAt[key] or -math.huge)) < cd then
+			return false
+		end
+		lastAt[key] = now
+		return true
+	end
+end
+
 function UIKit.StyleCard(frame: GuiObject, strokeColor: Color3?, radius: number?, thickness: number?)
-	local cr = Instance.new("UICorner")
+	local cr = frame:FindFirstChildOfClass("UICorner")
+	if not cr then
+		cr = Instance.new("UICorner")
+		cr.Parent = frame
+	end
 	cr.CornerRadius = UDim.new(0, radius or 12)
-	cr.Parent = frame
-	local st = Instance.new("UIStroke")
+	local st = frame:FindFirstChildOfClass("UIStroke")
+	if not st then
+		st = Instance.new("UIStroke")
+		st.Parent = frame
+	end
 	st.Color = strokeColor or UIKit.Colors.OUTLINE
 	st.Thickness = thickness or 1.6
 	st.Transparency = 0.10
 	st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-	st.Parent = frame
 end
 
 function UIKit.MakeLabel(parent: Instance, text: string, size: UDim2, pos: UDim2, color: Color3?, opts: LabelOpts?): TextLabel
@@ -65,13 +85,14 @@ function UIKit.MakeLabel(parent: Instance, text: string, size: UDim2, pos: UDim2
 	l.BackgroundTransparency = 1
 	l.Font = (o.Bold == false) and Enum.Font.GothamMedium or Enum.Font.GothamBlack
 	l.Text = text
+	l.RichText = false
 	l.TextColor3 = color or UIKit.Colors.WHITE
 	l.TextScaled = true
 	if o.AlignLeft then l.TextXAlignment = Enum.TextXAlignment.Left end
 	if o.Wrapped then l.TextWrapped = true end
 	if o.ZIndex then l.ZIndex = o.ZIndex end
 	local tc = Instance.new("UITextSizeConstraint")
-	tc.MinTextSize = o.MinTextSize or 8
+	tc.MinTextSize = o.MinTextSize or 9
 	tc.MaxTextSize = o.MaxTextSize or 28
 	tc.Parent = l
 	l.Parent = parent
@@ -85,6 +106,7 @@ function UIKit.MakeButton(parent: Instance, text: string, size: UDim2, pos: UDim
 	b.BackgroundColor3 = bgColor
 	b.Font = Enum.Font.GothamBlack
 	b.Text = text
+	b.RichText = false
 	b.TextColor3 = textColor or UIKit.Colors.PURE_WHITE
 	b.TextScaled = true
 	b.AutoButtonColor = true
@@ -92,7 +114,7 @@ function UIKit.MakeButton(parent: Instance, text: string, size: UDim2, pos: UDim
 	b.Parent = parent
 	UIKit.StyleCard(b, strokeColor or UIKit.Colors.OUTLINE, 10, 1.6)
 	local tc = Instance.new("UITextSizeConstraint")
-	tc.MinTextSize = 7
+	tc.MinTextSize = 8
 	tc.MaxTextSize = 20
 	tc.Parent = b
 	local pad = Instance.new("UIPadding")
@@ -106,19 +128,27 @@ end
 
 function UIKit.ClearModalBody(modalBody: ScrollingFrame): () -> number
 	local order = 0
+	local pad = modalBody:FindFirstChildOfClass("UIPadding")
+	local list = modalBody:FindFirstChildOfClass("UIListLayout")
 	for _, c in modalBody:GetChildren() do
-		c:Destroy()
+		if c ~= pad and c ~= list then
+			c:Destroy()
+		end
 	end
-	local pad = Instance.new("UIPadding")
-	pad.PaddingTop = UDim.new(0, 4)
-	pad.PaddingLeft = UDim.new(0, 4)
-	pad.PaddingRight = UDim.new(0, 4)
-	pad.PaddingBottom = UDim.new(0, 8)
-	pad.Parent = modalBody
-	local list = Instance.new("UIListLayout")
-	list.SortOrder = Enum.SortOrder.LayoutOrder
-	list.Padding = UDim.new(0, 8)
-	list.Parent = modalBody
+	if not pad then
+		pad = Instance.new("UIPadding")
+		pad.PaddingTop = UDim.new(0, 4)
+		pad.PaddingLeft = UDim.new(0, 4)
+		pad.PaddingRight = UDim.new(0, 4)
+		pad.PaddingBottom = UDim.new(0, 8)
+		pad.Parent = modalBody
+	end
+	if not list then
+		list = Instance.new("UIListLayout")
+		list.SortOrder = Enum.SortOrder.LayoutOrder
+		list.Padding = UDim.new(0, 8)
+		list.Parent = modalBody
+	end
 	return function()
 		order += 1
 		return order

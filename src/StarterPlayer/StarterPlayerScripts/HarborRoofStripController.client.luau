@@ -21,8 +21,12 @@ type StripEntry = {
 	Parts: {Part},
 	State: string,
 	UsingFallback: boolean,
+	RefitQueued: boolean,
+	CenterPos: Vector3?,
 	Conns: {RBXScriptConnection},
 }
+
+local ALERT_CULL_DIST_SQ = 520 * 520
 
 local entries: {[Model]: StripEntry} = {}
 local alertEntries: {[Model]: StripEntry} = {}
@@ -49,11 +53,18 @@ local function ensureBlinkLoop()
 		while next(alertEntries) ~= nil do
 			alertRedPhase = not alertRedPhase
 			local col = alertRedPhase and COLOR_ALERT_RED or COLOR_ALERT_BLUE
+			local cam = workspace.CurrentCamera
+			local camPos = cam and cam.CFrame.Position or nil
 			for base, entry in alertEntries do
 				if not base.Parent or entry.State ~= "ALERT" then
 					alertEntries[base] = nil
-				else
+				elseif not camPos or not entry.CenterPos then
 					applyPartsVisual(entry, col, 0)
+				else
+					local d = entry.CenterPos - camPos
+					if (d.X * d.X + d.Y * d.Y + d.Z * d.Z) <= ALERT_CULL_DIST_SQ then
+						applyPartsVisual(entry, col, 0)
+					end
 				end
 			end
 			task.wait(ALERT_BLINK_INTERVAL)
@@ -115,7 +126,15 @@ local function computeRoofFrame(base: Model): (CFrame?, number, number, number, 
 
 	local floor1 = base:FindFirstChild("Floor1")
 	if floor1 and floor1:IsA("BasePart") then
-		return floor1.CFrame, floor1.Size.X, floor1.Size.Z, 47.0 + STRIP_HEIGHT * 0.5 + 0.02, true
+		local ok, bbCF, bbSize = pcall(function()
+			return base:GetBoundingBox()
+		end)
+		local fallbackTop = 47.0
+		if ok and bbSize.Y > 4 then
+			local relTop = (floor1.CFrame:Inverse() * bbCF).Position.Y + bbSize.Y * 0.5
+			fallbackTop = math.clamp(relTop, 8.0, 96.0)
+		end
+		return floor1.CFrame, floor1.Size.X, floor1.Size.Z, fallbackTop + STRIP_HEIGHT * 0.5 + 0.02, true
 	end
 
 	return nil, 0, 0, 0, true
@@ -156,6 +175,7 @@ local function mountOrRefitStrip(entry: StripEntry)
 		return
 	end
 	entry.UsingFallback = usingFallback
+	entry.CenterPos = (refCF * CFrame.new(0, localY, 0)).Position
 
 	local folder = entry.Folder
 	if not folder or not folder.Parent then
@@ -211,6 +231,29 @@ local function cleanupBase(base: Model)
 	table.clear(entry.Parts)
 end
 
+local function hasMissingStripParts(entry: StripEntry): boolean
+	if #entry.Parts < 4 then
+		return true
+	end
+	for _, p in entry.Parts do
+		if not p.Parent then
+			return true
+		end
+	end
+	return false
+end
+
+local function queueRefit(entry: StripEntry)
+	if entry.RefitQueued then return end
+	entry.RefitQueued = true
+	task.defer(function()
+		entry.RefitQueued = false
+		if entries[entry.Base] and entry.Base.Parent then
+			mountOrRefitStrip(entry)
+		end
+	end)
+end
+
 local function registerBase(inst: Instance)
 	if not inst:IsA("Model") or entries[inst] then
 		return
@@ -221,13 +264,19 @@ local function registerBase(inst: Instance)
 		Parts = {},
 		State = "AVAILABLE",
 		UsingFallback = true,
+		RefitQueued = false,
+		CenterPos = nil,
 		Conns = {},
 	}
 	entries[inst] = entry
 
 	local function onStateChanged()
 		if entries[inst] then
-			applyEntryState(entry)
+			if hasMissingStripParts(entry) then
+				queueRefit(entry)
+			else
+				applyEntryState(entry)
+			end
 		end
 	end
 
@@ -236,13 +285,14 @@ local function registerBase(inst: Instance)
 	table.insert(entry.Conns, inst:GetAttributeChangedSignal("ShieldProtected"):Connect(onStateChanged))
 	table.insert(entry.Conns, inst.DescendantAdded:Connect(function(desc: Instance)
 		if (desc.Name == "Roof_Slab" or desc.Name == "Parapet_Front" or desc.Name == "Floor1") and desc:IsA("BasePart") then
-			if #entry.Parts == 0 or entry.UsingFallback then
-				task.defer(function()
-					if entries[inst] and inst.Parent then
-						mountOrRefitStrip(entry)
-					end
-				end)
+			if hasMissingStripParts(entry) or entry.UsingFallback then
+				queueRefit(entry)
 			end
+		end
+	end))
+	table.insert(entry.Conns, inst.DescendantRemoving:Connect(function(desc: Instance)
+		if desc.Parent == entry.Folder then
+			queueRefit(entry)
 		end
 	end))
 	table.insert(entry.Conns, inst.Destroying:Connect(function()
@@ -253,8 +303,12 @@ local function registerBase(inst: Instance)
 end
 
 task.spawn(function()
-	local world = workspace:WaitForChild("World")
-	local basesFolder = world:WaitForChild("Bases")
+	local world = workspace:WaitForChild("World", 15)
+	local basesFolder = world and world:WaitForChild("Bases", 15)
+	if not basesFolder then
+		warn("[HarborRoofStripController] Workspace.World.Bases not found within 15s; roof strips disabled.")
+		return
+	end
 	for _, child in basesFolder:GetChildren() do
 		registerBase(child)
 	end
