@@ -10,17 +10,35 @@ local FormatUtil = {}
 
 local SUFFIXES = {"", "K", "M", "B", "T", "Qa", "Qi"}
 
+function FormatUtil.IsFiniteNumber(n: any): boolean
+	return typeof(n) == "number" and n == n and n ~= math.huge and n ~= -math.huge
+end
+
 function FormatUtil.Cash(n: number): string
-	local abs = math.abs(n)
-	if abs < 1000 then
-		return "$" .. tostring(math.floor(n + 0.5))
+	if not FormatUtil.IsFiniteNumber(n) then
+		return "$0"
 	end
-	local tier = math.min(#SUFFIXES, math.floor(math.log10(abs) / 3) + 1)
-	local scaled = n / (1000 ^ (tier - 1))
-	return string.format("$%.2f%s", scaled, SUFFIXES[tier])
+	local abs = math.abs(n)
+	if abs < 999.5 then
+		local rounded = math.floor(abs + 0.5)
+		if rounded == 0 then
+			return "$0"
+		end
+		return (n < 0 and "-$" or "$") .. tostring(rounded)
+	end
+	local tier = math.max(2, math.min(#SUFFIXES, math.floor(math.log10(abs) / 3) + 1))
+	local scaled = abs / (1000 ^ (tier - 1))
+	while scaled >= 999.995 and tier < #SUFFIXES do
+		tier += 1
+		scaled = abs / (1000 ^ (tier - 1))
+	end
+	return string.format("%s$%.2f%s", n < 0 and "-" or "", scaled, SUFFIXES[tier])
 end
 
 function FormatUtil.Time(seconds: number): string
+	if not FormatUtil.IsFiniteNumber(seconds) then
+		return "0:00"
+	end
 	local s = math.max(0, math.floor(seconds + 0.5))
 	local m = math.floor(s / 60)
 	local rem = s % 60
@@ -116,11 +134,13 @@ function FormatUtil.GetCollectionProgress(
 	if unlockedRelics then
 		for key, unlocked in unlockedRelics do
 			if unlocked == true then
-				unlockedCombos += 1
 				local relicId = FormatUtil.ParseRelicComboKey(key)
-				if RelicConfig.ById[relicId] and not speciesSeen[relicId] then
-					speciesSeen[relicId] = true
-					unlockedSpecies += 1
+				if RelicConfig.ById[relicId] then
+					unlockedCombos += 1
+					if not speciesSeen[relicId] then
+						speciesSeen[relicId] = true
+						unlockedSpecies += 1
+					end
 				end
 			end
 		end

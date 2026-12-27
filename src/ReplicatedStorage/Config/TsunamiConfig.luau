@@ -168,7 +168,7 @@ TsunamiConfig.Shove = {
 TsunamiConfig.Shelters = {
 	{Id = "Shelter_Z1_A",  ZoneId = "Zone1",  Label = "S1 · DOME 1",       Center = Vector3.new(0, 0.90, -250),     Radius = 8.0, Height = 12.8, FloorY = 0.0,   DeckY = 0.90,   PadYUp = 2.0, PadYDown = 2.0},
 	{Id = "Shelter_Z2_B",  ZoneId = "Zone2",  Label = "S2 · DOME 2",       Center = Vector3.new(0, 8.90, -595),     Radius = 8.0, Height = 12.8, FloorY = 8.0,   DeckY = 8.90,   PadYUp = 2.0, PadYDown = 2.0},
-	{Id = "Shelter_Z3_A",  ZoneId = "Zone3",  Label = "S3 · DOME 3",       Center = Vector3.new(-54, 22.90, -720),  Radius = 8.0, Height = 12.8, FloorY = 16.0,  DeckY = 22.90,  PadYUp = 2.0, PadYDown = 2.0},
+	{Id = "Shelter_Z3_A",  ZoneId = "Zone3",  Label = "S3 · DOME 3",       Center = Vector3.new(-54, 22.90, -720),  Radius = 8.0, Height = 12.8, FloorY = 16.0,  DeckY = 22.90,  PadYUp = 2.0, PadYDown = 2.0}, -- Elevated skyway deck (+6.9 studs above FloorY)
 	{Id = "Shelter_Z4_A",  ZoneId = "Zone4",  Label = "S4 · DOME 4",       Center = Vector3.new(0, 24.90, -990),    Radius = 8.0, Height = 12.8, FloorY = 24.0,  DeckY = 24.90,  PadYUp = 2.0, PadYDown = 2.0},
 	{Id = "Shelter_Z5_A",  ZoneId = "Zone5",  Label = "S5 · DOME 5",       Center = Vector3.new(-68, 32.90, -1150), Radius = 8.0, Height = 12.8, FloorY = 32.0,  DeckY = 32.90,  PadYUp = 2.0, PadYDown = 2.0},
 	{Id = "Shelter_Z6_A",  ZoneId = "Zone6",  Label = "S6 · SUMMIT DOME",  Center = Vector3.new(-56, 42.90, -1460), Radius = 8.0, Height = 12.8, FloorY = 42.0,  DeckY = 42.90,  PadYUp = 2.0, PadYDown = 2.0},
@@ -185,7 +185,9 @@ TsunamiConfig.Shelters = {
 } :: {ShelterDef}
 
 function TsunamiConfig.IsInTrackHitBounds(pos: Vector3): boolean
-	return pos.X >= -114 and pos.X <= 114 and pos.Z < -180 and pos.Z >= -4055
+	local maxAbsX = TsunamiConfig.Track.HalfWidth + 4
+	local minZ = TsunamiConfig.Track.StartZ - 10
+	return pos.X >= -maxAbsX and pos.X <= maxAbsX and pos.Z < TsunamiConfig.Track.EndZ and pos.Z >= minZ
 end
 
 function TsunamiConfig.GetFloorYAtZ(z: number): number

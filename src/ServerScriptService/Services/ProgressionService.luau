@@ -16,9 +16,11 @@ local FormatUtil = require(RS.Shared.FormatUtil)
 
 local DataProfileService = require(script.Parent.DataProfileService)
 local BaseService = require(script.Parent.BaseService)
+local BountyService = require(script.Parent.BountyService)
 local CarryAndHatchService = require(script.Parent.CarryAndHatchService)
 local MovementAuthorityService = require(script.Parent.MovementAuthorityService)
 local RelicSpawnerService = require(script.Parent.RelicSpawnerService)
+local WorldCycleService = require(script.Parent.WorldCycleService)
 local Analytics = require(SSS:WaitForChild("Analytics"))
 
 local ProgressionService = {}
@@ -26,14 +28,14 @@ local ProgressionService = {}
 type TreadmillEntry = {
 	Model: Model,
 	Belt: BasePart,
-	Stripes: {BasePart},
-	BaseCFrame: CFrame,
 	OwnerBaseModel: Model?,
-	Phase: number,
 }
 
 local treadmills: {TreadmillEntry} = {}
 local lastTrainTick: {[number]: number} = {}
+local lastTrainSyncAt: {[number]: number} = {}
+local started = false
+local TREADMILL_SYNC_THROTTLE = 2.0
 
 -- === UPGRADE SHOP ===
 function ProgressionService.HandleBuyUpgrade(player: Player, upgradeId: string): boolean
@@ -48,14 +50,27 @@ function ProgressionService.HandleBuyUpgrade(player: Player, upgradeId: string):
 		return false
 	end
 
+	-- Rebirth-gate PedestalSlots so players can never buy unusable levels (R0->2, R1->6, R2+->10)
+	if upgradeId == "PedestalSlots" then
+		local reb = prof.RebirthLevel or 0
+		local maxForReb = reb >= 2 and 10 or (reb >= 1 and 6 or 2)
+		if curLv >= maxForReb then
+			DataProfileService.Notify(player, string.format("Pedestal Slots capped at Lv.%d until Rebirth %d!", maxForReb, reb + 1), "Warning", 3.5)
+			return false
+		end
+	end
+
 	local cost = UpgradeConfig.GetCost(upgradeId, curLv)
-	if prof.Coins < cost then
+	if not FormatUtil.IsFiniteNumber(prof.Coins) or not FormatUtil.IsFiniteNumber(cost) or prof.Coins < cost then
 		DataProfileService.Notify(player, "Need " .. FormatUtil.Cash(cost) .. " for " .. def.Name .. "!", "Warning", 2.5)
 		return false
 	end
 
 	prof.Coins -= cost
 	prof.Upgrades[upgradeId] = curLv + 1
+	if upgradeId == "Speed" then
+		prof.SpeedTrainXP = 0
+	end
 
 	Analytics.LogSink(player, "Coins", cost, prof.Coins, Enum.AnalyticsEconomyTransactionType.Shop.Name, "Upgrade_" .. upgradeId)
 	BaseService.RefreshBaseVisuals(player)
@@ -76,19 +91,10 @@ end
 local function registerTreadmill(model: Model, ownerBase: Model?)
 	local belt = model:FindFirstChild("BeltDeck") :: BasePart?
 	if not belt then return end
-	local stripes: {BasePart} = {}
-	for _, c in model:GetChildren() do
-		if c:IsA("BasePart") and c.Name:find("BeltStripe_") then
-			table.insert(stripes, c)
-		end
-	end
 	table.insert(treadmills, {
 		Model = model,
 		Belt = belt,
-		Stripes = stripes,
-		BaseCFrame = belt.CFrame,
 		OwnerBaseModel = ownerBase,
-		Phase = 0,
 	})
 end
 
@@ -102,8 +108,10 @@ local function awardTreadmillStep(player: Player, beltPos: Vector3)
 	local xpGain = (prof.OwnedPasses.VIP or prof.OwnedPasses.StarterPack) and 2 or 1
 	prof.SpeedTrainXP = (prof.SpeedTrainXP or 0) + xpGain
 	local needed = UpgradeConfig.GetSpeedTrainRequired(curLv)
+	local leveledUp = false
 
 	if prof.SpeedTrainXP >= needed then
+		leveledUp = true
 		prof.SpeedTrainXP = 0
 		prof.Upgrades.Speed = curLv + 1
 		MovementAuthorityService.ApplyAuthorizedStats(player)
@@ -121,7 +129,11 @@ local function awardTreadmillStep(player: Player, beltPos: Vector3)
 		DataProfileService.FireFloatingCash(player, beltPos + Vector3.new(0, 3.6, 0), string.format("+%d SPEED (%d/%d)", xpGain, prof.SpeedTrainXP, needed))
 	end
 
-	DataProfileService.SyncClient(player)
+	local now = os.clock()
+	if leveledUp or (now - (lastTrainSyncAt[player.UserId] or 0)) >= TREADMILL_SYNC_THROTTLE then
+		lastTrainSyncAt[player.UserId] = now
+		DataProfileService.SyncClient(player)
+	end
 end
 
 -- === FUSION FORGE, VAULT LOCK & REBIRTH ===
@@ -160,7 +172,7 @@ function ProgressionService.HandleToggleLock(player: Player, itemUid: string)
 	end
 end
 
-function ProgressionService.HandleFuseRelics(player: Player, targetRarity: string): boolean
+function ProgressionService.HandleFuseRelics(player: Player, targetRarity: string, uidCsv: string?): boolean
 	local prof = DataProfileService.GetProfile(player)
 	if not prof then return false end
 	local rank = GameConfig.RarityRank[targetRarity]
@@ -170,21 +182,70 @@ function ProgressionService.HandleFuseRelics(player: Player, targetRarity: strin
 	end
 
 	local indices: {number} = {}
-	for i, item in prof.Inventory do
-		local def = RelicConfig.ById[item.RelicId]
-		if def and def.Rarity == targetRarity and not item.Locked then
-			table.insert(indices, i)
-			if #indices == 3 then break end
+	if typeof(uidCsv) == "string" and uidCsv ~= "" then
+		if #uidCsv > 200 then
+			DataProfileService.Notify(player, "Invalid fusion selection.", "Warning", 3)
+			return false
+		end
+		local wanted: {[string]: boolean} = {}
+		local wantedCount = 0
+		for rawUid in string.gmatch(uidCsv, "[^,]+") do
+			local trimmed = string.match(rawUid, "^%s*(.-)%s*$") or ""
+			if trimmed == "" or wanted[trimmed] then
+				DataProfileService.Notify(player, "Select 3 distinct unlocked relics to fuse!", "Warning", 3)
+				return false
+			end
+			wanted[trimmed] = true
+			wantedCount += 1
+		end
+		if wantedCount ~= 3 then
+			DataProfileService.Notify(player, "Select exactly 3 relics for manual fusion!", "Warning", 3)
+			return false
+		end
+		for i, item in prof.Inventory do
+			if wanted[item.Uid] then
+				local def = RelicConfig.ById[item.RelicId]
+				if not def or def.Rarity ~= targetRarity or item.Locked then
+					DataProfileService.Notify(player, string.format("Selected relics must be unlocked %s items!", targetRarity), "Warning", 3.5)
+					return false
+				end
+				table.insert(indices, i)
+			end
+		end
+		if #indices ~= 3 then
+			DataProfileService.Notify(player, "One or more selected relics are no longer in your Inventory!", "Warning", 3.5)
+			return false
+		end
+	else
+		-- Smart auto-fuse: prioritize lowest market value (unmutated/plain first)
+		local candidates: {{Index: number, Value: number}} = {}
+		for i, item in prof.Inventory do
+			local def = RelicConfig.ById[item.RelicId]
+			if def and def.Rarity == targetRarity and not item.Locked then
+				table.insert(candidates, {
+					Index = i,
+					Value = FormatUtil.GetRelicMarketValue(item.RelicId, item.Mutations),
+				})
+			end
+		end
+		if #candidates < 3 then
+			DataProfileService.Notify(player, string.format("Need 3 unlocked %s relics in Inventory to fuse! (Pick them up from pedestals first)", targetRarity), "Warning", 3.5)
+			return false
+		end
+		table.sort(candidates, function(a, b)
+			if a.Value ~= b.Value then
+				return a.Value < b.Value
+			end
+			return a.Index < b.Index
+		end)
+		for k = 1, 3 do
+			table.insert(indices, candidates[k].Index)
 		end
 	end
 
-	if #indices < 3 then
-		DataProfileService.Notify(player, string.format("Need 3 unlocked %s relics in Inventory to fuse! (Pick them up from pedestals first)", targetRarity), "Warning", 3.5)
-		return false
-	end
-
-	for k = 3, 1, -1 do
-		table.remove(prof.Inventory, indices[k])
+	table.sort(indices, function(a, b) return a > b end)
+	for _, removeIdx in indices do
+		table.remove(prof.Inventory, removeIdx)
 	end
 
 	local outRarity = GameConfig.RarityOrder[math.min(6, rank + 1)]
@@ -195,7 +256,11 @@ function ProgressionService.HandleFuseRelics(player: Player, targetRarity: strin
 	local pool = RelicConfig.ByRarity[outRarity] or RelicConfig.ByRarity.Rare
 	local def = pool[math.random(1, #pool)]
 	local _, idxLuck = FormatUtil.GetIndexBonuses(prof.IndexCount, prof.CollectionMilestones)
-	local muts = MutationConfig.RollMutations("Zone4", 1.3 + idxLuck, false, RelicSpawnerService.IsMeteorBoostActive())
+	local luckMult = 1.3 + idxLuck
+	if os.time() < (prof.LuckBoostUntil or 0) then
+		luckMult *= 2.0
+	end
+	local muts = MutationConfig.RollMutations("Zone4", luckMult, WorldCycleService.IsNight(), RelicSpawnerService.IsMeteorBoostActive())
 
 	local newItem: DataProfileService.RelicItem = {
 		Uid = HttpService:GenerateGUID(false),
@@ -234,8 +299,17 @@ function ProgressionService.HandleRebirth(player: Player): boolean
 		return false
 	end
 
-	if prof.Coins < tier.CostCoins then
+	if not FormatUtil.IsFiniteNumber(prof.Coins) or prof.Coins < tier.CostCoins then
 		DataProfileService.Notify(player, "Need " .. FormatUtil.Cash(tier.CostCoins) .. " Cash to Rebirth!", "Warning", 3.5)
+		return false
+	end
+
+	if #CarryAndHatchService.GetCarried(player) > 0 then
+		DataProfileService.Notify(player, "Deposit or drop all carried relics before Rebirthing!", "Warning", 3.5)
+		return false
+	end
+	if CarryAndHatchService.HasPendingHatch(player) then
+		DataProfileService.Notify(player, "Wait for your De-Rust scan to finish before Rebirthing!", "Warning", 3.5)
 		return false
 	end
 
@@ -247,19 +321,31 @@ function ProgressionService.HandleRebirth(player: Player): boolean
 
 	local oldCoins = prof.Coins
 	prof.Coins = 0
+	prof.SpeedTrainXP = 0
 	prof.RebirthLevel = nextLv
 
 	Analytics.LogSink(player, "Coins", oldCoins, 0, Enum.AnalyticsEconomyTransactionType.Gameplay.Name, "Rebirth_" .. nextLv)
 	Analytics.LogCustom(player, "RebirthCompleted", nextLv, "Title - " .. tier.Title)
 	DataProfileService.RecordFunnelMilestone(player, "FirstRebirth", "Rebirth_" .. tostring(nextLv))
 
-	-- Keep all 3 Gadgets unlocked; reset base progression tracks
-	for _, k in {"Speed", "Jetpack", "Exoskeleton", "CarryCapacity", "ShieldDuration", "PedestalSlots"} do
+	-- Keep all 3 Gadgets & Jetpack unlocked; reset base progression tracks
+	for _, k in {"Speed", "Exoskeleton", "CarryCapacity", "ShieldDuration", "PedestalSlots"} do
 		prof.Upgrades[k] = 0
 	end
 
+	-- Clear all pedestal keys (including any unexpected keys beyond 24) and wipe visuals
+	local slotsToClear: {[number]: boolean} = {}
 	for slot = 1, 24 do
-		prof.Pedestals[tostring(slot)] = nil
+		slotsToClear[slot] = true
+	end
+	for slotKey in prof.Pedestals do
+		local slotNum = tonumber(slotKey)
+		if slotNum then
+			slotsToClear[slotNum] = true
+		end
+	end
+	table.clear(prof.Pedestals)
+	for slot in slotsToClear do
 		CarryAndHatchService.RenderPedestalItem(base, slot, nil)
 	end
 
@@ -270,6 +356,8 @@ function ProgressionService.HandleRebirth(player: Player): boolean
 	prof.Inventory = kept
 	-- Collection Index (UnlockedRelics, CollectionMilestones, Index, IndexCount) is PERMANENT and never cleared on Rebirth.
 
+	BountyService.ResetForRebirth(player)
+	MovementAuthorityService.ResetForRebirth(player)
 	BaseService.RefreshBaseVisuals(player)
 	MovementAuthorityService.ApplyAuthorizedStats(player)
 
@@ -281,6 +369,8 @@ function ProgressionService.HandleRebirth(player: Player): boolean
 end
 
 function ProgressionService.Start()
+	if started then return end
+	started = true
 	table.clear(treadmills)
 	local world = workspace:WaitForChild("World")
 
@@ -299,9 +389,11 @@ function ProgressionService.Start()
 	end
 
 	ProximityPromptService.PromptTriggered:Connect(function(prompt: ProximityPrompt, player: Player)
+		local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+		if not hum or hum.Health <= 0 then return end
 		local name = prompt.Name
 		if name == "UpgradeShopPrompt" then
-			if BaseService.EnsureOwnBase(prompt, player, "Use the Upgrade Terminal inside YOUR own base!") then
+			if BaseService.EnsureOwnBase(prompt, player, "Use the Upgrade Terminal inside YOUR own base!", false) then
 				DataProfileService.FireVFX(player, "OpenPanel", "Upgrades")
 			end
 		elseif name == "TreadmillBuySpeedPrompt" then
@@ -317,38 +409,40 @@ function ProgressionService.Start()
 		end
 	end)
 
-	RunService.Heartbeat:Connect(function(dt: number)
+	-- Server checks treadmill training only (belt stripe visuals are left static/client-side to avoid 60Hz CFrame replication)
+	RunService.Heartbeat:Connect(function()
 		local now = workspace:GetServerTimeNow()
 		local players = Players:GetPlayers()
 
 		for _, tm in treadmills do
 			local ownerUserId = tm.OwnerBaseModel and tonumber(tm.OwnerBaseModel:GetAttribute("OwnerUserId")) or 0
-			local anyRunner = false
+			local beltCF = tm.Belt.CFrame
 			for _, p in players do
 				if tm.OwnerBaseModel and ownerUserId ~= p.UserId then continue end
-				local root = p.Character and p.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
-				if not root then continue end
-				local lp = tm.BaseCFrame:PointToObjectSpace(root.Position)
+				local char = p.Character
+				local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+				local hum = char and char:FindFirstChildOfClass("Humanoid")
+				if not root or not hum or hum.Health <= 0 then continue end
+				local meta = DataProfileService.GetMeta(p)
+				if meta and now < meta.StunnedUntil then continue end
+				local lp = beltCF:PointToObjectSpace(root.Position)
 				if math.abs(lp.X) <= 3.0 and math.abs(lp.Z) <= 4.6 and lp.Y >= 0.2 and lp.Y <= 6.0 then
-					anyRunner = true
-					if (now - (lastTrainTick[p.UserId] or 0)) >= 0.40 then
-						lastTrainTick[p.UserId] = now
-						awardTreadmillStep(p, tm.Belt.Position)
+					local vel = root.AssemblyLinearVelocity
+					local horizSpeed = math.sqrt(vel.X * vel.X + vel.Z * vel.Z)
+					if hum.MoveDirection.Magnitude > 0.05 or horizSpeed > 1.0 then
+						if (now - (lastTrainTick[p.UserId] or 0)) >= 0.40 then
+							lastTrainTick[p.UserId] = now
+							awardTreadmillStep(p, tm.Belt.Position)
+						end
 					end
 				end
-			end
-
-			local beltSpeed = anyRunner and 11.0 or 3.2
-			tm.Phase = (tm.Phase + dt * beltSpeed) % 8.0
-			for idx, stripe in tm.Stripes do
-				local zOff = -4.0 + ((tm.Phase + (idx - 1) * 2.0) % 8.0)
-				stripe.CFrame = tm.BaseCFrame * CFrame.new(0, 0.24, zOff)
 			end
 		end
 	end)
 
 	Players.PlayerRemoving:Connect(function(p)
 		lastTrainTick[p.UserId] = nil
+		lastTrainSyncAt[p.UserId] = nil
 	end)
 end
 

@@ -90,33 +90,45 @@ MutationConfig.ZoneAllowed = {
 	Meteor = {"DarkMatter", "Giant", "Glitch", "Cosmic"},
 }
 
-local function applyMeteorBoostRolls(result: {string}, hasMut: {[string]: boolean}, luck: number)
+local function buildAllowedSet(zone: string?): {[string]: boolean}
+	local allowed = (zone and MutationConfig.ZoneAllowed[zone]) or MutationConfig.Order
+	local set: {[string]: boolean} = {}
+	for _, id in allowed do
+		set[id] = true
+	end
+	return set
+end
+
+local function applyMeteorBoostRolls(result: {string}, hasMut: {[string]: boolean}, luck: number, allowedSet: {[string]: boolean})
 	local dmChance = math.min(0.65, math.max(0.28, MutationConfig.Mutations.DarkMatter.BaseChance * luck * 2.5))
-	if not hasMut.DarkMatter and math.random() < dmChance then
+	if allowedSet.DarkMatter and not hasMut.DarkMatter and math.random() < dmChance then
 		table.insert(result, "DarkMatter")
 		hasMut.DarkMatter = true
 	end
 	local cosChance = math.min(0.45, math.max(0.16, MutationConfig.Mutations.Cosmic.BaseChance * luck * 4.0))
-	if not hasMut.Cosmic and math.random() < cosChance then
+	if allowedSet.Cosmic and not hasMut.Cosmic and math.random() < cosChance then
 		table.insert(result, "Cosmic")
 		hasMut.Cosmic = true
 	end
 end
 
-function MutationConfig.RollMeteorBonus(existing: {string}, luckMultiplier: number): {string}
+function MutationConfig.RollMeteorBonus(existing: {string}, luckMultiplier: number, zone: string?): {string}
 	local luck = math.max(1, luckMultiplier or 1)
 	local result = {}
 	local hasMut: {[string]: boolean} = {}
 	for _, id in existing do
-		table.insert(result, id)
-		hasMut[id] = true
+		if not hasMut[id] and MutationConfig.Mutations[id] then
+			table.insert(result, id)
+			hasMut[id] = true
+		end
 	end
-	applyMeteorBoostRolls(result, hasMut, luck)
+	applyMeteorBoostRolls(result, hasMut, luck, buildAllowedSet(zone))
 	return result
 end
 
 function MutationConfig.RollMutations(zone: string, luckMultiplier: number, guaranteedHigh: boolean?, meteorBoost: boolean?): {string}
 	local allowed = MutationConfig.ZoneAllowed[zone] or MutationConfig.Order
+	local allowedSet = buildAllowedSet(zone)
 	local luck = math.max(1, luckMultiplier or 1)
 	local result = {}
 	local hasMut: {[string]: boolean} = {}
@@ -133,20 +145,38 @@ function MutationConfig.RollMutations(zone: string, luckMultiplier: number, guar
 	end
 
 	if meteorBoost == true then
-		applyMeteorBoostRolls(result, hasMut, luck)
+		applyMeteorBoostRolls(result, hasMut, luck, allowedSet)
 	end
 
-	-- Guarantee at least one high-tier mutation (DarkMatter / Glitch / Cosmic) when triggered by Meteor
+	-- Guarantee at least one allowed high-tier mutation (DarkMatter / Glitch / Cosmic) when triggered by Meteor
 	if guaranteedHigh then
 		local hasHigh = hasMut.DarkMatter or hasMut.Glitch or hasMut.Cosmic
 		if not hasHigh then
-			local r = math.random()
-			if r < 0.2 then
-				table.insert(result, "Cosmic")
-			elseif r < 0.55 then
-				table.insert(result, "Glitch")
-			else
-				table.insert(result, "DarkMatter")
+			local candidates: {{Id: string, Weight: number}} = {}
+			local totalW = 0
+			if allowedSet.Cosmic then
+				table.insert(candidates, {Id = "Cosmic", Weight = 0.20})
+				totalW += 0.20
+			end
+			if allowedSet.Glitch then
+				table.insert(candidates, {Id = "Glitch", Weight = 0.35})
+				totalW += 0.35
+			end
+			if allowedSet.DarkMatter then
+				table.insert(candidates, {Id = "DarkMatter", Weight = 0.45})
+				totalW += 0.45
+			end
+			if totalW > 0 then
+				local r = math.random() * totalW
+				local acc = 0
+				for _, c in candidates do
+					acc += c.Weight
+					if r <= acc then
+						table.insert(result, c.Id)
+						hasMut[c.Id] = true
+						break
+					end
+				end
 			end
 		end
 	end
@@ -157,10 +187,14 @@ end
 function MutationConfig.ComputeMultiplier(mutations: {string}?): number
 	if not mutations or #mutations == 0 then return 1 end
 	local mult = 1
+	local seen: {[string]: boolean} = {}
 	for _, id in mutations do
-		local def = MutationConfig.Mutations[id]
-		if def then
-			mult *= def.Multiplier
+		if not seen[id] then
+			seen[id] = true
+			local def = MutationConfig.Mutations[id]
+			if def then
+				mult *= def.Multiplier
+			end
 		end
 	end
 	return mult
@@ -169,33 +203,43 @@ end
 function MutationConfig.ComputeScale(mutations: {string}?): number
 	if not mutations or #mutations == 0 then return 1 end
 	local scale = 1
+	local seen: {[string]: boolean} = {}
 	for _, id in mutations do
-		local def = MutationConfig.Mutations[id]
-		if def and def.ScaleBonus > scale then
-			scale = def.ScaleBonus
+		if not seen[id] then
+			seen[id] = true
+			local def = MutationConfig.Mutations[id]
+			if def and def.ScaleBonus > scale then
+				scale = def.ScaleBonus
+			end
 		end
 	end
 	return scale
 end
 
--- Exact PolicyService-compliant displayed % odds (summing to 100%) for UI Luck Scanner / Spin Wheel transparency
-function MutationConfig.GetDisplayedOdds(luckMultiplier: number): {{Name: string, Percent: number}}
+-- Exact independent per-mutation Bernoulli roll chances (%) for the active zone.
+-- Note: mutations stack independently, so individual chances do not sum to 100%;
+-- "Standard (No Mutation)" is the exact product of (1 - p_i) across allowed mutations.
+function MutationConfig.GetDisplayedOdds(luckMultiplier: number, zone: string?): {{Name: string, Percent: number}}
 	local luck = math.max(1, luckMultiplier or 1)
-	local wCosmic = math.min(25, 2.5 * luck)
-	local wGlitch = math.min(30, 5.5 * luck)
-	local wDark = math.min(35, 10.0 * luck)
-	local wGiant = math.min(35, 14.0 * luck)
-	local wNeon = math.min(45, 28.0 * luck)
-	local wStandard = math.max(5, 100 - (wCosmic + wGlitch + wDark + wGiant + wNeon))
-	local total = wCosmic + wGlitch + wDark + wGiant + wNeon + wStandard
-	return {
-		{Name = "Standard (No Mutation)", Percent = math.floor((wStandard / total) * 1000) / 10},
-		{Name = "Neon (1.5x)", Percent = math.floor((wNeon / total) * 1000) / 10},
-		{Name = "Giant (2.0x)", Percent = math.floor((wGiant / total) * 1000) / 10},
-		{Name = "Dark Matter (2.5x)", Percent = math.floor((wDark / total) * 1000) / 10},
-		{Name = "Glitch (3.0x)", Percent = math.floor((wGlitch / total) * 1000) / 10},
-		{Name = "Cosmic (5.0x)", Percent = math.floor((wCosmic / total) * 1000) / 10},
-	}
+	local allowed = (zone and MutationConfig.ZoneAllowed[zone]) or MutationConfig.Order
+	local pNone = 1.0
+	local entries: {{Name: string, Percent: number}} = {}
+	for _, id in allowed do
+		local def = MutationConfig.Mutations[id]
+		if def then
+			local p = math.min(0.85, def.BaseChance * luck)
+			pNone *= (1 - p)
+			table.insert(entries, {
+				Name = string.format("%s (%.1fx)", def.Name, def.Multiplier),
+				Percent = math.floor(p * 1000 + 0.5) / 10,
+			})
+		end
+	end
+	table.insert(entries, 1, {
+		Name = "Standard (No Mutation)",
+		Percent = math.floor(pNone * 1000 + 0.5) / 10,
+	})
+	return entries
 end
 
 return MutationConfig

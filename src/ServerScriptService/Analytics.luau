@@ -12,7 +12,7 @@ Analytics.STEPS = {
 	[4] = "FirstPedestalPlaced",
 	[5] = "FirstCashCollected",
 	[6] = "FirstSpeedUpgradeBought",
-	[7] = "FirstMidZoneOrRaid",
+	[7] = "FirstMidZoneOrRaid", -- kept verbatim for existing Creator Hub funnel continuity
 	[8] = "FirstRaidOrBreach",
 	[9] = "FirstRebirth",
 	[10] = "FirstPurchase",
@@ -26,6 +26,24 @@ Analytics.MILESTONE_STEP_BY_NAME = {
 
 local completedByUser: {[number]: {[number]: boolean}} = {}
 
+local function isFinitePositive(n: any): boolean
+	return typeof(n) == "number" and n == n and n > 0 and n < math.huge
+end
+
+local function sanitizeBalance(n: any): number
+	if typeof(n) ~= "number" or n ~= n or n == math.huge or n == -math.huge then
+		return 0
+	end
+	return math.floor(math.max(0, n))
+end
+
+local function sanitizeField(s: string?): string?
+	if typeof(s) ~= "string" or #s == 0 then
+		return nil
+	end
+	return string.sub(s, 1, 100)
+end
+
 function Analytics.LogSource(
 	player: Player,
 	currencyName: string,
@@ -35,14 +53,15 @@ function Analytics.LogSource(
 	itemSku: string?,
 	customFields: {[string]: string}?
 )
-	if amount <= 0 then return end
+	if not isFinitePositive(amount) then return end
+	local safeBalance = sanitizeBalance(endingBalance)
 	pcall(function()
 		AnalyticsService:LogEconomyEvent(
 			player,
 			Enum.AnalyticsEconomyFlowType.Source,
 			currencyName,
 			math.floor(amount),
-			math.floor(math.max(0, endingBalance)),
+			safeBalance,
 			transactionType,
 			itemSku,
 			customFields
@@ -59,14 +78,15 @@ function Analytics.LogSink(
 	itemSku: string?,
 	customFields: {[string]: string}?
 )
-	if amount <= 0 then return end
+	if not isFinitePositive(amount) then return end
+	local safeBalance = sanitizeBalance(endingBalance)
 	pcall(function()
 		AnalyticsService:LogEconomyEvent(
 			player,
 			Enum.AnalyticsEconomyFlowType.Sink,
 			currencyName,
 			math.floor(amount),
-			math.floor(math.max(0, endingBalance)),
+			safeBalance,
 			transactionType,
 			itemSku,
 			customFields
@@ -82,21 +102,25 @@ function Analytics.LogCustom(
 	field2: string?,
 	field3: string?
 )
+	local safeValue = (typeof(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge) and value or 1
+	local f1 = sanitizeField(field1)
+	local f2 = sanitizeField(field2)
+	local f3 = sanitizeField(field3)
 	local fields: {[string]: string}? = nil
-	if field1 or field2 or field3 then
+	if f1 or f2 or f3 then
 		fields = {}
-		if field1 then
-			fields[Enum.AnalyticsCustomFieldKeys.CustomField01.Name] = field1
+		if f1 then
+			fields[Enum.AnalyticsCustomFieldKeys.CustomField01.Name] = f1
 		end
-		if field2 then
-			fields[Enum.AnalyticsCustomFieldKeys.CustomField02.Name] = field2
+		if f2 then
+			fields[Enum.AnalyticsCustomFieldKeys.CustomField02.Name] = f2
 		end
-		if field3 then
-			fields[Enum.AnalyticsCustomFieldKeys.CustomField03.Name] = field3
+		if f3 then
+			fields[Enum.AnalyticsCustomFieldKeys.CustomField03.Name] = f3
 		end
 	end
 	pcall(function()
-		AnalyticsService:LogCustomEvent(player, eventName, value or 1, fields)
+		AnalyticsService:LogCustomEvent(player, eventName, safeValue, fields)
 	end)
 end
 
@@ -109,10 +133,12 @@ function Analytics.LogOnboardingStep(player: Player, step: number)
 		completedByUser[player.UserId] = map
 	end
 	if map[step] then return end
-	map[step] = true
-	pcall(function()
+	local ok = pcall(function()
 		AnalyticsService:LogOnboardingFunnelStepEvent(player, step, name)
 	end)
+	if ok then
+		map[step] = true
+	end
 end
 
 function Analytics.LogFunnelMilestone(player: Player, milestoneName: string, detail: string?)

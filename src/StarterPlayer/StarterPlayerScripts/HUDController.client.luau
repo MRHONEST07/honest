@@ -7,37 +7,49 @@ local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 local UIS = game:GetService("UserInputService")
 
-local GameConfig = require(RS:WaitForChild("Config"):WaitForChild("GameConfig"))
-local UpgradeConfig = require(RS.Config:WaitForChild("UpgradeConfig"))
-local TsunamiConfig = require(RS.Config:WaitForChild("TsunamiConfig"))
-local BountyConfig = require(RS.Config:WaitForChild("BountyConfig"))
-local FormatUtil = require(RS:WaitForChild("Shared"):WaitForChild("FormatUtil"))
+local function waitChild<T>(parent: Instance, name: string, timeout: number?): T
+	local inst = parent:WaitForChild(name, timeout or 15)
+	if not inst then
+		warn(string.format("[HUDController] Missing child '%s' under %s after %ds", name, parent:GetFullName(), timeout or 15))
+		error(string.format("Missing required HUD dependency: %s.%s", parent:GetFullName(), name))
+	end
+	return (inst :: any) :: T
+end
 
-local HUDFolder = script.Parent:WaitForChild("HUD")
-local UIKit = require(HUDFolder:WaitForChild("UIKit"))
-local Panels = require(HUDFolder:WaitForChild("Panels"))
+local ConfigFolder = waitChild(RS, "Config") :: Folder
+local GameConfig = require(waitChild(ConfigFolder, "GameConfig") :: ModuleScript)
+local UpgradeConfig = require(waitChild(ConfigFolder, "UpgradeConfig") :: ModuleScript)
+local TsunamiConfig = require(waitChild(ConfigFolder, "TsunamiConfig") :: ModuleScript)
+local BountyConfig = require(waitChild(ConfigFolder, "BountyConfig") :: ModuleScript)
+local RelicConfig = require(waitChild(ConfigFolder, "RelicConfig") :: ModuleScript)
+local SharedFolder = waitChild(RS, "Shared") :: Folder
+local FormatUtil = require(waitChild(SharedFolder, "FormatUtil") :: ModuleScript)
+
+local HUDFolder = waitChild(script.Parent, "HUD") :: Folder
+local UIKit = require(waitChild(HUDFolder, "UIKit") :: ModuleScript)
+local Panels = require(waitChild(HUDFolder, "Panels") :: ModuleScript)
 
 local C = UIKit.Colors
 local player = Players.LocalPlayer
-local playerGui = player:WaitForChild("PlayerGui")
-local Remotes = RS:WaitForChild("Remotes")
-local StateSync = Remotes:WaitForChild("StateSync") :: RemoteEvent
-local Notify = Remotes:WaitForChild("Notify") :: RemoteEvent
-local VFXEvent = Remotes:WaitForChild("VFXEvent") :: RemoteEvent
-local MarketSync = Remotes:WaitForChild("MarketSync") :: RemoteEvent
-local GlobalEventSync = Remotes:WaitForChild("GlobalEventSync") :: RemoteEvent
-local DayNightSync = Remotes:WaitForChild("DayNightSync") :: RemoteEvent
-local TsunamiSync = Remotes:WaitForChild("TsunamiSync") :: RemoteEvent
-local ShelterStateSync = Remotes:WaitForChild("ShelterStateSync") :: RemoteEvent
-local BountySync = Remotes:WaitForChild("BountySync") :: RemoteEvent
-local SaveLootPrompt = Remotes:WaitForChild("SaveLootPrompt") :: RemoteEvent
-local ShopAction = Remotes:WaitForChild("ShopAction") :: RemoteEvent
-local ActionRequest = Remotes:WaitForChild("ActionRequest") :: RemoteEvent
-local UseGadget = Remotes:WaitForChild("UseGadget") :: RemoteEvent
-local GetInitialState = Remotes:WaitForChild("GetInitialState") :: RemoteFunction
-local GetMarketSnapshot = Remotes:WaitForChild("GetMarketSnapshot") :: RemoteFunction
+local playerGui = waitChild(player, "PlayerGui") :: PlayerGui
+local Remotes = waitChild(RS, "Remotes") :: Folder
+local StateSync = waitChild(Remotes, "StateSync") :: RemoteEvent
+local Notify = waitChild(Remotes, "Notify") :: RemoteEvent
+local VFXEvent = waitChild(Remotes, "VFXEvent") :: RemoteEvent
+local MarketSync = waitChild(Remotes, "MarketSync") :: RemoteEvent
+local GlobalEventSync = waitChild(Remotes, "GlobalEventSync") :: RemoteEvent
+local TsunamiSync = waitChild(Remotes, "TsunamiSync") :: RemoteEvent
+local ShelterStateSync = waitChild(Remotes, "ShelterStateSync") :: RemoteEvent
+local BountySync = waitChild(Remotes, "BountySync") :: RemoteEvent
+local SaveLootPrompt = waitChild(Remotes, "SaveLootPrompt") :: RemoteEvent
+local ShopAction = waitChild(Remotes, "ShopAction") :: RemoteEvent
+local ActionRequest = waitChild(Remotes, "ActionRequest") :: RemoteEvent
+local UseGadget = waitChild(Remotes, "UseGadget") :: RemoteEvent
+local GetInitialState = waitChild(Remotes, "GetInitialState") :: RemoteFunction
+local GetMarketSnapshot = waitChild(Remotes, "GetMarketSnapshot") :: RemoteFunction
 
 local clientBus = UIKit.GetClientBus()
+local canFireAction = UIKit.MakeDebouncer(0.18)
 
 local state: any = {
 	Coins = 0, IncomePerSec = 0, RebirthLevel = 0,
@@ -49,31 +61,48 @@ local state: any = {
 	ShieldRemaining = 0, NewbieRemaining = 180, PolicyRestrictedRandom = false, IsPrivateServer = false, IsStudio = false,
 }
 local marketState: any = {HotList = {}, RefreshAt = 0, RefreshRemaining = 900, SmugglerSellMult = 1, GlobalCashMult = 1}
+local marketReceivedAt = os.clock()
 local eventState: any = {ServerLuck = 1, GoldBoostEndsAt = 0, GlobalCashMult = 1, GlobalCashEndsAt = 0, GlobalCashSponsor = "", Smuggler = nil}
 local smugglerState: any = nil
-local dayNightState: any = {IsNight = false, DayNumber = 1, Remaining = 180}
 local tsunamiState: any = nil
 local shelterStates: {[string]: any} = {}
 local shoveCooldownUntil = 0
 local shoveCooldownDuration = TsunamiConfig.Shove.CasterCooldown
 local bountyState: any = {Bounty = 0, Tag = "", StreetCut = 0, LaunderPayout = 0, CloakJammed = false, ActiveDrones = 0, IsTopTarget = false}
 local lastTsunamiHudUpdate = 0
+local lastBountyProximityTick = 0
+local lastBountyUiKey = ""
+local lastShoveUiKey = ""
+local lastTsunamiTitle = ""
+local lastTsunamiSub = ""
+local lastTsunamiColor: Color3? = nil
+local lastSmugglerText = ""
+local lastSmugglerColor: Color3? = nil
+local lastShelterText = ""
+local lastShelterColor: Color3? = nil
 local preferredInputMode = "Keyboard"
 local activePanelName: string? = nil
+local lastRenderedPanelName: string? = nil
+local lastModalSignature = ""
 local activeBaseHubTab = "Upgrades"
 local activeUpgradeCategory = "Mobility"
 local activeIndexFilter = "All"
 local activeShopTab = "Passes"
+local activeForgePickRarity: string? = nil
+local selectedFuseUids: {string} = {}
 local gadgetCooldownUntil: {[string]: number} = {}
 local isCarryingStolen = false
 local newbieEndsAtClient = 0
 local shieldEndsAtClient = 0
 local lastShieldHudTick = 0
 local harborAlertToken = 0
+local harborAlertTween: Tween? = nil
+local colToastTween: Tween? = nil
 local lastHarborAlertAt = 0
 local lastHarborAlertBySig: {[string]: number} = {}
 local lastOwnerBreachBannerAt = 0
 local rescueToken = 0
+local revealToken = 0
 local collectionToastToken = 0
 local smugglerPillVisible = false
 local zoneBadgeVisible = false
@@ -82,6 +111,7 @@ local lastZoneKey = ""
 local lastShelterBadgeKey = ""
 local applyInputAdaptiveLayout: (() -> ())? = nil
 local updateTopCenterStackLayout: (() -> ())? = nil
+local updateModalInnerLayout: (() -> ())? = nil
 
 local oldGui = playerGui:FindFirstChild("AbyssStealHUD")
 if oldGui then oldGui:Destroy() end
@@ -164,7 +194,8 @@ local function isTouchHudMode(): boolean
 end
 
 local function resolveZoneDisplay(posZ: number): (string, string)
-	if posZ >= TsunamiConfig.Track.EndZ then
+	local safeHarborZ = (GameConfig.SafeHarborZ or TsunamiConfig.Track.EndZ)
+	if posZ >= safeHarborZ then
 		return "SafeHarbor", "SAFE HARBOR"
 	end
 	for _, z in GameConfig.Zones do
@@ -186,8 +217,8 @@ topLeftGroup.Size = UDim2.fromScale(0.24, 0.142)
 topLeftGroup.BackgroundTransparency = 1
 topLeftGroup.Parent = hudRoot
 local topLeftConstraint = Instance.new("UISizeConstraint")
-topLeftConstraint.MinSize = Vector2.new(214, 72)
-topLeftConstraint.MaxSize = Vector2.new(316, 94)
+topLeftConstraint.MinSize = Vector2.new(236, 80)
+topLeftConstraint.MaxSize = Vector2.new(320, 96)
 topLeftConstraint.Parent = topLeftGroup
 
 local currencyPill = Instance.new("Frame")
@@ -216,15 +247,18 @@ local rightPillStroke = rightPill:FindFirstChildOfClass("UIStroke")
 local shieldStatusLbl = UIKit.MakeLabel(rightPill, "NEWBIE: 3:00", UDim2.fromScale(0.65, 0.78), UDim2.fromScale(0.04, 0.11), C.CYAN, {AlignLeft = true, MaxTextSize = 15})
 local homeBtn = UIKit.MakeButton(rightPill, "BASE", UDim2.fromScale(0.28, 0.78), UDim2.fromScale(0.69, 0.11), Color3.fromRGB(16, 46, 66), C.CYAN, C.CYAN)
 homeBtn.MouseButton1Click:Connect(function()
+	if not canFireAction("TeleportHome") then return end
 	clientBus:Fire("PlaySFX", "UIClick")
 	ActionRequest:FireServer("TeleportHome")
 end)
 
 local openBaseHub: (() -> ())? = nil
-local menuHubBtn = UIKit.MakeButton(topLeftGroup, "MENU", UDim2.fromScale(0.23, 0.39), UDim2.fromScale(0.98, 0.60), Color3.fromRGB(18, 36, 58), C.CYAN, C.CYAN)
+local menuHubBtn = UIKit.MakeButton(topLeftGroup, "MENU", UDim2.fromScale(0.24, 0.42), UDim2.fromScale(0.98, 0.58), Color3.fromRGB(18, 36, 58), C.CYAN, C.CYAN)
 menuHubBtn.Name = "BaseMenuBtn"
 menuHubBtn.AnchorPoint = Vector2.new(1, 0)
 menuHubBtn.BackgroundTransparency = 0.14
+local menuBtnTc = menuHubBtn:FindFirstChildOfClass("UITextSizeConstraint")
+if menuBtnTc then menuBtnTc.MinTextSize = 10 end
 menuHubBtn.MouseButton1Click:Connect(function()
 	if openBaseHub then
 		openBaseHub()
@@ -232,14 +266,16 @@ menuHubBtn.MouseButton1Click:Connect(function()
 end)
 
 -- Compact top-right SFX toggle icon (freed from top-left cluster)
-local audioMuteBtn = UIKit.MakeButton(hudRoot, "SFX", UDim2.fromScale(0.046, 0.052), UDim2.fromScale(0.988, 0.014), C.DARK_BG, C.EMERALD, C.EMERALD, 18)
+local audioMuteBtn = UIKit.MakeButton(hudRoot, "SFX", UDim2.fromScale(0.052, 0.056), UDim2.fromScale(0.988, 0.014), C.DARK_BG, C.EMERALD, C.EMERALD, 18)
 audioMuteBtn.Name = "AudioMuteBtn"
 audioMuteBtn.AnchorPoint = Vector2.new(1, 0)
 audioMuteBtn.BackgroundTransparency = 0.16
 local audioConstraint = Instance.new("UISizeConstraint")
-audioConstraint.MinSize = Vector2.new(44, 30)
-audioConstraint.MaxSize = Vector2.new(58, 38)
+audioConstraint.MinSize = Vector2.new(54, 38)
+audioConstraint.MaxSize = Vector2.new(66, 44)
 audioConstraint.Parent = audioMuteBtn
+local audioTc = audioMuteBtn:FindFirstChildOfClass("UITextSizeConstraint")
+if audioTc then audioTc.MinTextSize = 10 end
 local audioStroke = audioMuteBtn:FindFirstChildOfClass("UIStroke")
 audioMuteBtn.MouseButton1Click:Connect(function()
 	clientBus:Fire("ToggleMute")
@@ -424,6 +460,7 @@ local launderBtn = UIKit.MakeButton(bountyCard, "LAUNDER 40% (+$800)", UDim2.fro
 launderBtn.Name = "LaunderBountyBtn"
 launderBtn.Visible = false
 launderBtn.MouseButton1Click:Connect(function()
+	if not canFireAction("LaunderBounty", 0.30) then return end
 	clientBus:Fire("PlaySFX", "UIClick")
 	ActionRequest:FireServer("LaunderBounty")
 end)
@@ -497,8 +534,8 @@ modalHeader.ZIndex = 11
 modalHeader.Parent = modalBackdrop
 UIKit.StyleCard(modalHeader, C.OUTLINE, 14, 1.4)
 local modalHeaderConstraint = Instance.new("UISizeConstraint")
-modalHeaderConstraint.MinSize = Vector2.new(0, 36)
-modalHeaderConstraint.MaxSize = Vector2.new(9999, 54)
+modalHeaderConstraint.MinSize = Vector2.new(0, 34)
+modalHeaderConstraint.MaxSize = Vector2.new(9999, 50)
 modalHeaderConstraint.Parent = modalHeader
 
 local modalTitleLbl = UIKit.MakeLabel(modalHeader, "PANEL", UDim2.fromScale(0.82, 0.72), UDim2.fromScale(0.03, 0.14), C.CYAN, {AlignLeft = true, ZIndex = 12, MaxTextSize = 22})
@@ -585,12 +622,23 @@ local PANEL_RENDERERS: {[string]: (any) -> ()} = {
 }
 
 local hubTabButtons: {[string]: TextButton} = {}
-local function updateHubTabVisuals()
+updateModalInnerLayout = function()
 	local showHub = IS_BASE_HUB_PANEL[activePanelName or ""] == true
 	modalHubBar.Visible = showHub
+	local scale = math.max(0.01, hudScale.Scale)
+	local modalH = modalBackdrop.AbsoluteSize.Y / scale
+	local hdrH = modalHeader.AbsoluteSize.Y / scale
+	if hdrH < 1 then
+		hdrH = math.clamp(modalH > 1 and (modalH * 0.115) or 42, 34, 50)
+	end
+	local topOffset = math.ceil(hdrH) + 6
 	if showHub then
-		modalBody.Position = UDim2.fromScale(0.025, 0.222)
-		modalBody.Size = UDim2.fromScale(0.95, 0.748)
+		local hubH = 34
+		modalHubBar.Position = UDim2.new(0.025, 0, 0, topOffset)
+		modalHubBar.Size = UDim2.new(0.95, 0, 0, hubH)
+		local bodyTop = topOffset + hubH + 6
+		modalBody.Position = UDim2.new(0.025, 0, 0, bodyTop)
+		modalBody.Size = UDim2.new(0.95, 0, 1, -(bodyTop + 8))
 		for _, t in BASE_HUB_TABS do
 			local tb = hubTabButtons[t.Id]
 			if tb then
@@ -604,35 +652,232 @@ local function updateHubTabVisuals()
 			end
 		end
 	else
-		modalBody.Position = UDim2.fromScale(0.025, 0.14)
-		modalBody.Size = UDim2.fromScale(0.95, 0.83)
+		modalBody.Position = UDim2.new(0.025, 0, 0, topOffset)
+		modalBody.Size = UDim2.new(0.95, 0, 1, -(topOffset + 8))
+	end
+end
+modalBackdrop:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+	if modalBackdrop.Visible and updateModalInnerLayout then
+		updateModalInnerLayout()
+	end
+end)
+
+local function updateHubTabVisuals()
+	if updateModalInnerLayout then
+		updateModalInnerLayout()
 	end
 end
 
-local function renderActiveModal()
+local function getActiveSmugglerSellMult(): number
+	local sNow = workspace:GetServerTimeNow()
+	if smugglerState and smugglerState.Phase == "Active" and (tonumber(smugglerState.EndsAt) or 0) > sNow then
+		return tonumber(smugglerState.MarketMult) or 1
+	end
+	return tonumber(marketState.SmugglerSellMult) or 1
+end
+
+local function getActiveGlobalCashMult(): number
+	local sNow = workspace:GetServerTimeNow()
+	if (tonumber(eventState.GlobalCashEndsAt) or 0) > sNow then
+		return tonumber(eventState.GlobalCashMult) or 1
+	end
+	return 1
+end
+
+local function getActiveStreetCut(): number
+	local cut = tonumber(bountyState.StreetCut)
+	if cut and cut >= 0 then
+		return cut
+	end
+	local tier = BountyConfig.GetTierForBounty(tonumber(bountyState.Bounty) or 0)
+	return tier and tier.StreetCut or 0
+end
+
+local function buildModalSignature(panelId: string): string
+	if panelId == "Upgrades" then
+		local parts = {activeUpgradeCategory, tostring(state.SpeedTrainXP or 0)}
+		for _, upgId in UpgradeConfig.OrderedIds do
+			local def = UpgradeConfig.Upgrades[upgId]
+			if def and def.Category == activeUpgradeCategory then
+				local lv = (state.Upgrades and state.Upgrades[upgId]) or 0
+				local cost = UpgradeConfig.GetCost(upgId, lv)
+				local afford = (def.MaxLevel <= 0 or lv < def.MaxLevel) and ((state.Coins or 0) >= cost)
+				table.insert(parts, upgId .. ":" .. lv .. (afford and "Y" or "N"))
+			end
+		end
+		return table.concat(parts, "|")
+	elseif panelId == "BlackMarket" then
+		local invParts = {}
+		for _, item in (state.Inventory or {}) do
+			if typeof(item) == "table" then
+				table.insert(invParts, tostring(item.Uid) .. (item.Locked and "L" or "U"))
+			end
+		end
+		local hotParts = {}
+		for _, h in (marketState.HotList or {}) do
+			if typeof(h) == "table" then
+				table.insert(hotParts, tostring(h.Key) .. ":" .. tostring(h.Multiplier))
+			end
+		end
+		local passes = state.OwnedPasses or {}
+		return table.concat({
+			tostring(marketState.RefreshAt or 0),
+			string.format("%.2f", getActiveSmugglerSellMult()),
+			string.format("%.2f", getActiveGlobalCashMult()),
+			string.format("%.2f", getActiveStreetCut()),
+			passes.DoubleCash and "2X" or "",
+			passes.VIP and "VIP" or "",
+			isCarryingStolen and "ST" or "OK",
+			table.concat(hotParts, ","),
+			table.concat(invParts, ","),
+		}, "|")
+	elseif panelId == "Forge" then
+		local invParts = {}
+		for _, item in (state.Inventory or {}) do
+			if typeof(item) == "table" then
+				table.insert(invParts, tostring(item.Uid) .. (item.Locked and "L" or "U"))
+			end
+		end
+		return table.concat({
+			tostring(activeForgePickRarity or ""),
+			table.concat(selectedFuseUids, ","),
+			table.concat(invParts, ","),
+		}, "|")
+	elseif panelId == "Index" then
+		local msCnt = 0
+		for _, done in (state.CollectionMilestones or {}) do
+			if done then msCnt += 1 end
+		end
+		return table.concat({
+			activeIndexFilter,
+			tostring(state.IndexCount or 0),
+			tostring(state.CollectionPercent or 0),
+			string.format("%.2f", tonumber(state.CollectionIncomeBonus) or 0),
+			tostring(msCnt),
+		}, "|")
+	elseif panelId == "Rebirth" then
+		local curR = state.RebirthLevel or 0
+		local nextTier = GameConfig.RebirthTiers[curR + 1]
+		if not nextTier then return "MAX:" .. curR end
+		local canCash = (state.Coins or 0) >= nextTier.CostCoins
+		local reqRank = GameConfig.RarityRank[nextTier.RequiredRarity] or 3
+		local hasReq = false
+		for _, pData in (state.Pedestals or {}) do
+			if typeof(pData) == "table" and typeof(pData.Item) == "table" then
+				local def = RelicConfig.ById[pData.Item.RelicId]
+				if def and (GameConfig.RarityRank[def.Rarity] or 0) >= reqRank then
+					hasReq = true
+					break
+				end
+			end
+		end
+		if not hasReq then
+			for _, item in (state.Inventory or {}) do
+				if typeof(item) == "table" then
+					local def = RelicConfig.ById[item.RelicId]
+					if def and (GameConfig.RarityRank[def.Rarity] or 0) >= reqRank then
+						hasReq = true
+						break
+					end
+				end
+			end
+		end
+		return table.concat({tostring(curR), canCash and "C1" or "C0", hasReq and "R1" or "R0"}, "|")
+	elseif panelId == "Rewards" then
+		return table.concat({
+			tostring(state.DailyStreak or 0),
+			state.CanClaimDaily and "D1" or "D0",
+			tostring(state.FreeSpins or 0),
+			tostring(math.floor((state.SessionPlaySeconds or 0) / 60)),
+			tostring(state.FriendCount or 0),
+		}, "|")
+	elseif panelId == "Shop" then
+		local passKeys = {}
+		for k, owned in (state.OwnedPasses or {}) do
+			if owned then table.insert(passKeys, k) end
+		end
+		table.sort(passKeys)
+		local sPhase = (smugglerState and tostring(smugglerState.Phase or "Idle")) or (state.IsPrivateServer and "Disabled" or "Idle")
+		return table.concat({
+			activeShopTab,
+			sPhase,
+			(getActiveGlobalCashMult() > 1.01) and "G1" or "G0",
+			state.IsPrivateServer and "P1" or "P0",
+			table.concat(passKeys, ","),
+		}, "|")
+	end
+	return tostring(panelId)
+end
+
+local function renderActiveModal(forceRebuild: boolean?)
 	if not activePanelName or not modalBackdrop.Visible then return end
+	local panelId = activePanelName :: string
+	local sig = buildModalSignature(panelId)
+	if (not forceRebuild) and panelId == lastRenderedPanelName and sig == lastModalSignature then
+		return
+	end
+	local preserveScroll = (panelId == lastRenderedPanelName)
+	local savedCanvasPos = preserveScroll and modalBody.CanvasPosition or Vector2.zero
+	lastRenderedPanelName = panelId
+	lastModalSignature = sig
+
 	updateHubTabVisuals()
-	local fn = PANEL_RENDERERS[activePanelName]
+	local fn = PANEL_RENDERERS[panelId]
 	if not fn then return end
 	fn({
 		ModalBody = modalBody,
 		ModalTitleLbl = modalTitleLbl,
 		State = state,
 		MarketState = marketState,
-		SmugglerSellMult = (smugglerState and smugglerState.Phase == "Active" and (tonumber(smugglerState.MarketMult) or 1)) or tonumber(marketState.SmugglerSellMult) or 1,
+		MarketReceivedAt = marketReceivedAt,
+		SmugglerSellMult = getActiveSmugglerSellMult(),
 		SmugglerPhase = (smugglerState and tostring(smugglerState.Phase or "Idle")) or (state.IsPrivateServer and "Disabled" or "Idle"),
-		GlobalCashMult = tonumber(eventState.GlobalCashMult) or tonumber(marketState.GlobalCashMult) or 1,
+		GlobalCashMult = getActiveGlobalCashMult(),
 		GlobalCashEndsAt = tonumber(eventState.GlobalCashEndsAt) or 0,
+		StreetCut = getActiveStreetCut(),
+		IsCarryingStolen = isCarryingStolen,
+		IsCompact = isCompactLayout,
 		ActiveUpgradeCategory = activeUpgradeCategory,
 		SetUpgradeCategory = function(cat: string) activeUpgradeCategory = cat end,
 		ActiveIndexFilter = activeIndexFilter,
 		SetIndexFilter = function(flt: string) activeIndexFilter = flt end,
 		ActiveShopTab = activeShopTab,
 		SetShopTab = function(tab: string) activeShopTab = tab end,
-		RenderActiveModal = renderActiveModal,
+		ActiveForgePickRarity = activeForgePickRarity,
+		SelectedFuseUids = selectedFuseUids,
+		SetForgePickRarity = function(rarity: string?)
+			activeForgePickRarity = rarity
+			table.clear(selectedFuseUids)
+		end,
+		ToggleFuseUid = function(rarity: string, uid: string, maxCount: number)
+			if activeForgePickRarity ~= rarity then
+				activeForgePickRarity = rarity
+				table.clear(selectedFuseUids)
+			end
+			for i, existing in selectedFuseUids do
+				if existing == uid then
+					table.remove(selectedFuseUids, i)
+					return
+				end
+			end
+			if #selectedFuseUids < maxCount then
+				table.insert(selectedFuseUids, uid)
+			end
+		end,
+		CanFireAction = canFireAction,
+		RenderActiveModal = function() renderActiveModal(true) end,
 		ShopAction = ShopAction,
 		ActionRequest = ActionRequest,
 	})
+	if preserveScroll then
+		task.defer(function()
+			if activePanelName == panelId and modalBackdrop.Visible then
+				modalBody.CanvasPosition = savedCanvasPos
+			end
+		end)
+	else
+		modalBody.CanvasPosition = Vector2.zero
+	end
 end
 
 local function openPanel(panelId: string)
@@ -655,7 +900,7 @@ local function openPanel(panelId: string)
 	end
 	activePanelName = panelId
 	modalBackdrop.Visible = true
-	renderActiveModal()
+	renderActiveModal(true)
 end
 
 openBaseHub = function()
@@ -669,7 +914,7 @@ for _, tabDef in BASE_HUB_TABS do
 			clientBus:Fire("PlaySFX", "UIClick")
 			activeBaseHubTab = tabDef.Id
 			activePanelName = tabDef.Id
-			renderActiveModal()
+			renderActiveModal(true)
 		end
 	end)
 	hubTabButtons[tabDef.Id] = tb
@@ -720,17 +965,19 @@ local gadgetCards: {[string]: {Btn: TextButton, Title: TextLabel, Sub: TextLabel
 for _, g in HOTBAR_GADGETS do
 	local b = UIKit.MakeButton(bottomBar, "", UDim2.fromScale(0.19, 0.92), UDim2.new(), C.DARK_BG, C.WHITE, C.OUTLINE)
 	b.BackgroundTransparency = 0.16
-	local keyBadge = UIKit.MakeLabel(b, "[" .. g.Key .. "]", UDim2.fromScale(0.45, 0.32), UDim2.fromScale(0.04, 0.04), g.Color, {AlignLeft = true, MinTextSize = 6, MaxTextSize = 13})
-	local titleLbl = UIKit.MakeLabel(b, g.Label, UDim2.fromScale(0.94, 0.36), UDim2.fromScale(0.03, 0.34), C.WHITE, {MinTextSize = 6, MaxTextSize = 15})
-	local sub = UIKit.MakeLabel(b, "LOCKED", UDim2.fromScale(0.94, 0.24), UDim2.fromScale(0.03, 0.72), C.TEXT_MUTED, {Bold = false, MinTextSize = 6, MaxTextSize = 11})
+	local keyBadge = UIKit.MakeLabel(b, "[" .. g.Key .. "]", UDim2.fromScale(0.45, 0.32), UDim2.fromScale(0.04, 0.04), g.Color, {AlignLeft = true, MinTextSize = 8, MaxTextSize = 13})
+	local titleLbl = UIKit.MakeLabel(b, g.Label, UDim2.fromScale(0.94, 0.36), UDim2.fromScale(0.03, 0.34), C.WHITE, {MinTextSize = 8, MaxTextSize = 15})
+	local sub = UIKit.MakeLabel(b, "LOCKED", UDim2.fromScale(0.94, 0.24), UDim2.fromScale(0.03, 0.72), C.TEXT_MUTED, {Bold = false, MinTextSize = 8, MaxTextSize = 11})
 
 	b.MouseButton1Click:Connect(function()
+		local lv = (state.Upgrades and state.Upgrades[g.Id]) or 0
+		if isCarryingStolen or lv < 1 or os.clock() < (gadgetCooldownUntil[g.Id] or 0) then
+			return
+		end
+		if not canFireAction("UseGadget:" .. g.Id, 0.20) then return end
 		local cam = workspace.CurrentCamera
 		UseGadget:FireServer(g.Id, cam and cam.CFrame.LookVector or Vector3.new(0, 0, -1))
-		local lv = (state.Upgrades and state.Upgrades[g.Id]) or 0
-		if not isCarryingStolen and lv >= 1 and os.clock() >= (gadgetCooldownUntil[g.Id] or 0) then
-			gadgetCooldownUntil[g.Id] = os.clock() + UpgradeConfig.GetEffectiveGadgetCooldown(g.Id, lv, state.OwnedPasses)
-		end
+		gadgetCooldownUntil[g.Id] = os.clock() + UpgradeConfig.GetEffectiveGadgetCooldown(g.Id, lv, state.OwnedPasses)
 	end)
 	gadgetCards[g.Id] = {Btn = b, Title = titleLbl, Sub = sub, KeyBadge = keyBadge, Accent = g.Color}
 end
@@ -738,6 +985,7 @@ end
 local lockQuickBtn = UIKit.MakeButton(bottomBar, "[L]\nLOCK", UDim2.fromScale(0.175, 0.92), UDim2.new(), Color3.fromRGB(16, 48, 34), C.EMERALD, C.EMERALD)
 lockQuickBtn.BackgroundTransparency = 0.14
 lockQuickBtn.MouseButton1Click:Connect(function()
+	if not canFireAction("LockShield") then return end
 	clientBus:Fire("PlaySFX", "UIClick")
 	ActionRequest:FireServer("LockShield")
 end)
@@ -746,6 +994,7 @@ local dropQuickBtn = UIKit.MakeButton(bottomBar, "[G]\nDROP", UDim2.fromScale(0.
 dropQuickBtn.BackgroundTransparency = 0.14
 dropQuickBtn.Visible = false
 dropQuickBtn.MouseButton1Click:Connect(function()
+	if not canFireAction("DropRelic") then return end
 	clientBus:Fire("PlaySFX", "UIClick")
 	ActionRequest:FireServer("DropRelic")
 end)
@@ -761,6 +1010,7 @@ mobileLockConstraint.MinSize = Vector2.new(66, 52)
 mobileLockConstraint.MaxSize = Vector2.new(92, 72)
 mobileLockConstraint.Parent = mobileLockBtn
 mobileLockBtn.MouseButton1Click:Connect(function()
+	if not canFireAction("LockShield") then return end
 	clientBus:Fire("PlaySFX", "UIClick")
 	ActionRequest:FireServer("LockShield")
 end)
@@ -791,7 +1041,7 @@ applyInputAdaptiveLayout = function()
 				card.Title.Size = UDim2.fromScale(0.92, 0.44)
 				card.Sub.Position = UDim2.fromScale(0.04, 0.60)
 				card.Sub.Size = UDim2.fromScale(0.92, 0.30)
-				card.Btn.Size = UDim2.fromScale(0.28, 0.94)
+				card.Btn.Size = UDim2.fromScale(dropQuickBtn.Visible and 0.245 or 0.28, 0.94)
 			else
 				card.KeyBadge.Visible = true
 				card.KeyBadge.Text = "[" .. g.Key .. "]"
@@ -850,7 +1100,7 @@ local function tryTriggerEMPShove()
 	local nearDome = inWave and (TsunamiConfig.FindNearestDomeWithin(root.Position, TsunamiConfig.Shove.UseRadius) ~= nil)
 	local thiefDist = findNearestStolenThiefDist(root.Position)
 	local hasRaidUtil = (state.OwnedPasses and state.OwnedPasses.RaidUtility == true)
-	local maxInterceptDist = hasRaidUtil and 15.0 or 12.5
+	local maxInterceptDist = hasRaidUtil and 13.5 or 11.0
 	if not nearDome and thiefDist > maxInterceptDist then return end
 	if os.clock() < shoveCooldownUntil then return end
 	shoveCooldownDuration = hasRaidUtil and (TsunamiConfig.Shove.CasterCooldown * 0.75) or TsunamiConfig.Shove.CasterCooldown
@@ -888,6 +1138,7 @@ toastStack.AnchorPoint = Vector2.new(0.5, 0)
 toastStack.Size = UDim2.fromScale(0.42, 0.25)
 toastStack.Position = UDim2.fromScale(0.5, 0.172)
 toastStack.BackgroundTransparency = 1
+toastStack.ClipsDescendants = true
 toastStack.ZIndex = 20
 toastStack.Parent = hudRoot
 local toastConstraint = Instance.new("UISizeConstraint")
@@ -899,8 +1150,16 @@ toastLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
 toastLayout.Padding = UDim.new(0.03, 0)
 toastLayout.Parent = toastStack
 
+local MAX_ACTIVE_TOASTS = 4
+local activeToasts: {Frame} = {}
 local TOAST_COLORS = {Success = C.EMERALD, Warning = C.CRIMSON, Banner = C.GOLD, Secret = C.MAGENTA}
 local function pushToast(msg: string, kind: string?, duration: number?)
+	while #activeToasts >= MAX_ACTIVE_TOASTS do
+		local oldest = table.remove(activeToasts, 1)
+		if oldest and oldest.Parent then
+			oldest:Destroy()
+		end
+	end
 	local col = (kind and TOAST_COLORS[kind]) or C.CYAN
 	local pill = Instance.new("Frame")
 	pill.Size = UDim2.fromScale(1, kind == "Secret" and 0.26 or 0.19)
@@ -908,6 +1167,7 @@ local function pushToast(msg: string, kind: string?, duration: number?)
 	pill.BackgroundTransparency = 0.14
 	pill.ZIndex = 21
 	pill.Parent = toastStack
+	table.insert(activeToasts, pill)
 	local pillConstraint = Instance.new("UISizeConstraint")
 	pillConstraint.MinSize = Vector2.new(0, kind == "Secret" and 34 or 28)
 	pillConstraint.MaxSize = Vector2.new(9999, kind == "Secret" and 48 or 38)
@@ -917,10 +1177,18 @@ local function pushToast(msg: string, kind: string?, duration: number?)
 
 	task.delay(duration or 3.5, function()
 		if pill and pill.Parent then
-			TweenService:Create(pill, TweenInfo.new(0.30, Enum.EasingStyle.Quint, Enum.EasingDirection.In), {BackgroundTransparency = 1}):Play()
-			TweenService:Create(lbl, TweenInfo.new(0.30, Enum.EasingStyle.Quint, Enum.EasingDirection.In), {TextTransparency = 1}):Play()
+			local tw1 = TweenService:Create(pill, TweenInfo.new(0.30, Enum.EasingStyle.Quint, Enum.EasingDirection.In), {BackgroundTransparency = 1})
+			local tw2 = TweenService:Create(lbl, TweenInfo.new(0.30, Enum.EasingStyle.Quint, Enum.EasingDirection.In), {TextTransparency = 1})
+			tw1:Play()
+			tw2:Play()
 			task.wait(0.34)
-			if pill then pill:Destroy() end
+			for i, entry in activeToasts do
+				if entry == pill then
+					table.remove(activeToasts, i)
+					break
+				end
+			end
+			if pill and pill.Parent then pill:Destroy() end
 		end
 	end)
 end
@@ -974,8 +1242,10 @@ local emergencyShieldQuickBtn = UIKit.MakeButton(
 emergencyShieldQuickBtn.Name = "EmergencyShieldQuickBtn"
 emergencyShieldQuickBtn.Visible = false
 emergencyShieldQuickBtn.MouseButton1Click:Connect(function()
+	if not canFireAction("EmergencyShield", 0.5) then return end
 	clientBus:Fire("PlaySFX", "UIClick")
 	emergencyShieldQuickBtn.Visible = false
+	harborAlertLbl.Size = UDim2.fromScale(0.93, 0.84)
 	ShopAction:FireServer("BuyProduct", "EmergencyShield")
 end)
 
@@ -995,6 +1265,10 @@ updateTopCenterStackLayout = function()
 	bannerTargetShowY = cursorY
 	bannerTargetHideY = math.max(0.08, cursorY - 0.032)
 	if harborAlertBanner.Visible then
+		if harborAlertTween then
+			harborAlertTween:Cancel()
+			harborAlertTween = nil
+		end
 		harborAlertBanner.Position = UDim2.fromScale(0.5, bannerTargetShowY)
 		cursorY += 0.082
 	end
@@ -1026,31 +1300,31 @@ local function showHarborAlertBanner(payload: any)
 
 	local text = ""
 	local accent = C.CRIMSON
-	local sfxCue = "WindowBreach"
 	if kind == "OwnerRaidAlert" then
 		local rName = tostring(payload.RelicName or "Relic")
 		text = isTouchHudMode()
 			and string.format("🚨 VAULT RAID! %s STOLE %s! INTERCEPT OR LOCK!", actor, rName)
 			or string.format("🚨 VAULT RAID! %s STOLE %s! HIT [1]/[F] OR LOCK!", actor, rName)
 		accent = Color3.fromRGB(255, 42, 68)
-		sfxCue = "ImpactHit"
 	elseif kind == "OwnerBreachAlert" then
 		text = string.format("🚨 2F BREACH! %s SHATTERED YOUR WINDOW! LOCK SHIELD!", actor)
 		accent = Color3.fromRGB(255, 42, 68)
-		sfxCue = "WindowBreach"
 		lastOwnerBreachBannerAt = now
 	elseif kind == "BreachWindow" then
 		text = string.format("🚨 %s SHATTERED BASE #%d 2F WINDOW!", actor, baseIdx)
 		accent = Color3.fromRGB(255, 58, 78)
-		sfxCue = "WindowBreach"
 	elseif kind == "HighValueSteal" then
 		text = string.format("💎 %s STOLE A %s FROM BASE #%d!", actor, string.upper(rarity), baseIdx)
 		accent = GameConfig.RarityColors[rarity] or C.GOLD
-		sfxCue = "BountyAlert"
 	else
 		return
 	end
 
+	for k, ts in lastHarborAlertBySig do
+		if (now - ts) > 5.0 then
+			lastHarborAlertBySig[k] = nil
+		end
+	end
 	local sig = kind .. ":" .. actor .. ":" .. tostring(baseIdx)
 	if (now - (lastHarborAlertBySig[sig] or 0)) < 3.5 then
 		return
@@ -1082,32 +1356,41 @@ local function showHarborAlertBanner(payload: any)
 	harborAlertLbl.TextColor3 = C.PURE_WHITE
 	harborAlertStroke.Color = accent
 	harborAlertBar.BackgroundColor3 = accent
-	harborAlertBanner.Position = getBannerHidePos()
 	harborAlertBanner.Visible = true
 	if updateTopCenterStackLayout then updateTopCenterStackLayout() end
+	harborAlertBanner.Position = getBannerHidePos()
 
-	TweenService:Create(
+	if harborAlertTween then
+		harborAlertTween:Cancel()
+	end
+	harborAlertTween = TweenService:Create(
 		harborAlertBanner,
 		TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
 		{Position = getBannerShowPos()}
-	):Play()
-	clientBus:Fire("PlaySFX", sfxCue)
+	)
+	harborAlertTween:Play()
 
 	local dur = isOwnerAlert
 		and math.clamp(tonumber(payload.Duration) or 5.0, 4.5, 5.5)
 		or math.clamp(tonumber(payload.Duration) or 3.8, 3.5, 4.0)
 	task.delay(dur, function()
 		if harborAlertToken ~= tok then return end
+		if harborAlertTween then
+			harborAlertTween:Cancel()
+		end
 		local outTween = TweenService:Create(
 			harborAlertBanner,
 			TweenInfo.new(0.20, Enum.EasingStyle.Quint, Enum.EasingDirection.In),
 			{Position = getBannerHidePos()}
 		)
+		harborAlertTween = outTween
 		outTween:Play()
 		task.wait(0.22)
 		if harborAlertToken == tok then
+			harborAlertTween = nil
 			harborAlertBanner.Visible = false
 			emergencyShieldQuickBtn.Visible = false
+			harborAlertLbl.Size = UDim2.fromScale(0.93, 0.84)
 			if updateTopCenterStackLayout then updateTopCenterStackLayout() end
 		end
 	end)
@@ -1160,23 +1443,32 @@ local function showCollectionUnlockToast(info: any)
 	collectionToastToken += 1
 	local tok = collectionToastToken
 	local y = getCollectionToastY()
+	if colToastTween then
+		colToastTween:Cancel()
+	end
 	colToastBtn.Position = UDim2.fromScale(1.24, y)
 	colToastBtn.Visible = true
-	TweenService:Create(
+	colToastTween = TweenService:Create(
 		colToastBtn,
 		TweenInfo.new(0.20, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
 		{Position = UDim2.fromScale(0.988, y)}
-	):Play()
+	)
+	colToastTween:Play()
 
 	task.delay(3.4, function()
 		if collectionToastToken ~= tok then return end
-		TweenService:Create(
+		if colToastTween then
+			colToastTween:Cancel()
+		end
+		colToastTween = TweenService:Create(
 			colToastBtn,
 			TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.In),
 			{Position = UDim2.fromScale(1.24, getCollectionToastY())}
-		):Play()
+		)
+		colToastTween:Play()
 		task.wait(0.20)
 		if collectionToastToken == tok then
+			colToastTween = nil
 			colToastBtn.Visible = false
 		end
 	end)
@@ -1324,6 +1616,17 @@ local STEP_HINTS = {
 	[6] = "VENTURE NORTH into Sector 2 or Raid Rivals!",
 }
 
+local function getStepHint(step: number): string?
+	if step == 2 then
+		local scanDur = (state.OwnedPasses and state.OwnedPasses.InstantDeRust)
+			and (GameConfig.InstantDeRustDuration or 0.5)
+			or (GameConfig.DeRustDuration or 3.0)
+		local durStr = (scanDur == math.floor(scanDur)) and string.format("%.0fs", scanDur) or string.format("%.1fs", scanDur)
+		return string.format("CARRYING CONTRABAND: Run back to your Base %s Scanner!", durStr)
+	end
+	return STEP_HINTS[step]
+end
+
 local function updateShieldPillDisplay(now: number)
 	local nRem = math.max(0, newbieEndsAtClient - now)
 	local sRem = math.max(0, shieldEndsAtClient - now)
@@ -1422,6 +1725,7 @@ end)
 MarketSync.OnClientEvent:Connect(function(snap: any)
 	if typeof(snap) == "table" then
 		marketState = snap
+		marketReceivedAt = os.clock()
 		if activePanelName == "BlackMarket" and modalBackdrop.Visible then
 			renderActiveModal()
 		end
@@ -1439,11 +1743,6 @@ GlobalEventSync.OnClientEvent:Connect(function(ev: any)
 	end
 end)
 
-DayNightSync.OnClientEvent:Connect(function(dn: any)
-	if typeof(dn) ~= "table" then return end
-	dayNightState = dn
-end)
-
 TsunamiSync.OnClientEvent:Connect(function(ts: any)
 	if typeof(ts) ~= "table" then return end
 	tsunamiState = ts
@@ -1457,6 +1756,9 @@ end)
 BountySync.OnClientEvent:Connect(function(bs: any)
 	if typeof(bs) ~= "table" then return end
 	bountyState = bs
+	if activePanelName == "BlackMarket" and modalBackdrop.Visible then
+		renderActiveModal()
+	end
 end)
 
 clientBus.Event:Connect(function(cmd: string, a: any)
@@ -1464,6 +1766,9 @@ clientBus.Event:Connect(function(cmd: string, a: any)
 		if typeof(a) == "string" then openPanel(a) end
 	elseif cmd == "CarriedCountChanged" then
 		dropQuickBtn.Visible = (tonumber(a) or 0) > 0
+		if applyInputAdaptiveLayout then
+			applyInputAdaptiveLayout()
+		end
 	elseif cmd == "CarryingStolenChanged" then
 		isCarryingStolen = (a == true)
 		refreshHUD()
@@ -1479,6 +1784,12 @@ clientBus.Event:Connect(function(cmd: string, a: any)
 		local sec = tonumber(a) or TsunamiConfig.Shove.CasterCooldown
 		shoveCooldownDuration = sec
 		shoveCooldownUntil = os.clock() + sec
+	elseif cmd == "GadgetCooldown" and typeof(a) == "table" then
+		local gId = tostring(a.GadgetId or "")
+		local sec = tonumber(a.Duration) or 0
+		if gId ~= "" and sec > 0 then
+			gadgetCooldownUntil[gId] = os.clock() + sec
+		end
 	elseif cmd == "AudioMuteChanged" then
 		local muted = (a == true)
 		audioMuteBtn.Text = muted and "MUTE" or "SFX"
@@ -1487,17 +1798,41 @@ clientBus.Event:Connect(function(cmd: string, a: any)
 			audioStroke.Color = muted and C.CRIMSON or C.EMERALD
 		end
 	elseif cmd == "DeRustReveal" and typeof(a) == "table" then
+		revealToken += 1
+		local tok = revealToken
 		local rCol = GameConfig.RarityColors[a.Rarity] or C.CYAN
 		revName.Text = tostring(a.RelicName) .. " (" .. tostring(a.Rarity) .. ")"
 		revName.TextColor3 = rCol
-		revMut.Text = string.format("%s  |  +%s/s", tostring(a.Mutations or ""), FormatUtil.Cash(tonumber(a.Income) or 0))
+		local mutStr = tostring(a.Mutations or "")
+		local incStr = "+" .. FormatUtil.Cash(tonumber(a.Income) or 0) .. "/s"
+		revMut.Text = (mutStr ~= "") and (mutStr .. "  |  " .. incStr) or incStr
 		revFooter.Text = (tonumber(a.AutoPlacedSlot) or 0) > 0
 			and ("Auto-placed on Pedestal #" .. tostring(a.AutoPlacedSlot) .. "! Step on the green pad!")
 			or "Added to Inventory! Open Black Market or place on a Pedestal!"
 		revealCard.Visible = true
 		task.delay(4.0, function()
-			revealCard.Visible = false
+			if revealToken == tok then
+				revealCard.Visible = false
+			end
 		end)
+	end
+end)
+
+-- Catch PreferredInputMode if InputController emitted before clientBus.Event connected
+local initialInputMode = player:GetAttribute("PreferredInputMode")
+if typeof(initialInputMode) == "string" and initialInputMode ~= "" then
+	preferredInputMode = initialInputMode
+	if applyInputAdaptiveLayout then
+		applyInputAdaptiveLayout()
+	end
+end
+player:GetAttributeChangedSignal("PreferredInputMode"):Connect(function()
+	local m = player:GetAttribute("PreferredInputMode")
+	if typeof(m) == "string" and m ~= "" and m ~= preferredInputMode then
+		preferredInputMode = m
+		if applyInputAdaptiveLayout then
+			applyInputAdaptiveLayout()
+		end
 	end
 end)
 
@@ -1507,109 +1842,156 @@ RunService.RenderStepped:Connect(function()
 		lastShieldHudTick = now
 		updateShieldPillDisplay(now)
 	end
-	for _, g in HOTBAR_GADGETS do
-		local card = gadgetCards[g.Id]
-		local lv = (state.Upgrades and state.Upgrades[g.Id]) or 0
-		if card and lv >= 1 then
-			if isCarryingStolen then
-				if card.Sub.Text ~= "HEIST LOCK" then
-					card.Sub.Text = "HEIST LOCK"
-					card.Sub.TextColor3 = C.CRIMSON
-				end
-			else
-				local rem = (gadgetCooldownUntil[g.Id] or 0) - now
-				if rem > 0.05 then
-					card.Sub.Text = string.format("CD %.1fs", rem)
-					card.Sub.TextColor3 = C.GOLD
-				elseif card.Sub.Text ~= ("LV." .. lv .. " READY") then
-					card.Sub.Text = "LV." .. lv .. " READY"
-					card.Sub.TextColor3 = C.EMERALD
-				end
-			end
-		end
-	end
 	local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
 
-	-- Animate Electronic Black Market Bounty Price Tag across the entire formal map
-	local bountyAmt = tonumber(bountyState.Bounty) or 0
-	bountyCard.Visible = bountyAmt > 0
-	if bountyAmt > 0 then
-		local tier = BountyConfig.GetTierForBounty(bountyAmt)
-		if tier then
-			local pulseOn = (math.floor(now * (bountyAmt >= 15000 and 8 or 4)) % 2) == 0
-			local activeCol = pulseOn and tier.Color or tier.Accent
-			bountyStroke.Color = activeCol
-			bountyTagLbl.Text = (bountyState.IsTopTarget and "#1 " or "") .. tier.Tag
-			bountyTagLbl.TextColor3 = tier.Color
-			bountyAmtLbl.Text = FormatUtil.Cash(bountyAmt)
-			bountyCutLbl.Text = string.format("+%d%% BM CUT", math.floor(tier.StreetCut * 100 + 0.5))
-
-			local inSafe = root ~= nil and root.Position.Z >= -2
-			launderBtn.Visible = inSafe
-			bountyHintLbl.Visible = not inSafe
-			if inSafe then
-				local washVal = tonumber(bountyState.LaunderPayout) or math.max(50, math.floor(bountyAmt * BountyConfig.LaunderRate))
-				launderBtn.Text = "LAUNDER 40% (+" .. FormatUtil.Cash(washVal) .. ")"
-				bountyRightStatusLbl.Text = "SAFE ZONE"
-				bountyRightStatusLbl.TextColor3 = C.EMERALD
-			elseif bountyState.CloakJammed then
-				bountyRightStatusLbl.Text = "CLOAK JAM"
-				bountyRightStatusLbl.TextColor3 = C.CYAN
-			elseif (tonumber(bountyState.ActiveDrones) or 0) > 0 then
-				bountyRightStatusLbl.Text = tostring(bountyState.ActiveDrones) .. (bountyState.ActiveDrones == 1 and " DRONE" or " DRONES")
-				bountyRightStatusLbl.TextColor3 = C.CRIMSON
-			else
-				bountyRightStatusLbl.Text = "TRACKED"
-				bountyRightStatusLbl.TextColor3 = C.GOLD
+	-- Throttled 10Hz hotbar cooldowns, proximity scans, bounty card, wave & shelter UI
+	if (now - lastBountyProximityTick) >= 0.1 then
+		lastBountyProximityTick = now
+		for _, g in HOTBAR_GADGETS do
+			local card = gadgetCards[g.Id]
+			local lv = (state.Upgrades and state.Upgrades[g.Id]) or 0
+			if card and lv >= 1 then
+				if isCarryingStolen then
+					if card.Sub.Text ~= "HEIST LOCK" then
+						card.Sub.Text = "HEIST LOCK"
+						card.Sub.TextColor3 = C.CRIMSON
+					end
+				else
+					local rem = (gadgetCooldownUntil[g.Id] or 0) - now
+					if rem > 0.05 then
+						local cdText = string.format("CD %.1fs", rem)
+						if card.Sub.Text ~= cdText then
+							card.Sub.Text = cdText
+							card.Sub.TextColor3 = C.GOLD
+						end
+					else
+						local readyText = "LV." .. lv .. " READY"
+						if card.Sub.Text ~= readyText then
+							card.Sub.Text = readyText
+							card.Sub.TextColor3 = C.EMERALD
+						end
+					end
+				end
 			end
 		end
-	end
 
-	local inWave = (tsunamiState ~= nil and (tsunamiState.Phase == "Telegraph" or tsunamiState.Phase == "Active"))
-	local nearDome = (root ~= nil and TsunamiConfig.FindNearestDomeWithin(root.Position, TsunamiConfig.Shove.UseRadius) ~= nil)
-	local thiefDist = (root ~= nil and not isCarryingStolen) and findNearestStolenThiefDist(root.Position) or math.huge
-	local nearThief = (not isCarryingStolen) and (thiefDist <= 24)
-	local shoveCdRem = math.max(0, shoveCooldownUntil - now)
-	local showShove = (not isCarryingStolen) and ((inWave and (nearDome or shoveCdRem > 0.05)) or nearThief)
-	shoveBtn.Visible = showShove
-	if showShove then
-		if shoveCdRem > 0.05 then
-			shoveBtn.BackgroundColor3 = C.CARD_BG
-			if shoveStroke then shoveStroke.Color = C.GOLD end
-			shoveTitleLbl.Text = nearThief and "INTERCEPT" or "SHOVE"
-			shoveTitleLbl.TextColor3 = Color3.fromRGB(190, 200, 220)
-			shoveSubLbl.Text = string.format("CD %.1fs", shoveCdRem)
-			shoveSubLbl.TextColor3 = C.GOLD
-		elseif nearThief and not nearDome then
+		local bountyAmt = tonumber(bountyState.Bounty) or 0
+		local shouldShowBounty = bountyAmt > 0
+		if bountyCard.Visible ~= shouldShowBounty then
+			bountyCard.Visible = shouldShowBounty
+		end
+		if shouldShowBounty then
+			local tier = BountyConfig.GetTierForBounty(bountyAmt)
+			if tier then
+				local safeZ = (BountyConfig.LaunderSafeZ or GameConfig.SafeHarborZ or TsunamiConfig.Track.EndZ)
+				local inSafe = (not isCarryingStolen) and root ~= nil and root.Position.Z >= safeZ
+				local pulseOn = (math.floor(now * (bountyAmt >= 15000 and 8 or 4)) % 2) == 0
+				local drones = tonumber(bountyState.ActiveDrones) or 0
+				local bKey = table.concat({
+					tostring(bountyAmt),
+					bountyState.IsTopTarget and "1" or "0",
+					inSafe and "S1" or "S0",
+					isCarryingStolen and "H1" or "H0",
+					bountyState.CloakJammed and "J1" or "J0",
+					tostring(drones),
+					pulseOn and "P1" or "P0",
+				}, "|")
+				if bKey ~= lastBountyUiKey then
+					lastBountyUiKey = bKey
+					local activeCol = pulseOn and tier.Color or tier.Accent
+					bountyStroke.Color = activeCol
+					bountyTagLbl.Text = (bountyState.IsTopTarget and "#1 " or "") .. tier.Tag
+					bountyTagLbl.TextColor3 = tier.Color
+					bountyAmtLbl.Text = FormatUtil.Cash(bountyAmt)
+					bountyCutLbl.Text = string.format("+%d%% BM CUT", math.floor(tier.StreetCut * 100 + 0.5))
+
+					launderBtn.Visible = inSafe
+					bountyHintLbl.Visible = not inSafe
+					if inSafe then
+						local washVal = tonumber(bountyState.LaunderPayout) or math.max(50, math.floor(bountyAmt * BountyConfig.LaunderRate))
+						launderBtn.Text = "LAUNDER 40% (+" .. FormatUtil.Cash(washVal) .. ")"
+						bountyRightStatusLbl.Text = "SAFE ZONE"
+						bountyRightStatusLbl.TextColor3 = C.EMERALD
+					elseif isCarryingStolen then
+						bountyHintLbl.Text = "HEIST ACTIVE · NO SAFE HARBOR · DELIVER FIRST"
+						bountyRightStatusLbl.Text = "NO SAFE"
+						bountyRightStatusLbl.TextColor3 = C.CRIMSON
+					elseif bountyState.CloakJammed then
+						bountyHintLbl.Text = "SURVIVE SCANS +25% · SAFE TO LAUNDER"
+						bountyRightStatusLbl.Text = "CLOAK JAM"
+						bountyRightStatusLbl.TextColor3 = C.CYAN
+					elseif drones > 0 then
+						bountyHintLbl.Text = "SURVIVE SCANS +25% · SAFE TO LAUNDER"
+						bountyRightStatusLbl.Text = tostring(drones) .. (drones == 1 and " DRONE" or " DRONES")
+						bountyRightStatusLbl.TextColor3 = C.CRIMSON
+					else
+						bountyHintLbl.Text = "SURVIVE SCANS +25% · SAFE TO LAUNDER"
+						bountyRightStatusLbl.Text = "TRACKED"
+						bountyRightStatusLbl.TextColor3 = C.GOLD
+					end
+				end
+			end
+		else
+			lastBountyUiKey = ""
+		end
+
+		local inWave = (tsunamiState ~= nil and (tsunamiState.Phase == "Telegraph" or tsunamiState.Phase == "Active"))
+		local nearDome = (root ~= nil and TsunamiConfig.FindNearestDomeWithin(root.Position, TsunamiConfig.Shove.UseRadius) ~= nil)
+		local thiefDist = (root ~= nil and not isCarryingStolen) and findNearestStolenThiefDist(root.Position) or math.huge
+		local nearThief = (not isCarryingStolen) and (thiefDist <= 24)
+		local shoveCdRem = math.max(0, shoveCooldownUntil - now)
+		local showShove = (not isCarryingStolen) and ((inWave and (nearDome or shoveCdRem > 0.05)) or nearThief)
+		if shoveBtn.Visible ~= showShove then
+			shoveBtn.Visible = showShove
+		end
+		if showShove then
 			local hitRange = (state.OwnedPasses and state.OwnedPasses.RaidUtility == true) and 13.5 or 11.0
 			local inHitRange = thiefDist <= hitRange
-			shoveBtn.BackgroundColor3 = inHitRange and Color3.fromRGB(72, 18, 28) or Color3.fromRGB(36, 20, 32)
-			if shoveStroke then shoveStroke.Color = inHitRange and C.GOLD or C.CRIMSON end
-			shoveTitleLbl.Text = "INTERCEPT"
-			shoveTitleLbl.TextColor3 = C.PURE_WHITE
-			shoveSubLbl.Text = inHitRange and "HIT!" or "CLOSE IN"
-			shoveSubLbl.TextColor3 = inHitRange and C.GOLD or C.CRIMSON
-		elseif nearDome then
-			shoveBtn.BackgroundColor3 = Color3.fromRGB(12, 48, 64)
-			if shoveStroke then shoveStroke.Color = C.CYAN end
-			shoveTitleLbl.Text = "SHOVE"
-			shoveTitleLbl.TextColor3 = C.PURE_WHITE
-			shoveSubLbl.Text = "READY"
-			shoveSubLbl.TextColor3 = C.EMERALD
+			local shoveKey = (shoveCdRem > 0.05)
+				and string.format("CD:%d:%.1f", nearThief and 1 or 0, shoveCdRem)
+				or (nearThief and not nearDome and ("THIEF:" .. (inHitRange and "1" or "0")) or (nearDome and "DOME" or "EDGE"))
+			if shoveKey ~= lastShoveUiKey then
+				lastShoveUiKey = shoveKey
+				if shoveCdRem > 0.05 then
+					shoveBtn.BackgroundColor3 = C.CARD_BG
+					if shoveStroke then shoveStroke.Color = C.GOLD end
+					shoveTitleLbl.Text = nearThief and "INTERCEPT" or "SHOVE"
+					shoveTitleLbl.TextColor3 = Color3.fromRGB(190, 200, 220)
+					shoveSubLbl.Text = string.format("CD %.1fs", shoveCdRem)
+					shoveSubLbl.TextColor3 = C.GOLD
+				elseif nearThief and not nearDome then
+					shoveBtn.BackgroundColor3 = inHitRange and Color3.fromRGB(72, 18, 28) or Color3.fromRGB(36, 20, 32)
+					if shoveStroke then shoveStroke.Color = inHitRange and C.GOLD or C.CRIMSON end
+					shoveTitleLbl.Text = "INTERCEPT"
+					shoveTitleLbl.TextColor3 = C.PURE_WHITE
+					shoveSubLbl.Text = inHitRange and "HIT!" or "CLOSE IN"
+					shoveSubLbl.TextColor3 = inHitRange and C.GOLD or C.CRIMSON
+				elseif nearDome then
+					shoveBtn.BackgroundColor3 = Color3.fromRGB(12, 48, 64)
+					if shoveStroke then shoveStroke.Color = C.CYAN end
+					shoveTitleLbl.Text = "SHOVE"
+					shoveTitleLbl.TextColor3 = C.PURE_WHITE
+					shoveSubLbl.Text = "READY"
+					shoveSubLbl.TextColor3 = C.EMERALD
+				else
+					shoveBtn.BackgroundColor3 = C.DARK_BG
+					if shoveStroke then shoveStroke.Color = Color3.fromRGB(90, 108, 130) end
+					shoveTitleLbl.Text = "SHOVE"
+					shoveTitleLbl.TextColor3 = Color3.fromRGB(150, 165, 185)
+					shoveSubLbl.Text = "EDGE"
+					shoveSubLbl.TextColor3 = Color3.fromRGB(150, 165, 185)
+				end
+			end
 		else
-			shoveBtn.BackgroundColor3 = C.DARK_BG
-			if shoveStroke then shoveStroke.Color = Color3.fromRGB(90, 108, 130) end
-			shoveTitleLbl.Text = "SHOVE"
-			shoveTitleLbl.TextColor3 = Color3.fromRGB(150, 165, 185)
-			shoveSubLbl.Text = "EDGE"
-			shoveSubLbl.TextColor3 = Color3.fromRGB(150, 165, 185)
+			lastShoveUiKey = ""
 		end
 	end
 
-	if root and (now - lastTsunamiHudUpdate) >= 0.1 then
+	if (now - lastTsunamiHudUpdate) >= 0.1 then
 		lastTsunamiHudUpdate = now
 		local st = tsunamiState
 		local sNow = workspace:GetServerTimeNow()
+		local inWave = (st ~= nil and (st.Phase == "Telegraph" or st.Phase == "Active"))
 
 		-- 6-minute Smuggler Overload countdown bar (0 lights / 0 particles)
 		local nextSmugglerVisible = false
@@ -1618,20 +2000,35 @@ RunService.RenderStepped:Connect(function()
 				local rem = math.max(0, (tonumber(smugglerState.NextStartAt) or sNow) - sNow)
 				local flash = (math.floor(now * 6) % 2) == 0
 				nextSmugglerVisible = true
-				smugglerStroke.Color = flash and C.GOLD or C.CRIMSON
-				smugglerLbl.TextColor3 = flash and C.GOLD or C.PURE_WHITE
-				smugglerLbl.Text = string.format("⚡ SMUGGLER BARGE IN %ds · %.1fx CASH + GUARANTEED LOOT", math.ceil(rem), tonumber(smugglerState.IncomeMult) or 2.0)
+				local col = flash and C.GOLD or C.CRIMSON
+				local txt = string.format("⚡ SMUGGLER BARGE IN %ds · %.1fx CASH + GUARANTEED LOOT", math.ceil(rem), tonumber(smugglerState.IncomeMult) or 2.0)
+				if txt ~= lastSmugglerText then
+					lastSmugglerText = txt
+					smugglerLbl.Text = txt
+				end
+				if col ~= lastSmugglerColor then
+					lastSmugglerColor = col
+					smugglerStroke.Color = col
+					smugglerLbl.TextColor3 = flash and C.GOLD or C.PURE_WHITE
+					smugglerProgressFill.BackgroundColor3 = col
+				end
 				smugglerProgressFill.Size = UDim2.fromScale(1, 1)
-				smugglerProgressFill.BackgroundColor3 = flash and C.GOLD or C.CRIMSON
 			elseif smugglerState.Phase == "Active" then
 				local rem = math.max(0, (tonumber(smugglerState.EndsAt) or sNow) - sNow)
 				local dur = math.max(1, tonumber(smugglerState.DurationSeconds) or 90)
 				nextSmugglerVisible = true
-				smugglerStroke.Color = C.GOLD
-				smugglerLbl.TextColor3 = C.GOLD
-				smugglerLbl.Text = string.format("★ SMUGGLER OVERLOAD %s · %.1fx CASH · %.1fx SELL · HIGH LOOT", FormatUtil.Time(rem), tonumber(smugglerState.IncomeMult) or 2.0, tonumber(smugglerState.MarketMult) or 1.5)
+				local txt = string.format("★ SMUGGLER OVERLOAD %s · %.1fx CASH · %.1fx SELL · HIGH LOOT", FormatUtil.Time(rem), tonumber(smugglerState.IncomeMult) or 2.0, tonumber(smugglerState.MarketMult) or 1.5)
+				if txt ~= lastSmugglerText then
+					lastSmugglerText = txt
+					smugglerLbl.Text = txt
+				end
+				if lastSmugglerColor ~= C.GOLD then
+					lastSmugglerColor = C.GOLD
+					smugglerStroke.Color = C.GOLD
+					smugglerLbl.TextColor3 = C.GOLD
+					smugglerProgressFill.BackgroundColor3 = C.GOLD
+				end
 				smugglerProgressFill.Size = UDim2.fromScale(math.clamp(rem / dur, 0, 1), 1)
-				smugglerProgressFill.BackgroundColor3 = C.GOLD
 			end
 		end
 		if nextSmugglerVisible ~= smugglerPillVisible then
@@ -1643,35 +2040,45 @@ RunService.RenderStepped:Connect(function()
 		if st then
 			local displayTierId = (st.Phase == "Idle") and (st.NextWaveType or "Aqua") or (st.WaveType or "Aqua")
 			local tier = TsunamiConfig.Tiers[displayTierId] or TsunamiConfig.Tiers.Aqua
+			local activeSpeed = tonumber(st.Speed) or tier.Speed
 			local capLabel = TsunamiConfig.FormatCapLabel(tonumber(st.MaxSafe) or tier.MaxSafe)
-			tsunamiStroke.Color = tier.Color
-			tsunamiTitleLbl.TextColor3 = tier.Color
+			if lastTsunamiColor ~= tier.Color then
+				lastTsunamiColor = tier.Color
+				tsunamiStroke.Color = tier.Color
+				tsunamiTitleLbl.TextColor3 = tier.Color
+			end
 
+			local nextTitle = lastTsunamiTitle
+			local nextSub = lastTsunamiSub
 			if st.Phase == "Telegraph" then
 				local rem = math.max(0, (st.StartTime or sNow) - sNow)
-				tsunamiTitleLbl.Text = string.format("%s IN %.1fs · %d/s", tier.Name, rem, tier.Speed)
+				nextTitle = string.format("%s IN %.1fs · %d/s", tier.Name, rem, activeSpeed)
 				local bonusNote = (tier.Id == "Gold") and " · +60s BOOST" or ""
-				tsunamiSubLbl.Text = string.format("ENTER DOME · %s%s", capLabel, bonusNote)
+				nextSub = string.format("ENTER DOME · %s%s", capLabel, bonusNote)
 			elseif st.Phase == "Active" then
-				local waveZ = TsunamiConfig.ComputeWaveZ(st.StartZ or TsunamiConfig.Track.StartZ, st.StartTime or sNow, st.Speed or tier.Speed, sNow)
-				local dist = root.Position.Z - waveZ
+				local waveZ = TsunamiConfig.ComputeWaveZ(st.StartZ or TsunamiConfig.Track.StartZ, st.StartTime or sNow, activeSpeed, sNow)
+				local dist = root and (root.Position.Z - waveZ) or nil
 				if waveZ > (st.EndZ or TsunamiConfig.Track.EndZ) then
-					tsunamiTitleLbl.Text = string.format("%s · CLEARING", tier.Name)
-					tsunamiSubLbl.Text = string.format("CONTRABAND DROPPED · %s", capLabel)
+					nextTitle = string.format("%s · CLEARING", tier.Name)
+					nextSub = string.format("CONTRABAND DROPPED · %s", capLabel)
+				elseif dist == nil then
+					nextTitle = string.format("%s · ACTIVE", tier.Name)
+					nextSub = string.format("SEEK DOME · %s", capLabel)
 				elseif dist >= 0 then
-					tsunamiTitleLbl.Text = string.format("%s · %.0fm AWAY", tier.Name, dist)
-					tsunamiSubLbl.Text = string.format("HOLD YOUR DOME · %s", capLabel)
+					nextTitle = string.format("%s · %.0fm AWAY", tier.Name, dist)
+					nextSub = string.format("HOLD YOUR DOME · %s", capLabel)
 				else
-					tsunamiTitleLbl.Text = string.format("%s · PASSED", tier.Name)
-					tsunamiSubLbl.Text = "Fresh contraband dropped!"
+					nextTitle = string.format("%s · PASSED", tier.Name)
+					nextSub = "Fresh contraband dropped!"
 				end
 			else
 				local rem = math.max(0, (st.NextWaveAt or sNow) - sNow)
 				local nextCapLabel = TsunamiConfig.FormatCapLabel(tonumber(st.NextMaxSafe) or tier.MaxSafe)
-				tsunamiTitleLbl.Text = string.format("NEXT: %s · %.0fs", tier.Name, rem)
+				nextTitle = string.format("NEXT: %s · %.0fs", tier.Name, rem)
 				local step = state.OnboardingStep or 1
-				if step < 7 and STEP_HINTS[step] then
-					tsunamiSubLbl.Text = STEP_HINTS[step]
+				local hint = (step < 7) and getStepHint(step) or nil
+				if hint then
+					nextSub = hint
 				else
 					local boostTag = ""
 					local gCashEnds = tonumber(eventState.GlobalCashEndsAt) or 0
@@ -1680,94 +2087,120 @@ RunService.RenderStepped:Connect(function()
 					elseif (eventState.GoldBoostEndsAt or 0) > sNow then
 						boostTag = " · OVERDRIVE"
 					end
-					if smugglerState and smugglerState.Phase == "Idle" and (tonumber(smugglerState.NextStartAt) or 0) > sNow then
-						boostTag ..= " · BARGE " .. FormatUtil.Time(smugglerState.NextStartAt - sNow)
+					local nextSmugAt = smugglerState and tonumber(smugglerState.NextStartAt) or 0
+					if smugglerState and smugglerState.Phase == "Idle" and nextSmugAt > sNow then
+						boostTag ..= " · BARGE " .. FormatUtil.Time(nextSmugAt - sNow)
 					end
-					tsunamiSubLbl.Text = string.format("%s%s", nextCapLabel, boostTag)
+					nextSub = string.format("%s%s", nextCapLabel, boostTag)
 				end
+			end
+			if nextTitle ~= lastTsunamiTitle then
+				lastTsunamiTitle = nextTitle
+				tsunamiTitleLbl.Text = nextTitle
+			end
+			if nextSub ~= lastTsunamiSub then
+				lastTsunamiSub = nextSub
+				tsunamiSubLbl.Text = nextSub
 			end
 		end
 
-		-- Transient zone / shelter status badge (no programmer coordinates; auto-hides after 2.5s when calm)
-		local shelter = TsunamiConfig.FindContainingShelter(root.Position)
-		local zoneKey, zoneName = resolveZoneDisplay(root.Position.Z)
-		local nextBadgeVisible = false
-		local stackDirty = false
+		-- Transient zone / shelter status badge (requires root position)
+		if root then
+			local shelter = TsunamiConfig.FindContainingShelter(root.Position)
+			local zoneKey, zoneName = resolveZoneDisplay(root.Position.Z)
+			local nextBadgeVisible = false
+			local stackDirty = false
+			local nextBadgeText = lastShelterText
+			local nextBadgeColor = lastShelterColor or C.CYAN
+			local nextStrokeColor = nextBadgeColor
 
-		if shelter then
-			local dRec = shelterStates[shelter.Id]
-			local maxSafe = (dRec and tonumber(dRec.MaxSafe)) or (st and tonumber(st.MaxSafe)) or TsunamiConfig.Tiers.Aqua.MaxSafe
-			local count = (dRec and tonumber(dRec.Count)) or 1
-			local dState = (inWave and dRec and dRec.State) or "SAFE"
-			local capShort = TsunamiConfig.FormatCapLabel(maxSafe)
-			if not inWave then
-				if lastShelterBadgeKey ~= shelter.Id then
-					lastShelterBadgeKey = shelter.Id
+			if shelter then
+				local dRec = shelterStates[shelter.Id]
+				local maxSafe = (dRec and tonumber(dRec.MaxSafe)) or (st and tonumber(st.MaxSafe)) or TsunamiConfig.Tiers.Aqua.MaxSafe
+				local count = (dRec and tonumber(dRec.Count)) or 1
+				local dState = (inWave and dRec and dRec.State) or "SAFE"
+				local capShort = TsunamiConfig.FormatCapLabel(maxSafe)
+				if not inWave then
+					if lastShelterBadgeKey ~= shelter.Id then
+						lastShelterBadgeKey = shelter.Id
+						zoneBadgeHideAt = now + 2.5
+					end
+					if now < zoneBadgeHideAt then
+						nextBadgeVisible = true
+						nextBadgeText = string.format("✓ %s · STANDBY", shelter.Label)
+						nextBadgeColor = C.CYAN
+						nextStrokeColor = C.CYAN
+					end
+				elseif dState == "DISABLED" then
+					nextBadgeVisible = true
+					local rem = math.max(0, (dRec and tonumber(dRec.DisabledRemaining)) or 0)
+					nextBadgeText = string.format("! SHIELD DOWN %.1fs — EXPOSED !", rem)
+					nextBadgeColor = C.CRIMSON
+					nextStrokeColor = C.CRIMSON
+				elseif dState == "OVERLOAD" then
+					nextBadgeVisible = true
+					local rem = math.max(0, (dRec and tonumber(dRec.OverloadRemaining)) or 0)
+					local flash = (math.floor(now * 10) % 2) == 0
+					local shoveHint = isTouchHudMode() and "SHOVE!" or "SHOVE [F]!"
+					nextBadgeText = string.format("! OVERLOAD %.1fs (%d/%d) — %s", rem, count, maxSafe, shoveHint)
+					nextBadgeColor = flash and C.CRIMSON or C.GOLD
+					nextStrokeColor = flash and C.CRIMSON or Color3.fromRGB(160, 24, 34)
+				elseif dState == "CONTESTED" then
+					nextBadgeVisible = true
+					nextBadgeText = string.format("⚠ %s (%d/%d · CONTESTED)", shelter.Label, count, maxSafe)
+					nextBadgeColor = C.GOLD
+					nextStrokeColor = C.GOLD
+				else
+					nextBadgeVisible = true
+					nextBadgeText = string.format("✓ %s (%d/%d · %s)", shelter.Label, count, maxSafe, capShort)
+					nextBadgeColor = C.EMERALD
+					nextStrokeColor = C.EMERALD
+				end
+			else
+				lastShelterBadgeKey = ""
+				if zoneKey ~= lastZoneKey then
+					lastZoneKey = zoneKey
 					zoneBadgeHideAt = now + 2.5
 				end
-				if now < zoneBadgeHideAt then
+				if inWave and zoneKey ~= "SafeHarbor" then
 					nextBadgeVisible = true
-					shelterStatusLbl.Text = string.format("✓ %s · STANDBY", shelter.Label)
-					shelterStatusLbl.TextColor3 = C.CYAN
-					shelterStroke.Color = C.CYAN
-				end
-			elseif dState == "DISABLED" then
-				nextBadgeVisible = true
-				local rem = math.max(0, (dRec and tonumber(dRec.DisabledRemaining)) or 0)
-				shelterStatusLbl.Text = string.format("! SHIELD DOWN %.1fs — EXPOSED !", rem)
-				shelterStatusLbl.TextColor3 = C.CRIMSON
-				shelterStroke.Color = C.CRIMSON
-			elseif dState == "OVERLOAD" then
-				nextBadgeVisible = true
-				local rem = math.max(0, (dRec and tonumber(dRec.OverloadRemaining)) or 0)
-				local flash = (math.floor(now * 10) % 2) == 0
-				local shoveHint = isTouchHudMode() and "SHOVE!" or "SHOVE [F]!"
-				shelterStatusLbl.Text = string.format("! OVERLOAD %.1fs (%d/%d) — %s", rem, count, maxSafe, shoveHint)
-				shelterStatusLbl.TextColor3 = flash and C.CRIMSON or C.GOLD
-				shelterStroke.Color = flash and C.CRIMSON or Color3.fromRGB(160, 24, 34)
-			elseif dState == "CONTESTED" then
-				nextBadgeVisible = true
-				shelterStatusLbl.Text = string.format("⚠ %s (%d/%d · CONTESTED)", shelter.Label, count, maxSafe)
-				shelterStatusLbl.TextColor3 = C.GOLD
-				shelterStroke.Color = C.GOLD
-			else
-				nextBadgeVisible = true
-				shelterStatusLbl.Text = string.format("✓ %s (%d/%d · %s)", shelter.Label, count, maxSafe, capShort)
-				shelterStatusLbl.TextColor3 = C.EMERALD
-				shelterStroke.Color = C.EMERALD
-			end
-		else
-			lastShelterBadgeKey = ""
-			if zoneKey ~= lastZoneKey then
-				lastZoneKey = zoneKey
-				zoneBadgeHideAt = now + 2.5
-			end
-			if inWave and zoneKey ~= "SafeHarbor" then
-				nextBadgeVisible = true
-				shelterStatusLbl.Text = "! EXPOSED · SEEK DOME !"
-				shelterStatusLbl.TextColor3 = C.CRIMSON
-				shelterStroke.Color = C.CRIMSON
-			elseif now < zoneBadgeHideAt then
-				nextBadgeVisible = true
-				if zoneKey == "SafeHarbor" then
-					shelterStatusLbl.Text = "✓ SAFE HARBOR"
-					shelterStatusLbl.TextColor3 = C.CYAN
-					shelterStroke.Color = C.CYAN
-				else
-					shelterStatusLbl.Text = "✦ " .. zoneName
-					shelterStatusLbl.TextColor3 = C.GOLD
-					shelterStroke.Color = C.GOLD
+					nextBadgeText = "! EXPOSED · SEEK DOME !"
+					nextBadgeColor = C.CRIMSON
+					nextStrokeColor = C.CRIMSON
+				elseif now < zoneBadgeHideAt then
+					nextBadgeVisible = true
+					if zoneKey == "SafeHarbor" then
+						nextBadgeText = "✓ SAFE HARBOR"
+						nextBadgeColor = C.CYAN
+						nextStrokeColor = C.CYAN
+					else
+						nextBadgeText = "✦ " .. zoneName
+						nextBadgeColor = C.GOLD
+						nextStrokeColor = C.GOLD
+					end
 				end
 			end
-		end
 
-		if nextBadgeVisible ~= zoneBadgeVisible then
-			zoneBadgeVisible = nextBadgeVisible
-			shelterStatusPill.Visible = zoneBadgeVisible
-			stackDirty = true
-		end
-		if stackDirty and updateTopCenterStackLayout then
-			updateTopCenterStackLayout()
+			if nextBadgeVisible then
+				if nextBadgeText ~= lastShelterText then
+					lastShelterText = nextBadgeText
+					shelterStatusLbl.Text = nextBadgeText
+				end
+				if nextBadgeColor ~= lastShelterColor then
+					lastShelterColor = nextBadgeColor
+					shelterStatusLbl.TextColor3 = nextBadgeColor
+					shelterStroke.Color = nextStrokeColor
+				end
+			end
+
+			if nextBadgeVisible ~= zoneBadgeVisible then
+				zoneBadgeVisible = nextBadgeVisible
+				shelterStatusPill.Visible = zoneBadgeVisible
+				stackDirty = true
+			end
+			if stackDirty and updateTopCenterStackLayout then
+				updateTopCenterStackLayout()
+			end
 		end
 	end
 
@@ -1784,6 +2217,7 @@ task.spawn(function()
 	local ok, mSnap = pcall(function() return GetMarketSnapshot:InvokeServer() end)
 	if ok and typeof(mSnap) == "table" then
 		marketState = mSnap
+		marketReceivedAt = os.clock()
 	end
 	refreshHUD()
 end)

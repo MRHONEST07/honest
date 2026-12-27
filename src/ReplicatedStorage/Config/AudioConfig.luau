@@ -111,7 +111,7 @@ AudioConfig.Cues = {
 		Cooldown = 0.80,
 	},
 	TsunamiTelegraph = {
-		Asset = "rbxassetid://87663626769514",
+		Asset = "rbxassetid://87663626769514", -- temp reuse of SwishAction pitched down until dedicated siren SFX is uploaded
 		Volume = 0.62,
 		PlaybackSpeed = 0.54,
 		Looping = false,
@@ -119,7 +119,7 @@ AudioConfig.Cues = {
 		Cooldown = 1.50,
 	},
 	TsunamiGoldAlert = {
-		Asset = "rbxassetid://9042539915",
+		Asset = "rbxassetid://9042539915", -- temp reuse of EpicFanfare pitched down until dedicated alert SFX is uploaded
 		Volume = 0.66,
 		PlaybackSpeed = 0.94,
 		Looping = false,
@@ -127,7 +127,7 @@ AudioConfig.Cues = {
 		Cooldown = 1.50,
 	},
 	TsunamiSplash = {
-		Asset = "rbxassetid://73168198865721",
+		Asset = "rbxassetid://73168198865721", -- temp reuse of ImpactHit pitched down until dedicated wave splash SFX is uploaded
 		Volume = 0.68,
 		PlaybackSpeed = 0.68,
 		Looping = false,
@@ -135,7 +135,7 @@ AudioConfig.Cues = {
 		Cooldown = 0.35,
 	},
 	BountyAlert = {
-		Asset = "rbxassetid://9042539915",
+		Asset = "rbxassetid://9042539915", -- temp reuse of EpicFanfare pitched up until dedicated bounty alarm SFX is uploaded
 		Volume = 0.56,
 		PlaybackSpeed = 1.16,
 		Looping = false,
@@ -143,7 +143,7 @@ AudioConfig.Cues = {
 		Cooldown = 0.80,
 	},
 	BountyClaimed = {
-		Asset = "rbxassetid://138007687545003",
+		Asset = "rbxassetid://138007687545003", -- temp reuse of RewardChime until dedicated takedown SFX is uploaded
 		Volume = 0.62,
 		PlaybackSpeed = 1.08,
 		Looping = false,
@@ -151,7 +151,7 @@ AudioConfig.Cues = {
 		Cooldown = 0.30,
 	},
 	BountyLaunder = {
-		Asset = "rbxassetid://92486275191948",
+		Asset = "rbxassetid://92486275191948", -- temp reuse of CashCollect until dedicated launder SFX is uploaded
 		Volume = 0.62,
 		PlaybackSpeed = 1.12,
 		Looping = false,
@@ -159,7 +159,7 @@ AudioConfig.Cues = {
 		Cooldown = 0.25,
 	},
 	BountyLaser = {
-		Asset = "rbxassetid://73168198865721",
+		Asset = "rbxassetid://73168198865721", -- temp reuse of ImpactHit pitched up until dedicated laser SFX is uploaded
 		Volume = 0.60,
 		PlaybackSpeed = 1.22,
 		Looping = false,
@@ -184,6 +184,11 @@ AudioConfig.Cues = {
 	},
 } :: {[string]: AudioCueSpec}
 
+-- Intentionally silent VFXEvent kinds (no cue needed here):
+--   HarborAlertBanner (paired world/server cue already fires via VFXToCue)
+--   EMPShoveVictim (covered by EMPShove)
+--   EMPShoveCooldown (UI timer sync only)
+--   OpenPanel (UI open state only)
 AudioConfig.VFXToCue = {
 	DeRustStart = "DeRustStart",
 	DeRustComplete = "DeRustComplete",

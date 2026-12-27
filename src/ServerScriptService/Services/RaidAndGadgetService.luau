@@ -42,6 +42,11 @@ local HIGH_VALUE_STEAL_RARITIES: {[string]: boolean} = {
 	Mythic = true,
 	Secret = true,
 }
+local USE_GADGET_DEBOUNCE_SECONDS = 0.15
+local USE_GADGET_NOTIFY_COOLDOWN = 0.25
+local STUN_WHIFF_COOLDOWN = 0.5
+local RAID_STEAL_MAX_DIST = 14.0
+local VERTICAL_HIT_TOLERANCE = 7.5
 local VALID_GADGETS: {[string]: boolean} = {
 	StunBaton = true,
 	OpticalCloak = true,
@@ -71,6 +76,11 @@ local newbieActiveByUser: {[number]: boolean} = {}
 local newbieWarned30sByUser: {[number]: boolean} = {}
 local lastGlobalAlertAt = 0
 local lastAlertByKey: {[string]: number} = {}
+local useGadgetLastAt: {[number]: number} = {}
+local useGadgetNotifyAt: {[number]: number} = {}
+local lastRaidStealBountyAt: {[number]: {[number]: number}} = {}
+local lastShieldVisualByBase: {[number]: {Protected: boolean, IsNewbie: boolean, LockAction: string, ShieldText: string, ShieldColor: Color3, WallColor: Color3, WallTrans: number}} = {}
+local charRemovingConns: {[number]: RBXScriptConnection} = {}
 
 local function broadcastHarborAlert(alertKind: string, actor: Player, baseIndex: number, rarity: string?, relicName: string?)
 	local now = os.clock()
@@ -168,10 +178,14 @@ local function evictIntrudersFromBase(
 	local evicted = 0
 	for _, p in Players:GetPlayers() do
 		if p.UserId == ownerId then continue end
-		local root = p.Character and p.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
-		if root and BaseService.IsPointInsideBase(baseIdx, root.Position) then
-			if returnStolen then
-				CarryAndHatchService.ReturnStolenRelics(p, "Emergency Shield", ownerPlayer)
+		local pChar = p.Character
+		local root = pChar and pChar:FindFirstChild("HumanoidRootPart") :: BasePart?
+		local hum = pChar and pChar:FindFirstChildOfClass("Humanoid")
+		if root and hum and hum.Health > 0 and BaseService.IsPointInsideBase(baseIdx, root.Position) then
+			-- Always return stolen loot belonging to this base/owner so shield re-lock never grants a free escape!
+			local mustReturn = returnStolen or CarryAndHatchService.IsCarryingStolen(p)
+			if mustReturn then
+				CarryAndHatchService.ReturnStolenRelics(p, returnStolen and "Emergency Shield" or "Shield Locked", ownerPlayer)
 			end
 			MovementAuthorityService.AllowTeleport(p, pushPos)
 			root.CFrame = CFrame.lookAt(pushPos, pushPos + outDir * 10)
@@ -249,13 +263,28 @@ function RaidAndGadgetService.ForceActivateEmergencyShield(player: Player, durat
 	return true
 end
 
+function RaidAndGadgetService.RestoreBreachWindowForBase(baseIndex: number)
+	local rec = breachWindowsByBase[baseIndex]
+	if rec and rec.State ~= "Intact" then
+		restoreBreachWindow(rec, false)
+	end
+end
+
 function RaidAndGadgetService.ToggleShield(player: Player)
 	local meta = DataProfileService.GetMeta(player)
 	if not meta then return end
 	local baseIdx = BaseService.GetPlayerBaseIndex(player)
 	if baseIdx <= 0 then return end
 
+	local char = player.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not hum or hum.Health <= 0 then return end
+
 	local now = workspace:GetServerTimeNow()
+	if now < meta.StunnedUntil then
+		DataProfileService.Notify(player, "Stunned! Can't toggle shield right now!", "Warning", 1.8)
+		return
+	end
 	if now < meta.ShieldToggleCooldownUntil then
 		DataProfileService.Notify(player, string.format("Shield switch cooling down (%ds)!", math.ceil(meta.ShieldToggleCooldownUntil - now)), "Info", 2)
 		return
@@ -274,19 +303,27 @@ function RaidAndGadgetService.ToggleShield(player: Player)
 		meta.ShieldToggleCooldownUntil = now + SHIELD_TOGGLE_COOLDOWN
 		local rem = math.max(meta.NewbieEndTime - now, meta.ShieldEndTime - now)
 		setShieldWallState(base, true)
+		if base then
+			evictIntrudersFromBase(baseIdx, base, player.UserId, BaseService.GetBaseShieldWall(base), player, true)
+		end
 		DataProfileService.Notify(player, string.format("LASER SHIELD RESUMED (%ds left)!", math.ceil(rem)), "Success", 3)
 		DataProfileService.SyncClient(player)
 	else
 		if RaidAndGadgetService.ActivateShield(player) then
 			meta.ShieldToggleCooldownUntil = now + SHIELD_TOGGLE_COOLDOWN
+			if base then
+				evictIntrudersFromBase(baseIdx, base, player.UserId, BaseService.GetBaseShieldWall(base), player, true)
+			end
 		end
 	end
 end
 
 function RaidAndGadgetService.HandleQuickLockShield(player: Player)
 	local base = BaseService.GetPlayerBaseModel(player)
-	local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
-	if not base or not root then return end
+	local char = player.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not base or not root or not hum or hum.Health <= 0 then return end
 	local wall = BaseService.GetBaseShieldWall(base)
 	if wall and (root.Position - wall.Position).Magnitude <= 85 then
 		RaidAndGadgetService.ToggleShield(player)
@@ -298,6 +335,25 @@ end
 local function handleRaidSteal(thief: Player, baseIndex: number, slotIndex: number): boolean
 	local ownerId = BaseService.GetBaseOwnerUserId(baseIndex)
 	if ownerId == 0 or ownerId == thief.UserId then return false end
+
+	local char = thief.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local meta = DataProfileService.GetMeta(thief)
+	if not root or not hum or hum.Health <= 0 or not meta then return false end
+	local now = workspace:GetServerTimeNow()
+	if now < meta.StunnedUntil then return false end
+
+	local base = BaseService.GetBaseModel(baseIndex)
+	if not base or not BaseService.IsPointInsideBase(baseIndex, root.Position) then
+		return false
+	end
+	local peds = base:FindFirstChild("Pedestals")
+	local ped = peds and peds:FindFirstChild("Pedestal_" .. slotIndex)
+	local plinth = ped and ped:FindFirstChild("Plinth") :: BasePart?
+	if not plinth or (root.Position - plinth.Position).Magnitude > RAID_STEAL_MAX_DIST then
+		return false
+	end
 
 	local protected, isNewbie, rem = RaidAndGadgetService.IsBaseProtected(baseIndex)
 	if protected then
@@ -311,8 +367,7 @@ local function handleRaidSteal(thief: Player, baseIndex: number, slotIndex: numb
 
 	local victim = Players:GetPlayerByUserId(ownerId)
 	local victimProf = DataProfileService.GetProfileByUserId(ownerId)
-	local base = BaseService.GetBaseModel(baseIndex)
-	if not victimProf or not base then return false end
+	if not victimProf then return false end
 
 	local key = tostring(slotIndex)
 	local pData = victimProf.Pedestals[key]
@@ -330,13 +385,18 @@ local function handleRaidSteal(thief: Player, baseIndex: number, slotIndex: numb
 		Zone = "Zone2",
 		StolenFromUserId = ownerId,
 		StolenFromSlot = slotIndex,
+		InsurancePaid = stolenItem.InsurancePaid == true,
 	}
 
 	if not CarryAndHatchService.AddCarriedRelic(thief, entry) then return false end
 
-	if pData.StoredCash > 0 then
-		victimProf.Coins += pData.StoredCash
-		victimProf.TotalEarned += pData.StoredCash
+	local storedCash = math.floor(pData.StoredCash or 0)
+	if storedCash > 0 then
+		victimProf.Coins += storedCash
+		victimProf.TotalEarned += storedCash
+		if victim then
+			Analytics.LogSource(victim, "Coins", storedCash, victimProf.Coins, Enum.AnalyticsEconomyTransactionType.Gameplay.Name, "PedestalStealRefund")
+		end
 	end
 	victimProf.Pedestals[key] = nil
 	CarryAndHatchService.RenderPedestalItem(base, slotIndex, nil)
@@ -375,38 +435,72 @@ local function handleRaidSteal(thief: Player, baseIndex: number, slotIndex: numb
 	if HIGH_VALUE_STEAL_RARITIES[rarity] then
 		broadcastHarborAlert("HighValueSteal", thief, baseIndex, rarity, relicName)
 	end
-	BountyService.AddBounty(thief, BountyConfig.RaidStealAmount, "Base Heist")
+	local pairCd = BountyConfig.RaidStealBountyPairCooldownSec or 60
+	local pairMap = lastRaidStealBountyAt[thief.UserId]
+	if not pairMap then
+		pairMap = {}
+		lastRaidStealBountyAt[thief.UserId] = pairMap
+	end
+	if (now - (pairMap[ownerId] or 0)) >= pairCd then
+		pairMap[ownerId] = now
+		BountyService.AddBounty(thief, BountyConfig.RaidStealAmount, "Base Heist")
+	end
 	Analytics.LogCustom(thief, "BaseRaidSteal", 1, "Rarity - " .. rarity)
 	DataProfileService.RecordFunnelMilestone(thief, "FirstRaidOrBreach", "RaidSteal")
 	DataProfileService.AdvanceOnboarding(thief, 7)
 	return true
 end
 
-local function applyShieldVisuals(base: Model, wall: BasePart?, shieldLbl: TextLabel?, protected: boolean, isNewbie: boolean, rem: number)
+local function applyShieldVisuals(base: Model, baseIndex: number, wall: BasePart?, shieldLbl: TextLabel?, protected: boolean, isNewbie: boolean, rem: number)
+	local wallColor = isNewbie and Color3.fromRGB(72, 196, 255) or (protected and Color3.fromRGB(68, 224, 138) or Color3.fromRGB(255, 92, 108))
+	local wallTrans = protected and 0.45 or 0.94
+	local lockAction = protected and "Turn Shield OFF" or "Lock Laser Shield"
+	local shieldText: string
+	local shieldColor: Color3
+	if isNewbie then
+		shieldText = "NEWBIE: " .. FormatUtil.Time(rem)
+		shieldColor = Color3.fromRGB(70, 225, 255)
+	elseif protected then
+		shieldText = "LOCKED: " .. math.ceil(rem) .. "s"
+		shieldColor = Color3.fromRGB(70, 255, 150)
+	else
+		shieldText = "UNLOCKED!"
+		shieldColor = Color3.fromRGB(255, 85, 100)
+	end
+
+	local prev = lastShieldVisualByBase[baseIndex]
+	if prev
+		and prev.Protected == protected
+		and prev.IsNewbie == isNewbie
+		and prev.LockAction == lockAction
+		and prev.ShieldText == shieldText
+		and prev.ShieldColor == shieldColor
+		and prev.WallColor == wallColor
+		and prev.WallTrans == wallTrans
+	then
+		return
+	end
+	lastShieldVisualByBase[baseIndex] = {
+		Protected = protected, IsNewbie = isNewbie, LockAction = lockAction,
+		ShieldText = shieldText, ShieldColor = shieldColor, WallColor = wallColor, WallTrans = wallTrans,
+	}
+
 	local lockBtn = base:FindFirstChild("ShieldLockButton")
 	local lockPrompt = lockBtn and lockBtn:FindFirstChild("LockShieldPrompt") :: ProximityPrompt?
 	if lockPrompt then
-		lockPrompt.ActionText = protected and "Turn Shield OFF" or "Lock Laser Shield"
+		lockPrompt.ActionText = lockAction
 		lockPrompt.ObjectText = protected and "Open Your Door" or "Protect Your Base"
 	end
 
 	if wall then
 		wall.CanCollide = protected
-		wall.Color = isNewbie and Color3.fromRGB(72, 196, 255) or (protected and Color3.fromRGB(68, 224, 138) or Color3.fromRGB(255, 92, 108))
-		wall.Transparency = protected and 0.45 or 0.94
+		wall.Color = wallColor
+		wall.Transparency = wallTrans
 	end
 
 	if shieldLbl then
-		if isNewbie then
-			shieldLbl.Text = "NEWBIE: " .. FormatUtil.Time(rem)
-			shieldLbl.TextColor3 = Color3.fromRGB(70, 225, 255)
-		elseif protected then
-			shieldLbl.Text = "LOCKED: " .. math.ceil(rem) .. "s"
-			shieldLbl.TextColor3 = Color3.fromRGB(70, 255, 150)
-		else
-			shieldLbl.Text = "UNLOCKED!"
-			shieldLbl.TextColor3 = Color3.fromRGB(255, 85, 100)
-		end
+		shieldLbl.Text = shieldText
+		shieldLbl.TextColor3 = shieldColor
 	end
 end
 
@@ -473,9 +567,11 @@ local function setCharacterStealth(player: Player, stealthAlpha: number, duratio
 	end)
 end
 
-local function useStunBaton(player: Player)
-	local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
-	if not root then return end
+local function useStunBaton(player: Player): boolean
+	local char = player.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not root or not hum or hum.Health <= 0 then return false end
 
 	DataProfileService.FireVFX(nil, "StunSwing", root.Position + root.CFrame.LookVector * 5)
 
@@ -487,8 +583,11 @@ local function useStunBaton(player: Player)
 
 	for _, other in Players:GetPlayers() do
 		if other == player then continue end
-		local oRoot = other.Character and other.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
-		if not oRoot then continue end
+		local oChar = other.Character
+		local oRoot = oChar and oChar:FindFirstChild("HumanoidRootPart") :: BasePart?
+		local oHum = oChar and oChar:FindFirstChildOfClass("Humanoid")
+		if not oRoot or not oHum or oHum.Health <= 0 then continue end
+		if math.abs(oRoot.Position.Y - root.Position.Y) > VERTICAL_HIT_TOLERANCE then continue end
 		local d = (oRoot.Position - root.Position).Magnitude
 		if d < bestDist then
 			local isThief = CarryAndHatchService.IsCarryingStolen(other)
@@ -514,7 +613,7 @@ local function useStunBaton(player: Player)
 			local targetIsThief = CarryAndHatchService.IsCarryingStolen(bestTarget)
 			if now < (tMeta.StunImmuneUntil or 0) and not targetIsThief then
 				DataProfileService.Notify(player, bestTarget.DisplayName .. " has temporary stun immunity!", "Info", 2.0)
-				return
+				return false
 			end
 			RaidAndGadgetService.CancelStealth(bestTarget)
 			if now >= (tMeta.StunImmuneUntil or 0) then
@@ -528,14 +627,13 @@ local function useStunBaton(player: Player)
 
 			local targetBountyBefore = BountyService.GetBounty(bestTarget)
 			local returned, details = CarryAndHatchService.ReturnStolenRelics(bestTarget, player.DisplayName, player)
-			local droppedEntry = (returned == 0) and CarryAndHatchService.DropOneCarriedRelic(bestTarget, "Zapped by " .. player.DisplayName, false) or nil
+			local targetIsNewbie = now < (tMeta.NewbieEndTime or 0)
+			local droppedEntry = (returned == 0 and not targetIsNewbie) and CarryAndHatchService.DropOneCarriedRelic(bestTarget, "Zapped by " .. player.DisplayName, false) or nil
 			local dropped = droppedEntry and 1 or 0
 			DataProfileService.FireVFX(nil, "StunHit", tRoot.Position)
 
 			if targetBountyBefore > 0 then
 				BountyService.TryClaimBounty(player, bestTarget)
-			else
-				BountyService.AddBounty(player, BountyConfig.StunAssaultAmount, "Stun Attack")
 			end
 
 			if returned > 0 then
@@ -556,6 +654,7 @@ local function useStunBaton(player: Player)
 				DataProfileService.Notify(player, "Zapped " .. bestTarget.DisplayName .. " for 2s!", "Success", 3)
 				DataProfileService.Notify(bestTarget, "ZAPPED by " .. player.DisplayName .. "'s Neon Stun Baton! (4s stun immunity)", "Warning", 3)
 			end
+			return true
 		end
 	elseif blockedByShelter then
 		DataProfileService.Notify(player, "Blocked! Target is inside a Signal Shield!", "Info", 2.5)
@@ -564,24 +663,33 @@ local function useStunBaton(player: Player)
 	else
 		DataProfileService.Notify(player, "Zapped the air - get closer to a rival to stun them!", "Info", 2)
 	end
+	return false
 end
 
-local function useQuantumGrapple(player: Player, aimDirection: Vector3?)
-	local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
-	if not root then return end
+local function useQuantumGrapple(player: Player, aimDirection: Vector3?): boolean
+	local char = player.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not root or not hum or hum.Health <= 0 then return false end
 
 	local validAim = typeof(aimDirection) == "Vector3"
-		and aimDirection.X == aimDirection.X
-		and aimDirection.Y == aimDirection.Y
-		and aimDirection.Z == aimDirection.Z
+		and FormatUtil.IsFiniteNumber(aimDirection.X)
+		and FormatUtil.IsFiniteNumber(aimDirection.Y)
+		and FormatUtil.IsFiniteNumber(aimDirection.Z)
 		and aimDirection.Magnitude > 0.1
+		and aimDirection.Magnitude < 1e6
 	local dir = validAim and (aimDirection :: Vector3).Unit or root.CFrame.LookVector
+	if dir.Y > 0.65 then
+		local clamped = Vector3.new(dir.X, 0.65, dir.Z)
+		dir = (clamped.Magnitude > 0.01) and clamped.Unit or Vector3.new(0, 0.65, -0.76).Unit
+	end
 	local targetPos = root.Position + dir * 48 + Vector3.new(0, 8, 0)
 	MovementAuthorityService.GrantLaunchGrace(player, 1.4)
 	root.AssemblyLinearVelocity = dir * 92 + Vector3.new(0, 32, 0)
 
 	DataProfileService.FireVFX(nil, "GrappleZip", root.Position, targetPos)
 	DataProfileService.Notify(player, "QUANTUM GRAPPLE!", "Info", 1.8)
+	return true
 end
 
 -- === DOME EMP SHOVE PvP + HARBOR THIEF INTERCEPT ===
@@ -630,6 +738,7 @@ function RaidAndGadgetService.HandleEMPShove(player: Player)
 			local oHum = oChar and oChar:FindFirstChildOfClass("Humanoid")
 			if not oRoot or not oHum or oHum.Health <= 0 then continue end
 			local delta = oRoot.Position - root.Position
+			if math.abs(delta.Y) > VERTICAL_HIT_TOLERANCE then continue end
 			local dSq = delta.X * delta.X + delta.Y * delta.Y + delta.Z * delta.Z
 			if dSq <= bestDistSq then
 				bestDistSq = dSq
@@ -685,8 +794,12 @@ function RaidAndGadgetService.HandleEMPShove(player: Player)
 		local oHum = oChar and oChar:FindFirstChildOfClass("Humanoid")
 		if not oRoot or not oHum or oHum.Health <= 0 then continue end
 		local delta = oRoot.Position - root.Position
+		if math.abs(delta.Y) > VERTICAL_HIT_TOLERANCE then continue end
 		local dSq = delta.X * delta.X + delta.Y * delta.Y + delta.Z * delta.Z
 		if dSq > bestDistSq then continue end
+		local domeDx, domeDz = oRoot.Position.X - dome.Center.X, oRoot.Position.Z - dome.Center.Z
+		local maxDomeR = dome.Radius + 2.5
+		if (domeDx * domeDx + domeDz * domeDz) > (maxDomeR * maxDomeR) then continue end
 
 		local oUid = other.UserId
 		local targetIsThief = CarryAndHatchService.IsCarryingStolen(other)
@@ -979,13 +1092,26 @@ function RaidAndGadgetService.Start()
 
 	ProximityPromptService.PromptTriggered:Connect(function(prompt: ProximityPrompt, player: Player)
 		if prompt.Name == "LockShieldPrompt" then
-			if BaseService.EnsureOwnBase(prompt, player, "You can only control YOUR own base shield!") then
+			if BaseService.EnsureOwnBase(prompt, player, "You can only control YOUR own base shield!", false) then
 				RaidAndGadgetService.ToggleShield(player)
 			end
 		elseif prompt.Name == "BreachWindowPrompt" then
 			handleBreachWindowPrompt(prompt, player)
 		end
 	end)
+
+	local function bindCharCleanup(p: Player)
+		if charRemovingConns[p.UserId] then
+			charRemovingConns[p.UserId]:Disconnect()
+		end
+		charRemovingConns[p.UserId] = p.CharacterRemoving:Connect(function()
+			RaidAndGadgetService.CancelStealth(p)
+		end)
+	end
+	for _, p in Players:GetPlayers() do
+		bindCharCleanup(p)
+	end
+	Players.PlayerAdded:Connect(bindCharCleanup)
 
 	local useRe = RS.Remotes:WaitForChild("UseGadget") :: RemoteEvent
 	useRe.OnServerEvent:Connect(function(player: Player, gadgetId: any, aimDir: any)
@@ -994,42 +1120,75 @@ function RaidAndGadgetService.Start()
 		local meta = DataProfileService.GetMeta(player)
 		if not prof or not meta then return end
 
+		local char = player.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if not root or not hum or hum.Health <= 0 then return end
+
+		local uid = player.UserId
+		local clockNow = os.clock()
+		if (clockNow - (useGadgetLastAt[uid] or 0)) < USE_GADGET_DEBOUNCE_SECONDS then
+			return
+		end
+		useGadgetLastAt[uid] = clockNow
+		local function notifyThrottled(msg: string, kind: string, dur: number)
+			if (clockNow - (useGadgetNotifyAt[uid] or 0)) < USE_GADGET_NOTIFY_COOLDOWN then return end
+			useGadgetNotifyAt[uid] = clockNow
+			DataProfileService.Notify(player, msg, kind, dur)
+		end
+
 		if CarryAndHatchService.IsCarryingStolen(player) then
-			DataProfileService.Notify(player, "ATTACK & MOVEMENT GADGETS LOCKED while carrying stolen loot! Sprint back to your Base!", "Warning", 2.2)
+			notifyThrottled("ATTACK & MOVEMENT GADGETS LOCKED while carrying stolen loot! Sprint back to your Base!", "Warning", 2.2)
 			return
 		end
 		if workspace:GetServerTimeNow() < meta.StunnedUntil then
-			DataProfileService.Notify(player, "Stunned! Can't use gadgets right now!", "Warning", 1.8)
+			notifyThrottled("Stunned! Can't use gadgets right now!", "Warning", 1.8)
 			return
 		end
 		local lv = prof.Upgrades[gadgetId] or 0
 		if lv < 1 then
 			local def = UpgradeConfig.Upgrades[gadgetId]
-			DataProfileService.Notify(player, "Unlock " .. (def and def.Name or gadgetId) .. " in the Upgrades Shop first!", "Info", 2.8)
+			notifyThrottled("Unlock " .. (def and def.Name or gadgetId) .. " in the Upgrades Shop first!", "Info", 2.8)
 			return
 		end
 		local rem = getCooldownRemaining(player, gadgetId)
 		if rem > 0.1 then
-			DataProfileService.Notify(player, string.format("Cooldown: %.1fs", rem), "Info", 1.5)
+			notifyThrottled(string.format("Cooldown: %.1fs", rem), "Info", 1.5)
 			return
 		end
 
-		setCooldown(player, gadgetId, lv)
-		Analytics.LogCustom(player, "GadgetUsed", 1, "Gadget - " .. gadgetId)
-
 		if gadgetId == "StunBaton" then
-			useStunBaton(player)
+			if useStunBaton(player) then
+				setCooldown(player, gadgetId, lv)
+				Analytics.LogCustom(player, "GadgetUsed", 1, "Gadget - " .. gadgetId)
+			else
+				local map = cooldowns[uid]
+				if not map then
+					map = {}
+					cooldowns[uid] = map
+				end
+				map[gadgetId] = workspace:GetServerTimeNow() + STUN_WHIFF_COOLDOWN
+			end
 		elseif gadgetId == "OpticalCloak" then
 			local cloakDur = prof.OwnedPasses.RaidUtility and 6.5 or 5.0
 			setCharacterStealth(player, 0.88, cloakDur)
+			setCooldown(player, gadgetId, lv)
+			Analytics.LogCustom(player, "GadgetUsed", 1, "Gadget - " .. gadgetId)
 			DataProfileService.Notify(player, string.format("OPTICAL CLOAK active for %.1fs! Guards & rivals can barely see you!", cloakDur), "Success", 3)
 		elseif gadgetId == "QuantumGrapple" then
-			useQuantumGrapple(player, typeof(aimDir) == "Vector3" and aimDir or nil)
+			if useQuantumGrapple(player, typeof(aimDir) == "Vector3" and aimDir or nil) then
+				setCooldown(player, gadgetId, lv)
+				Analytics.LogCustom(player, "GadgetUsed", 1, "Gadget - " .. gadgetId)
+			end
 		end
 	end)
 
 	Players.PlayerRemoving:Connect(function(player)
 		local uid = player.UserId
+		if charRemovingConns[uid] then
+			charRemovingConns[uid]:Disconnect()
+			charRemovingConns[uid] = nil
+		end
 		cooldowns[uid] = nil
 		stealthTokenByUser[uid] = nil
 		stealthSavedByUser[uid] = nil
@@ -1039,6 +1198,9 @@ function RaidAndGadgetService.Start()
 		shoveVictimImmuneUntil[uid] = nil
 		newbieActiveByUser[uid] = nil
 		newbieWarned30sByUser[uid] = nil
+		useGadgetLastAt[uid] = nil
+		useGadgetNotifyAt[uid] = nil
+		lastRaidStealBountyAt[uid] = nil
 		local needle = "_" .. tostring(uid) .. "_"
 		for key in lastAlertByKey do
 			if string.find(key, needle, 1, true) then
@@ -1046,6 +1208,9 @@ function RaidAndGadgetService.Start()
 			end
 		end
 		for _, map in shoveTargetCdUntil do
+			map[uid] = nil
+		end
+		for _, map in lastRaidStealBountyAt do
 			map[uid] = nil
 		end
 	end)
@@ -1063,6 +1228,7 @@ function RaidAndGadgetService.Start()
 				local _, shieldLbl = BaseService.GetHeaderLabels(base)
 
 				if ownerId == 0 then
+					lastShieldVisualByBase[idx] = nil
 					if wall then
 						wall.CanCollide = false
 						wall.Transparency = 0.94
@@ -1108,7 +1274,7 @@ function RaidAndGadgetService.Start()
 
 				local protected, isNewbie, rem = RaidAndGadgetService.IsBaseProtected(idx)
 				base:SetAttribute("ShieldProtected", protected)
-				applyShieldVisuals(base, wall, shieldLbl, protected, isNewbie, rem)
+				applyShieldVisuals(base, idx, wall, shieldLbl, protected, isNewbie, rem)
 				BaseService.SyncHarborVisualState(idx, protected)
 
 				if protected then

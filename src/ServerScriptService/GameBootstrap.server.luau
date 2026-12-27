@@ -55,21 +55,33 @@ end
 
 -- Instant zero-hang character spawn (LoadCharacterAppearance=false ensures <0.1s spawn even offline/slow CDN!)
 -- On live published servers, asynchronously applies each player's real Roblox Avatar in the background!
-local function spawnPlayerInstant(player: Player)
+local function spawnPlayerInstant(player: Player, attempt: number?)
 	if not player.Parent then return end
-	pcall(function()
+	local tryIdx = attempt or 1
+	local okLoad, loadErr = pcall(function()
 		player:LoadCharacterAsync()
 	end)
-	if player.Character then
-		applyInstantCartoonColors(player.Character)
+	if not okLoad then
+		if tryIdx < 3 and player.Parent then
+			task.delay(1.5 * tryIdx, function()
+				spawnPlayerInstant(player, tryIdx + 1)
+			end)
+		else
+			warn("[AbyssSteal] LoadCharacterAsync failed for", player.Name, loadErr)
+		end
+		return
 	end
-	if not RunService:IsStudio() and player.UserId > 0 then
+	local targetChar = player.Character
+	if targetChar then
+		applyInstantCartoonColors(targetChar)
+	end
+	if not RunService:IsStudio() and player.UserId > 0 and targetChar then
 		task.spawn(function()
 			local okDesc, realDesc = pcall(function()
 				return Players:GetHumanoidDescriptionFromUserIdAsync(player.UserId)
 			end)
-			if okDesc and realDesc and player.Parent and player.Character then
-				local hum = player.Character:FindFirstChildOfClass("Humanoid")
+			if okDesc and realDesc and player.Parent and player.Character == targetChar then
+				local hum = targetChar:FindFirstChildOfClass("Humanoid")
 				if hum and hum.Health > 0 then
 					pcall(function()
 						hum:ApplyDescriptionAsync(realDesc)
@@ -94,11 +106,13 @@ local BlackMarketService = require(Services:WaitForChild("BlackMarketService"))
 local ProgressionService = require(Services:WaitForChild("ProgressionService"))
 local WorldCycleService = require(Services:WaitForChild("WorldCycleService"))
 local MonetizationAndRewardsService = require(Services:WaitForChild("MonetizationAndRewardsService"))
+local GameConfig = require(RS:WaitForChild("Config"):WaitForChild("GameConfig"))
 local TsunamiConfig = require(RS:WaitForChild("Config"):WaitForChild("TsunamiConfig"))
 local UpgradeConfig = require(RS:WaitForChild("Config"):WaitForChild("UpgradeConfig"))
+local FormatUtil = require(RS:WaitForChild("Shared"):WaitForChild("FormatUtil"))
 local Analytics = require(SSS:WaitForChild("Analytics"))
 
--- Start all 12 services in clean dependency order
+-- Start all 13 services in clean dependency order
 DataProfileService.Start()
 MovementAuthorityService.Start()
 BaseService.Start()
@@ -113,19 +127,77 @@ ProgressionService.Start()
 WorldCycleService.Start()
 MonetizationAndRewardsService.Start()
 
+-- Cross-service wiring (avoids circular requires between services)
+BaseService.SetBaseReleasedHandler(RaidAndGadgetService.RestoreBreachWindowForBase)
+BountyService.SetStolenCarryChecker(CarryAndHatchService.IsCarryingStolen)
+
+-- Ensure mid-hatch relics & stolen rival loot are flushed before BindToClose persists profiles
+DataProfileService.RegisterPreShutdownHook(function(player: Player)
+	CarryAndHatchService.ReturnStolenRelics(player, "Server shutdown")
+	CarryAndHatchService.FlushPendingHatchOnLeave(player)
+end)
+
+-- Pre-publish sanity check: warn loudly on live servers if any Robux ID is still a 0 placeholder
+if not RunService:IsStudio() then
+	for key, def in GameConfig.GamePasses do
+		if typeof(def.Id) ~= "number" or def.Id <= 0 then
+			warn("[AbyssSteal] GamePass placeholder Id == 0 on live server:", key)
+		end
+	end
+	for key, def in GameConfig.DevProducts do
+		if typeof(def.Id) ~= "number" or def.Id <= 0 then
+			warn("[AbyssSteal] DevProduct placeholder Id == 0 on live server:", key)
+		end
+	end
+end
+
 local SHOP_DEBOUNCE_SECONDS = 0.15
 local ACTION_DEBOUNCE_SECONDS = 0.15
 local MAX_FINITE_NUMBER = 1e9
+local MOVE_BUCKET_CAPACITY = 12
+local MOVE_BUCKET_REFILL_PER_SEC = 10
 
-local lastShopActionAt: {[number]: number} = {}
-local lastActionRequestAt: {[number]: number} = {}
+local lastShopActionAt: {[number]: {[string]: number}} = {}
+local lastActionRequestAt: {[number]: {[string]: number}} = {}
+local moveBuckets: {[number]: {Tokens: number, UpdatedAt: number}} = {}
 
 local function isFiniteNumber(v: any): boolean
-	return typeof(v) == "number" and v == v and math.abs(v) < MAX_FINITE_NUMBER
+	return FormatUtil.IsFiniteNumber(v) and math.abs(v) < MAX_FINITE_NUMBER
 end
 
 local function isValidShortString(v: any): boolean
 	return typeof(v) == "string" and #v > 0 and #v <= 64
+end
+
+local function checkPerActionDebounce(store: {[number]: {[string]: number}}, userId: number, action: string, minGap: number): boolean
+	local now = os.clock()
+	local map = store[userId]
+	if not map then
+		map = {}
+		store[userId] = map
+	end
+	if (now - (map[action] or 0)) < minGap then
+		return false
+	end
+	map[action] = now
+	return true
+end
+
+local function consumeMoveToggleToken(userId: number): boolean
+	local now = os.clock()
+	local bucket = moveBuckets[userId]
+	if not bucket then
+		bucket = {Tokens = MOVE_BUCKET_CAPACITY, UpdatedAt = now}
+		moveBuckets[userId] = bucket
+	end
+	local elapsed = math.max(0, now - bucket.UpdatedAt)
+	bucket.UpdatedAt = now
+	bucket.Tokens = math.min(MOVE_BUCKET_CAPACITY, bucket.Tokens + elapsed * MOVE_BUCKET_REFILL_PER_SEC)
+	if bucket.Tokens < 1 then
+		return false
+	end
+	bucket.Tokens -= 1
+	return true
 end
 
 -- Central Shop & Progression RemoteEvent Router
@@ -136,8 +208,16 @@ local shopHandlers: {[string]: (Player, any, any) -> ()} = {
 	InstantSell = function(p, a1)
 		if isValidShortString(a1) then BlackMarketService.HandleInstantSell(p, a1) end
 	end,
-	FuseRelics = function(p, a1)
-		if isValidShortString(a1) then ProgressionService.HandleFuseRelics(p, a1) end
+	FuseRelics = function(p, a1, a2)
+		if not isValidShortString(a1) then return end
+		local uidCsv: string? = nil
+		if typeof(a2) == "string" and #a2 > 0 then
+			if #a2 > 200 then return end
+			uidCsv = a2
+		elseif a2 ~= nil and a2 ~= "" then
+			return
+		end
+		ProgressionService.HandleFuseRelics(p, a1, uidCsv)
 	end,
 	DoRebirth = function(p) ProgressionService.HandleRebirth(p) end,
 	ToggleLock = function(p, a1)
@@ -159,11 +239,9 @@ shopRe.OnServerEvent:Connect(function(player: Player, action: any, arg1: any, ar
 	if typeof(arg1) == "number" and not isFiniteNumber(arg1) then return end
 	if typeof(arg2) == "number" and not isFiniteNumber(arg2) then return end
 
-	local now = os.clock()
-	if (now - (lastShopActionAt[player.UserId] or 0)) < SHOP_DEBOUNCE_SECONDS then
+	if not checkPerActionDebounce(lastShopActionAt, player.UserId, action, SHOP_DEBOUNCE_SECONDS) then
 		return
 	end
-	lastShopActionAt[player.UserId] = now
 	fn(player, arg1, arg2)
 end)
 
@@ -191,12 +269,16 @@ local actionHandlers: {[string]: (Player) -> ()} = {
 local actionRe = RS.Remotes:WaitForChild("ActionRequest") :: RemoteEvent
 actionRe.OnServerEvent:Connect(function(player: Player, action: any, payload: any)
 	if typeof(action) ~= "string" then return end
-	-- Movement toggles bypass debounce so hold/release never gets dropped
+	-- Movement toggles use a lightweight token bucket so hold/release never drops under normal play
 	if action == "SetSprint" then
-		MovementAuthorityService.SetSprint(player, payload == true)
+		if consumeMoveToggleToken(player.UserId) then
+			MovementAuthorityService.SetSprint(player, payload == true)
+		end
 		return
 	elseif action == "SetJetpack" then
-		MovementAuthorityService.SetJetpack(player, payload == true)
+		if consumeMoveToggleToken(player.UserId) then
+			MovementAuthorityService.SetJetpack(player, payload == true)
+		end
 		return
 	elseif action == "ProtoTriggerWave" then
 		if RunService:IsStudio() and typeof(payload) == "string" and TsunamiConfig.Tiers[payload] then
@@ -255,11 +337,9 @@ actionRe.OnServerEvent:Connect(function(player: Player, action: any, payload: an
 	end
 	local fn = actionHandlers[action]
 	if not fn then return end
-	local now = os.clock()
-	if (now - (lastActionRequestAt[player.UserId] or 0)) < ACTION_DEBOUNCE_SECONDS then
+	if not checkPerActionDebounce(lastActionRequestAt, player.UserId, action, ACTION_DEBOUNCE_SECONDS) then
 		return
 	end
-	lastActionRequestAt[player.UserId] = now
 	fn(player)
 end)
 
@@ -269,7 +349,12 @@ local function onPlayerReady(player: Player)
 	local prof = DataProfileService.LoadPlayer(player)
 	if not prof or not player.Parent then return end
 	local baseIdx = BaseService.AssignBase(player)
-	CarryAndHatchService.RestorePlayerPedestals(player)
+	if baseIdx <= 0 then
+		warn("[AbyssSteal] All harbor bases are occupied; could not assign base for", player.Name)
+		DataProfileService.Notify(player, "All harbor bases are currently full — please rejoin another server.", "Warning", 8)
+	else
+		CarryAndHatchService.RestorePlayerPedestals(player)
+	end
 	MonetizationAndRewardsService.CheckOwnedPassesOnJoin(player)
 	task.spawn(DataProfileService.RefreshAllFriendCounts)
 
@@ -279,6 +364,7 @@ local function onPlayerReady(player: Player)
 		local function handleDeathAndRespawn()
 			if respawned then return end
 			respawned = true
+			MovementAuthorityService.ResetCharacterTracking(player)
 			if char:GetAttribute("TsunamiDrownKO") ~= true then
 				CarryAndHatchService.DropCarriedRelics(player, "Died", true)
 			end
@@ -300,9 +386,13 @@ local function onPlayerReady(player: Player)
 		if not root then return end
 		task.wait(0.05)
 		if not char.Parent or not player.Parent then return end
-		BaseService.SetCharacterCollisionGroup(player, baseIdx)
-		BaseService.UpdateCharacterTitle(player)
-		BaseService.TeleportToOwnBase(player)
+		if hum and hum.Health <= 0 then return end
+		if baseIdx > 0 then
+			BaseService.SetCharacterCollisionGroup(player, baseIdx)
+			BaseService.UpdateCharacterTitle(player)
+			BaseService.TeleportToOwnBase(player)
+		end
+		MovementAuthorityService.ResetCharacterTracking(player)
 		CarryAndHatchService.RefreshOverheadVisuals(player)
 		MovementAuthorityService.ApplyAuthorizedStats(player)
 	end
@@ -356,14 +446,14 @@ for _, p in Players:GetPlayers() do
 end
 
 Players.PlayerRemoving:Connect(function(player: Player)
-	CarryAndHatchService.ReturnStolenRelics(player, "Thief left server")
-	CarryAndHatchService.FlushPendingHatchOnLeave(player)
+	CarryAndHatchService.CleanupPlayer(player)
 	BaseService.ReleaseBase(player)
 	DataProfileService.UnloadPlayer(player)
 	Analytics.ClearPlayer(player.UserId)
 	lastShopActionAt[player.UserId] = nil
 	lastActionRequestAt[player.UserId] = nil
+	moveBuckets[player.UserId] = nil
 	task.defer(DataProfileService.RefreshAllFriendCounts)
 end)
 
-print("[AbyssSteal] Server Bootstrap Online - All 12 Services Active!")
+print("[AbyssSteal] Server Bootstrap Online - All 13 Services Active!")

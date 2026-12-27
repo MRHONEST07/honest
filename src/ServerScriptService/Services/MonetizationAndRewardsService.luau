@@ -23,11 +23,46 @@ local Analytics = require(SSS:WaitForChild("Analytics"))
 local MonetizationAndRewardsService = {}
 
 local processingReceipts: {[string]: boolean} = {}
-local unpersistedReceipts: {[string]: boolean} = {}
+local unpersistedReceiptsByUser: {[number]: {[string]: boolean}} = {}
+local MAX_INVENTORY_GRANT_CAP = 200
+local KEEP_RELICS_FALLBACK_CASH = 5000
+local EMERGENCY_SHIELD_FALLBACK_CASH = 2500
 
-local function grantGamePassPerk(player: Player, passKey: string, isFreshPurchase: boolean?)
+local function safeSavePlayer(player: Player): boolean
+	local ok, saved = pcall(DataProfileService.SavePlayer, player, false)
+	if not ok then
+		warn("[Monetization] SavePlayer threw error: " .. tostring(saved))
+		return false
+	end
+	return saved == true
+end
+
+local function markUnpersisted(userId: number, purchaseId: string)
+	local bucket = unpersistedReceiptsByUser[userId]
+	if not bucket then
+		bucket = {}
+		unpersistedReceiptsByUser[userId] = bucket
+	end
+	bucket[purchaseId] = true
+end
+
+local function clearUnpersisted(userId: number, purchaseId: string)
+	local bucket = unpersistedReceiptsByUser[userId]
+	if not bucket then return end
+	bucket[purchaseId] = nil
+	if next(bucket) == nil then
+		unpersistedReceiptsByUser[userId] = nil
+	end
+end
+
+local function hasUnpersisted(userId: number, purchaseId: string): boolean
+	local bucket = unpersistedReceiptsByUser[userId]
+	return bucket ~= nil and bucket[purchaseId] == true
+end
+
+local function grantGamePassPerk(player: Player, passKey: string, isFreshPurchase: boolean?, skipSync: boolean?): boolean
 	local prof = DataProfileService.GetProfile(player)
-	if not prof then return end
+	if not prof then return false end
 	local alreadyOwned = prof.OwnedPasses[passKey] == true
 	prof.OwnedPasses[passKey] = true
 
@@ -46,18 +81,23 @@ local function grantGamePassPerk(player: Player, passKey: string, isFreshPurchas
 		BaseIncomeService.SweepAllStoredCash(player)
 	end
 
-	BaseService.RefreshBaseVisuals(player)
-	MovementAuthorityService.ApplyAuthorizedStats(player)
-
 	if isFreshPurchase then
 		DataProfileService.RecordFunnelMilestone(player, "FirstPurchase", "GamePass_" .. passKey)
 		Analytics.LogCustom(player, "GamePassPurchased", def and def.PriceRobux or 0, "Pass - " .. passKey)
 	end
 
-	if not alreadyOwned or isFreshPurchase then
+	local changed = (not alreadyOwned or isFreshPurchase == true)
+	if changed then
 		DataProfileService.Notify(player, "UNLOCKED: " .. (def and def.Name or passKey) .. "!", "Success", 5)
-		DataProfileService.SyncClient(player)
 	end
+	if not skipSync then
+		BaseService.RefreshBaseVisuals(player)
+		MovementAuthorityService.ApplyAuthorizedStats(player)
+		if changed then
+			DataProfileService.SyncClient(player)
+		end
+	end
+	return changed
 end
 
 local function fulfillDevProduct(player: Player, productKey: string, isFromReceipt: boolean?): boolean
@@ -70,8 +110,25 @@ local function fulfillDevProduct(player: Player, productKey: string, isFromRecei
 		return true
 
 	elseif productKey == "SummonSmuggler" then
+		if WorldCycleService.IsPrivateServer() then
+			if isFromReceipt then
+				prof.PendingSmugglerCredits = (prof.PendingSmugglerCredits or 0) + 1
+				DataProfileService.Notify(player, "Private Server detected: +1 Smuggler Barge Credit saved for your next Public Server!", "Info", 6)
+				DataProfileService.SyncClient(player)
+				return true
+			end
+			local _, reason = WorldCycleService.CanSummonSmuggler()
+			DataProfileService.Notify(player, reason or "Smuggler Overload cannot be summoned in Private Servers.", "Warning", 4.0)
+			return false
+		end
 		local ok = WorldCycleService.SummonSmugglerEventNow(player.DisplayName, isFromReceipt == true)
 		if not ok then
+			if isFromReceipt then
+				prof.PendingSmugglerCredits = (prof.PendingSmugglerCredits or 0) + 1
+				DataProfileService.Notify(player, "Smuggler busy right now: +1 Smuggler Barge Credit saved for later!", "Info", 5.5)
+				DataProfileService.SyncClient(player)
+				return true
+			end
 			local _, reason = WorldCycleService.CanSummonSmuggler()
 			DataProfileService.Notify(player, reason or "Smuggler Overload cannot be summoned right now.", "Warning", 4.0)
 			return false
@@ -79,53 +136,76 @@ local function fulfillDevProduct(player: Player, productKey: string, isFromRecei
 		return true
 
 	elseif productKey == "EmergencyShield" then
-		return RaidAndGadgetService.ForceActivateEmergencyShield(player, GameConfig.EmergencyShieldDuration)
+		local locked = RaidAndGadgetService.ForceActivateEmergencyShield(player, GameConfig.EmergencyShieldDuration)
+		if not locked and isFromReceipt then
+			prof.Coins += EMERGENCY_SHIELD_FALLBACK_CASH
+			prof.TotalEarned += EMERGENCY_SHIELD_FALLBACK_CASH
+			Analytics.LogSource(player, "Coins", EMERGENCY_SHIELD_FALLBACK_CASH, prof.Coins, Enum.AnalyticsEconomyTransactionType.IAP.Name, "EmergencyShieldFallback")
+			DataProfileService.Notify(player, "No base assigned: credited $2.5K fallback cash for Emergency Shield.", "Info", 4.5)
+			DataProfileService.SyncClient(player)
+			return true
+		end
+		return locked
 
 	elseif productKey == "KeepRelics" then
-		local batch = CarryAndHatchService.GetLastDroppedForRescue(player)
-		if not batch then
-			DataProfileService.Notify(player, "Rescue unavailable: dropped relics already expired or were picked up!", "Warning", 3.5)
-			return false
+		local okRescue, rescuedOk, rescuedCount = pcall(CarryAndHatchService.RescueLastDropped, player)
+		if okRescue and rescuedOk then
+			local cnt = typeof(rescuedCount) == "number" and rescuedCount or 1
+			BaseService.TeleportToOwnBase(player)
+			DataProfileService.Notify(player, string.format("RELICS SAVED! %d relic(s) warped safely back to your Harbor Inventory!", cnt), "Success", 5)
+			DataProfileService.SyncClient(player)
+			return true
 		end
-		local rescuedCount = 0
-		for _, rec in batch.Entries do
-			if rec.WorldModel and rec.WorldModel.Parent then
-				rec.WorldModel:Destroy()
-				table.insert(prof.Inventory, {
-					Uid = rec.Item.Uid,
-					RelicId = rec.Item.RelicId,
-					Mutations = rec.Item.Mutations,
-				})
-				CarryAndHatchService.UnlockIndexEntry(player, rec.Item.RelicId, rec.Item.Mutations)
-				rescuedCount += 1
-			end
+		if isFromReceipt then
+			-- Deterministic fallback ensures paid 49 R$ receipts never deadlock in NotProcessedYet forever
+			prof.Coins += KEEP_RELICS_FALLBACK_CASH
+			prof.TotalEarned += KEEP_RELICS_FALLBACK_CASH
+			Analytics.LogSource(player, "Coins", KEEP_RELICS_FALLBACK_CASH, prof.Coins, Enum.AnalyticsEconomyTransactionType.IAP.Name, "KeepRelicsFallback")
+			DataProfileService.Notify(player, "Drop expired before checkout finished — credited $5,000 rescue compensation!", "Info", 5)
+			DataProfileService.SyncClient(player)
+			return true
 		end
-		CarryAndHatchService.ClearLastDroppedForRescue(player)
-		if rescuedCount == 0 then
-			DataProfileService.Notify(player, "Rescue unavailable: dropped relics were already picked up!", "Warning", 3.5)
-			return false
-		end
-		BaseService.TeleportToOwnBase(player)
-		DataProfileService.Notify(player, string.format("RELICS SAVED! %d relic(s) warped safely back to your Harbor Inventory!", rescuedCount), "Success", 5)
-		DataProfileService.SyncClient(player)
-		return true
+		DataProfileService.Notify(player, "Rescue unavailable: dropped relics already expired or were picked up!", "Warning", 3.5)
+		return false
 	end
 	return false
 end
 
 function MonetizationAndRewardsService.CheckOwnedPassesOnJoin(player: Player)
+	local prof = DataProfileService.GetProfile(player)
+	if prof and (prof.PendingSmugglerCredits or 0) > 0 and not WorldCycleService.IsPrivateServer() then
+		DataProfileService.Notify(player, string.format("You have %d saved Smuggler Barge Credit(s)! Click Summon Smuggler in Shop to use one free.", prof.PendingSmugglerCredits or 0), "Info", 5.5)
+	end
+
+	local checks: {string} = {}
 	for passKey, def in GameConfig.GamePasses do
 		-- Strictly guard Id == 0 placeholders: never call UserOwnsGamePassAsync(uid, 0)
 		if typeof(def.Id) == "number" and def.Id > 0 then
-			task.spawn(function()
-				local ok, owns = pcall(function()
-					return MarketplaceService:UserOwnsGamePassAsync(player.UserId, def.Id)
-				end)
-				if ok and owns and player.Parent then
-					grantGamePassPerk(player, passKey, false)
-				end
-			end)
+			table.insert(checks, passKey)
 		end
+	end
+	if #checks == 0 then return end
+
+	local remaining = #checks
+	local anyChanged = false
+	for _, passKey in checks do
+		local def = GameConfig.GamePasses[passKey]
+		task.spawn(function()
+			local ok, owns = pcall(function()
+				return MarketplaceService:UserOwnsGamePassAsync(player.UserId, def.Id)
+			end)
+			if ok and owns and player.Parent then
+				if grantGamePassPerk(player, passKey, false, true) then
+					anyChanged = true
+				end
+			end
+			remaining -= 1
+			if remaining == 0 and player.Parent and anyChanged then
+				BaseService.RefreshBaseVisuals(player)
+				MovementAuthorityService.ApplyAuthorizedStats(player)
+				DataProfileService.SyncClient(player)
+			end
+		end)
 	end
 end
 
@@ -142,6 +222,10 @@ function MonetizationAndRewardsService.HandlePurchaseRequest(player: Player, kin
 			return
 		end
 		if typeof(def.Id) == "number" and def.Id > 0 then
+			if DataProfileService.IsUnsaved(player) then
+				DataProfileService.Notify(player, "Cannot process Robux purchases during an unsaved session.", "Warning", 3.5)
+				return
+			end
 			MarketplaceService:PromptGamePassPurchase(player, def.Id)
 		elseif RunService:IsStudio() then
 			grantGamePassPerk(player, key, true)
@@ -154,11 +238,23 @@ function MonetizationAndRewardsService.HandlePurchaseRequest(player: Player, kin
 		local def = GameConfig.DevProducts[key]
 		if not def then return end
 
-		-- Deterministic pre-checks before prompting payment so players never waste Robux
+		-- Allow consuming a previously credited Smuggler Barge without charging Robux again
 		if key == "SummonSmuggler" then
 			local canSummon, reason = WorldCycleService.CanSummonSmuggler()
 			if not canSummon then
 				DataProfileService.Notify(player, reason or "Smuggler Overload cannot be summoned right now.", "Warning", 4.0)
+				return
+			end
+			if (prof.PendingSmugglerCredits or 0) > 0 then
+				prof.PendingSmugglerCredits = (prof.PendingSmugglerCredits or 1) - 1
+				local summoned = WorldCycleService.SummonSmugglerEventNow(player.DisplayName, false)
+				if not summoned then
+					prof.PendingSmugglerCredits = (prof.PendingSmugglerCredits or 0) + 1
+					DataProfileService.Notify(player, "Could not redeem Smuggler Credit right now.", "Warning", 3.5)
+				else
+					DataProfileService.Notify(player, "Redeemed 1 saved Smuggler Barge Credit!", "Success", 4)
+					DataProfileService.SyncClient(player)
+				end
 				return
 			end
 		elseif key == "KeepRelics" then
@@ -175,6 +271,10 @@ function MonetizationAndRewardsService.HandlePurchaseRequest(player: Player, kin
 		end
 
 		if typeof(def.Id) == "number" and def.Id > 0 then
+			if DataProfileService.IsUnsaved(player) then
+				DataProfileService.Notify(player, "Cannot process Robux purchases during an unsaved session.", "Warning", 3.5)
+				return
+			end
 			MarketplaceService:PromptProductPurchase(player, def.Id)
 		elseif RunService:IsStudio() then
 			if fulfillDevProduct(player, key, false) then
@@ -197,12 +297,20 @@ local function applyRewardPayload(player: Player, prof: DataProfileService.Playe
 		prof.LuckBoostUntil = math.max(now, prof.LuckBoostUntil) + reward.Amount
 	elseif reward.Type == "Relic" and reward.RelicId then
 		local muts = reward.Mutations or {"Neon"}
-		table.insert(prof.Inventory, {
-			Uid = HttpService:GenerateGUID(false),
-			RelicId = reward.RelicId,
-			Mutations = muts,
-		})
 		CarryAndHatchService.UnlockIndexEntry(player, reward.RelicId, muts)
+		if #prof.Inventory >= MAX_INVENTORY_GRANT_CAP then
+			local cashFallback = 2500
+			prof.Coins += cashFallback
+			prof.TotalEarned += cashFallback
+			Analytics.LogSource(player, "Coins", cashFallback, prof.Coins, Enum.AnalyticsEconomyTransactionType.TimedReward.Name, txSource .. "_InvFull")
+			DataProfileService.Notify(player, "Inventory full! Reward converted to +$2.5K Cash.", "Info", 3.5)
+		else
+			table.insert(prof.Inventory, {
+				Uid = HttpService:GenerateGUID(false),
+				RelicId = reward.RelicId,
+				Mutations = muts,
+			})
+		end
 	end
 end
 
@@ -211,6 +319,9 @@ function MonetizationAndRewardsService.HandleClaimDaily(player: Player)
 	local prof = DataProfileService.GetProfile(player)
 	if not prof then return end
 	local now = os.time()
+	if prof.LastDailyClaim > now + 300 then
+		prof.LastDailyClaim = now
+	end
 	if prof.LastDailyClaim > 0 and (now - prof.LastDailyClaim) < 79200 then
 		DataProfileService.Notify(player, "Daily reward already claimed! Come back tomorrow!", "Info", 3)
 		return
@@ -241,14 +352,16 @@ function MonetizationAndRewardsService.HandleSpinWheel(player: Player)
 		DataProfileService.Notify(player, "No spins ready! Stay online 10/20/30 mins to earn free spins!", "Info", 3)
 		return
 	end
+	local prizes = GameConfig.SpinWheelPrizes
+	if not prizes or #prizes == 0 then return end
 	prof.FreeSpins -= 1
 
 	local totalWeight = 0
-	for _, p in GameConfig.SpinWheelPrizes do totalWeight += p.Weight end
+	for _, p in prizes do totalWeight += p.Weight end
 	local roll = math.random() * totalWeight
 	local acc = 0
-	local won = GameConfig.SpinWheelPrizes[1]
-	for _, p in GameConfig.SpinWheelPrizes do
+	local won = prizes[1]
+	for _, p in prizes do
 		acc += p.Weight
 		if roll <= acc then
 			won = p
@@ -277,13 +390,14 @@ function MonetizationAndRewardsService.HandleProcessReceipt(receiptInfo: any): E
 		return Enum.ProductPurchaseDecision.NotProcessedYet
 	end
 
+	local uid = player.UserId
 	if DataProfileService.HasReceipt(player, purchaseId) then
-		if unpersistedReceipts[purchaseId] then
+		if hasUnpersisted(uid, purchaseId) then
 			processingReceipts[purchaseId] = true
-			local saved = DataProfileService.SavePlayer(player, false)
+			local saved = safeSavePlayer(player)
 			processingReceipts[purchaseId] = nil
 			if saved then
-				unpersistedReceipts[purchaseId] = nil
+				clearUnpersisted(uid, purchaseId)
 				return Enum.ProductPurchaseDecision.PurchaseGranted
 			end
 			return Enum.ProductPurchaseDecision.NotProcessedYet
@@ -294,6 +408,36 @@ function MonetizationAndRewardsService.HandleProcessReceipt(receiptInfo: any): E
 	for prodKey, def in GameConfig.DevProducts do
 		if typeof(def.Id) == "number" and def.Id > 0 and def.Id == receiptInfo.ProductId then
 			processingReceipts[purchaseId] = true
+
+			-- Two-phase order for global/irreversible effects: persist receipt BEFORE broadcasting/activating
+			if prodKey == "GlobalDoubleCash" or prodKey == "SummonSmuggler" or prodKey == "EmergencyShield" then
+				DataProfileService.RecordReceipt(player, purchaseId)
+				local saved = safeSavePlayer(player)
+				if not saved then
+					DataProfileService.ForgetReceipt(player, purchaseId)
+					processingReceipts[purchaseId] = nil
+					warn("[Monetization] Failed to persist receipt " .. purchaseId .. " before grant; deferring for retry.")
+					return Enum.ProductPurchaseDecision.NotProcessedYet
+				end
+
+				local ok, granted = pcall(fulfillDevProduct, player, prodKey, true)
+				if not ok then
+					warn(string.format("[Monetization] fulfillDevProduct error for %s after commit: %s", prodKey, tostring(granted)))
+				elseif not granted and prodKey == "SummonSmuggler" then
+					local prof = DataProfileService.GetProfile(player)
+					if prof then
+						prof.PendingSmugglerCredits = (prof.PendingSmugglerCredits or 0) + 1
+						DataProfileService.Notify(player, "Saved +1 Smuggler Barge Credit for later!", "Info", 5)
+						DataProfileService.SyncClient(player)
+					end
+				end
+				DataProfileService.RecordFunnelMilestone(player, "FirstPurchase", "DevProduct_" .. prodKey)
+				Analytics.LogCustom(player, "DevProductPurchased", def.PriceRobux, "Product - " .. prodKey)
+				processingReceipts[purchaseId] = nil
+				return Enum.ProductPurchaseDecision.PurchaseGranted
+			end
+
+			-- KeepRelics: rescue dropped batch / fallback, then persist receipt
 			local ok, granted = pcall(fulfillDevProduct, player, prodKey, true)
 			if not ok then
 				warn(string.format("[Monetization] fulfillDevProduct error for %s: %s", prodKey, tostring(granted)))
@@ -306,12 +450,12 @@ function MonetizationAndRewardsService.HandleProcessReceipt(receiptInfo: any): E
 			end
 
 			DataProfileService.RecordReceipt(player, purchaseId)
-			DataProfileService.RecordFunnelMilestone(player, "FirstPurchase", "DevProduct_" .. prodKey)
-			unpersistedReceipts[purchaseId] = true
-			local saved = DataProfileService.SavePlayer(player, false)
+			markUnpersisted(uid, purchaseId)
+			local saved = safeSavePlayer(player)
 			processingReceipts[purchaseId] = nil
 			if saved then
-				unpersistedReceipts[purchaseId] = nil
+				clearUnpersisted(uid, purchaseId)
+				DataProfileService.RecordFunnelMilestone(player, "FirstPurchase", "DevProduct_" .. prodKey)
 				Analytics.LogCustom(player, "DevProductPurchased", def.PriceRobux, "Product - " .. prodKey)
 				return Enum.ProductPurchaseDecision.PurchaseGranted
 			end
@@ -324,6 +468,10 @@ function MonetizationAndRewardsService.HandleProcessReceipt(receiptInfo: any): E
 end
 
 function MonetizationAndRewardsService.Start()
+	Players.PlayerRemoving:Connect(function(player: Player)
+		unpersistedReceiptsByUser[player.UserId] = nil
+	end)
+
 	MarketplaceService.PromptGamePassPurchaseFinished:Connect(function(player: Player, passId: number, purchased: boolean)
 		if not purchased or typeof(passId) ~= "number" or passId <= 0 then return end
 		for passKey, def in GameConfig.GamePasses do
