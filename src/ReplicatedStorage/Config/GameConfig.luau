@@ -127,29 +127,29 @@ GameConfig.SpinWheelPrizes = {
 	{Id = "leg_glitch", Label = "Glitch Legendary Relic!", Type = "Relic", RelicId = "l_solar_crown", Mutations = {"Glitch"}, Weight = 2, Percent = 2},
 }
 
--- 100% Deterministic (Non-PRI) Monetization Catalog (Replace 0 IDs with published Creator Hub IDs!)
+-- 100% Deterministic (Non-PRI) Monetization Catalog (Live Creator Hub IDs for Universe 10789207424)
 -- Studio Sandbox Mode allows safe testing of every perk when ID == 0 in RunService:IsStudio().
 GameConfig.GamePassOrder = {
 	"StarterPack", "AutoCollect", "DoubleCash", "ExtraCarry", "InstantDeRust", "VIP", "RaidUtility",
 }
 GameConfig.GamePasses = {
-	StarterPack = {Id = 0, Key = "StarterPack", Name = "Starter Boost Pack", PriceRobux = 149, IsRandomItem = false, Description = "+$5,000 One-Time Cash, +15% Permanent Speed, +15s Base Shield & -15% Stun Baton CD (No random items)."},
-	AutoCollect = {Id = 0, Key = "AutoCollect", Name = "Auto-Collect Base", PriceRobux = 149, IsRandomItem = false, Description = "All 24 pedestals auto-bank cash directly to your wallet every second."},
-	DoubleCash = {Id = 0, Key = "DoubleCash", Name = "2x Cash Empire", PriceRobux = 299, IsRandomItem = false, Description = "Permanent 2x multiplier on ALL Base Pedestals AND Black Market instant sells!"},
-	ExtraCarry = {Id = 0, Key = "ExtraCarry", Name = "+2 Extra Carry Slots", PriceRobux = 199, IsRandomItem = false, Description = "Permanently adds +2 Relic Carry Slots for field runs (stacks up to 6 slots!)."},
-	InstantDeRust = {Id = 0, Key = "InstantDeRust", Name = "Instant Laser De-Rust", PriceRobux = 149, IsRandomItem = false, Description = "Cuts Base Laser De-Rust scan time from 3.0s down to 0.5s permanently."},
-	VIP = {Id = 0, Key = "VIP", Name = "VIP Neon Tycoon", PriceRobux = 449, IsRandomItem = false, Description = "+0.5x Permanent Cash (Pedestals & Market), +10s Vault Shield, Gilded Door Trim & [VIP] Overhead Tag!"},
-	RaidUtility = {Id = 0, Key = "RaidUtility", Name = "Tactical Raid Utility", PriceRobux = 249, IsRandomItem = false, Description = "Cuts 2F Breach tracking 4.0s -> 2.5s, -20% Gadget CDs, +1.5s Cloak, +2.5m Intercept & faster Shove!"},
+	StarterPack = {Id = 2134182894, Key = "StarterPack", Name = "Starter Boost Pack", PriceRobux = 149, IsRandomItem = false, Description = "+$5,000 One-Time Cash, +15% Permanent Speed, +15s Base Shield & -15% Stun Baton CD (No random items)."},
+	AutoCollect = {Id = 2133673490, Key = "AutoCollect", Name = "Auto-Collect Base", PriceRobux = 149, IsRandomItem = false, Description = "All 24 pedestals auto-bank cash directly to your wallet every second."},
+	DoubleCash = {Id = 2134192948, Key = "DoubleCash", Name = "2x Cash Empire", PriceRobux = 299, IsRandomItem = false, Description = "Permanent 2x multiplier on ALL Base Pedestals AND Black Market instant sells!"},
+	ExtraCarry = {Id = 2133709462, Key = "ExtraCarry", Name = "+2 Extra Carry Slots", PriceRobux = 199, IsRandomItem = false, Description = "Permanently adds +2 Relic Carry Slots for field runs (stacks on top of all Carry Rig upgrades!)."},
+	InstantDeRust = {Id = 2134088848, Key = "InstantDeRust", Name = "Instant Laser De-Rust", PriceRobux = 149, IsRandomItem = false, Description = "Cuts Base Laser De-Rust scan time from 3.0s down to 0.5s permanently."},
+	VIP = {Id = 2133849317, Key = "VIP", Name = "VIP Neon Tycoon", PriceRobux = 449, IsRandomItem = false, Description = "+0.5x Permanent Cash (Pedestals & Market), +10s Vault Shield, Gilded Door Trim & [VIP] Overhead Tag!"},
+	RaidUtility = {Id = 2134001069, Key = "RaidUtility", Name = "Tactical Raid Utility", PriceRobux = 249, IsRandomItem = false, Description = "Cuts 2F Breach tracking 4.0s -> 2.5s, -20% Gadget CDs, +1.5s Cloak, +2.5m Intercept & faster Shove!"},
 }
 
 GameConfig.DevProductOrder = {
 	"GlobalDoubleCash", "SummonSmuggler", "EmergencyShield", "KeepRelics",
 }
 GameConfig.DevProducts = {
-	GlobalDoubleCash = {Id = 0, Key = "GlobalDoubleCash", Name = "Global 2x Cash (15m)", PriceRobux = 249, IsRandomItem = false, Description = "2x Pedestal & Black Market Cash for the ENTIRE server for 15 minutes + Global Shoutout!"},
-	SummonSmuggler = {Id = 0, Key = "SummonSmuggler", Name = "Summon Smuggler Barge", PriceRobux = 499, IsRandomItem = false, Description = "Instantly triggers a deterministic Smuggler Overload (90s, 3 Guaranteed Cargo, 2x Cash) + Global Shoutout! (Public Servers)"},
-	EmergencyShield = {Id = 0, Key = "EmergencyShield", Name = "Emergency Remote Shield", PriceRobux = 39, IsRandomItem = false, Description = "Remotely locks your Vault Shield for 30s from anywhere, evicts intruders & seals shattered 2F windows!"},
-	KeepRelics = {Id = 0, Key = "KeepRelics", Name = "Keep Relics Rescue", PriceRobux = 49, IsRandomItem = false, Description = "5s rescue window on PvE/Wave KO with Epic+ relics: saves dropped loot & warps it safely to your Harbor!"},
+	GlobalDoubleCash = {Id = 3753460249, Key = "GlobalDoubleCash", Name = "Global 2x Cash (15m)", PriceRobux = 249, IsRandomItem = false, Description = "2x Pedestal & Black Market Cash for the ENTIRE server for 15 minutes + Global Shoutout!"},
+	SummonSmuggler = {Id = 3753460254, Key = "SummonSmuggler", Name = "Summon Smuggler Barge", PriceRobux = 499, IsRandomItem = false, Description = "Instantly triggers a deterministic Smuggler Overload (90s, 3 Guaranteed Cargo, 2x Cash) + Global Shoutout! (Public Servers)"},
+	EmergencyShield = {Id = 3753460352, Key = "EmergencyShield", Name = "Emergency Remote Shield", PriceRobux = 39, IsRandomItem = false, Description = "Remotely locks your Vault Shield for 30s from anywhere, evicts intruders & seals shattered 2F windows!"},
+	KeepRelics = {Id = 3753460356, Key = "KeepRelics", Name = "Keep Relics Rescue", PriceRobux = 49, IsRandomItem = false, Description = "5s rescue window on PvE/Wave KO with Epic+ relics: saves dropped loot & warps it safely to your Harbor!"},
 }
 
 return GameConfig

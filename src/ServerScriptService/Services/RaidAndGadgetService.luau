@@ -567,17 +567,18 @@ local function setCharacterStealth(player: Player, stealthAlpha: number, duratio
 	end)
 end
 
-local function useStunBaton(player: Player): boolean
+local function useStunBaton(player: Player, level: number): boolean
 	local char = player.Character
 	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	if not root or not hum or hum.Health <= 0 then return false end
 
+	local batonReach, stunDuration = UpgradeConfig.GetStunBatonStats(level)
 	DataProfileService.FireVFX(nil, "StunSwing", root.Position + root.CFrame.LookVector * 5)
 
 	local myBaseIdx = BaseService.GetPlayerBaseIndex(player)
 	local bestTarget: Player? = nil
-	local bestDist = 17
+	local bestDist = batonReach
 	local blockedBySafeZone = false
 	local blockedByShelter = false
 
@@ -617,8 +618,8 @@ local function useStunBaton(player: Player): boolean
 			end
 			RaidAndGadgetService.CancelStealth(bestTarget)
 			if now >= (tMeta.StunImmuneUntil or 0) then
-				tMeta.StunnedUntil = now + 2.0
-				tMeta.StunImmuneUntil = now + 4.0
+				tMeta.StunnedUntil = now + stunDuration
+				tMeta.StunImmuneUntil = now + math.max(4.0, stunDuration + 2.0)
 			end
 			local delta = tRoot.Position - root.Position
 			local pushDir = (delta.Magnitude > 0.1) and delta.Unit or root.CFrame.LookVector
@@ -651,8 +652,8 @@ local function useStunBaton(player: Player): boolean
 				DataProfileService.Notify(player, "ZAPPED " .. bestTarget.DisplayName .. "! They dropped 1 relic!", "Success", 3)
 				DataProfileService.Notify(bestTarget, "ZAPPED by " .. player.DisplayName .. "'s Neon Stun Baton! (4s stun immunity)", "Warning", 3)
 			else
-				DataProfileService.Notify(player, "Zapped " .. bestTarget.DisplayName .. " for 2s!", "Success", 3)
-				DataProfileService.Notify(bestTarget, "ZAPPED by " .. player.DisplayName .. "'s Neon Stun Baton! (4s stun immunity)", "Warning", 3)
+				DataProfileService.Notify(player, string.format("Zapped %s for %.1fs!", bestTarget.DisplayName, stunDuration), "Success", 3)
+				DataProfileService.Notify(bestTarget, string.format("ZAPPED by %s's Neon Stun Baton! (%.1fs stun)", player.DisplayName, stunDuration), "Warning", 3)
 			end
 			return true
 		end
@@ -666,12 +667,13 @@ local function useStunBaton(player: Player): boolean
 	return false
 end
 
-local function useQuantumGrapple(player: Player, aimDirection: Vector3?): boolean
+local function useQuantumGrapple(player: Player, level: number, aimDirection: Vector3?): boolean
 	local char = player.Character
 	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	if not root or not hum or hum.Health <= 0 then return false end
 
+	local grappleVel, grappleDist = UpgradeConfig.GetGrappleStats(level)
 	local validAim = typeof(aimDirection) == "Vector3"
 		and FormatUtil.IsFiniteNumber(aimDirection.X)
 		and FormatUtil.IsFiniteNumber(aimDirection.Y)
@@ -683,9 +685,9 @@ local function useQuantumGrapple(player: Player, aimDirection: Vector3?): boolea
 		local clamped = Vector3.new(dir.X, 0.65, dir.Z)
 		dir = (clamped.Magnitude > 0.01) and clamped.Unit or Vector3.new(0, 0.65, -0.76).Unit
 	end
-	local targetPos = root.Position + dir * 48 + Vector3.new(0, 8, 0)
-	MovementAuthorityService.GrantLaunchGrace(player, 1.4)
-	root.AssemblyLinearVelocity = dir * 92 + Vector3.new(0, 32, 0)
+	local targetPos = root.Position + dir * grappleDist + Vector3.new(0, 8, 0)
+	MovementAuthorityService.GrantLaunchGrace(player, 1.4 + math.max(0, level - 1) * 0.04)
+	root.AssemblyLinearVelocity = dir * grappleVel + Vector3.new(0, 32, 0)
 
 	DataProfileService.FireVFX(nil, "GrappleZip", root.Position, targetPos)
 	DataProfileService.Notify(player, "QUANTUM GRAPPLE!", "Info", 1.8)
@@ -1158,7 +1160,7 @@ function RaidAndGadgetService.Start()
 		end
 
 		if gadgetId == "StunBaton" then
-			if useStunBaton(player) then
+			if useStunBaton(player, lv) then
 				setCooldown(player, gadgetId, lv)
 				Analytics.LogCustom(player, "GadgetUsed", 1, "Gadget - " .. gadgetId)
 			else
@@ -1170,13 +1172,13 @@ function RaidAndGadgetService.Start()
 				map[gadgetId] = workspace:GetServerTimeNow() + STUN_WHIFF_COOLDOWN
 			end
 		elseif gadgetId == "OpticalCloak" then
-			local cloakDur = prof.OwnedPasses.RaidUtility and 6.5 or 5.0
+			local cloakDur = UpgradeConfig.GetCloakDuration(lv, prof.OwnedPasses.RaidUtility == true)
 			setCharacterStealth(player, 0.88, cloakDur)
 			setCooldown(player, gadgetId, lv)
 			Analytics.LogCustom(player, "GadgetUsed", 1, "Gadget - " .. gadgetId)
 			DataProfileService.Notify(player, string.format("OPTICAL CLOAK active for %.1fs! Guards & rivals can barely see you!", cloakDur), "Success", 3)
 		elseif gadgetId == "QuantumGrapple" then
-			if useQuantumGrapple(player, typeof(aimDir) == "Vector3" and aimDir or nil) then
+			if useQuantumGrapple(player, lv, typeof(aimDir) == "Vector3" and aimDir or nil) then
 				setCooldown(player, gadgetId, lv)
 				Analytics.LogCustom(player, "GadgetUsed", 1, "Gadget - " .. gadgetId)
 			end

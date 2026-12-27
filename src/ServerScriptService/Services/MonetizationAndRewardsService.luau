@@ -254,6 +254,7 @@ function MonetizationAndRewardsService.HandlePurchaseRequest(player: Player, kin
 				else
 					DataProfileService.Notify(player, "Redeemed 1 saved Smuggler Barge Credit!", "Success", 4)
 					DataProfileService.SyncClient(player)
+					task.spawn(safeSavePlayer, player)
 				end
 				return
 			end
@@ -431,6 +432,9 @@ function MonetizationAndRewardsService.HandleProcessReceipt(receiptInfo: any): E
 						DataProfileService.SyncClient(player)
 					end
 				end
+				if prodKey == "SummonSmuggler" or prodKey == "EmergencyShield" then
+					task.spawn(safeSavePlayer, player)
+				end
 				DataProfileService.RecordFunnelMilestone(player, "FirstPurchase", "DevProduct_" .. prodKey)
 				Analytics.LogCustom(player, "DevProductPurchased", def.PriceRobux, "Product - " .. prodKey)
 				processingReceipts[purchaseId] = nil
@@ -476,7 +480,9 @@ function MonetizationAndRewardsService.Start()
 		if not purchased or typeof(passId) ~= "number" or passId <= 0 then return end
 		for passKey, def in GameConfig.GamePasses do
 			if typeof(def.Id) == "number" and def.Id > 0 and def.Id == passId then
-				grantGamePassPerk(player, passKey, true)
+				if grantGamePassPerk(player, passKey, true) then
+					task.spawn(safeSavePlayer, player)
+				end
 				break
 			end
 		end

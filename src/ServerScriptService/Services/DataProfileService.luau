@@ -232,8 +232,9 @@ local function reconcileProfile(raw: any): PlayerProfile
 		raw.NewbieShieldRemaining = GameConfig.NewbieShieldSeconds
 	end
 	if typeof(raw.Upgrades) ~= "table" then raw.Upgrades = def.Upgrades end
+	local maxCarryLv = UpgradeConfig.Upgrades.CarryCapacity and UpgradeConfig.Upgrades.CarryCapacity.MaxLevel or 12
 	if FormatUtil.IsFiniteNumber(raw.Upgrades.DualCarry) and raw.Upgrades.DualCarry > 0 then
-		raw.Upgrades.CarryCapacity = math.max(sanitizeNumber(raw.Upgrades.CarryCapacity, 0, 0, 3, true), math.min(3, math.floor(raw.Upgrades.DualCarry)))
+		raw.Upgrades.CarryCapacity = math.max(sanitizeNumber(raw.Upgrades.CarryCapacity, 0, 0, maxCarryLv, true), math.min(maxCarryLv, math.floor(raw.Upgrades.DualCarry)))
 	end
 	for _, oldId in {"DualCarry", "AutoTurret", "TripwireTrap", "HoloDecoy", "RecallBeacon"} do
 		raw.Upgrades[oldId] = nil
