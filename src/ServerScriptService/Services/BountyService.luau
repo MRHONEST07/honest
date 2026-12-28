@@ -110,24 +110,75 @@ local function buildDroneModel(ownerName: string, idx: number, color: Color3): M
 	local m = Instance.new("Model")
 	m.Name = string.format("EnforcerDrone_%s_%d", ownerName, idx)
 
-	local body = Instance.new("Part")
-	body.Name = "Chassis"
-	body.Shape = Enum.PartType.Ball
-	body.Size = Vector3.new(4.2, 3.0, 4.2)
-	body.Color = Color3.fromRGB(22, 28, 44)
-	body.Material = Enum.Material.SmoothPlastic
-	body.Anchored = true
-	body.CanCollide = false
-	body.CanQuery = false
-	body.CanTouch = false
-	body.CastShadow = false
-	body.Parent = m
+	local body: BasePart
+	local gAssets = RS:FindFirstChild("AssetModels") and RS.AssetModels:FindFirstChild("Gadgets")
+	local droneTpl = gAssets and gAssets:FindFirstChild("EnforcerDrone")
+	if droneTpl then
+		local meshClone = droneTpl:Clone()
+		local meshPrimary = meshClone:FindFirstChildWhichIsA("BasePart", true)
+		if meshPrimary then
+			body = meshPrimary:Clone()
+			body.Name = "Chassis"
+			body.Anchored = true
+			body.CanCollide = false
+			body.CanQuery = false
+			body.CanTouch = false
+			body.CastShadow = false
+			body.Color = Color3.new(1, 1, 1):Lerp(color, 0.20)
+			body.Parent = m
+		else
+			local fb = Instance.new("Part")
+			fb.Name = "Chassis"
+			fb.Shape = Enum.PartType.Ball
+			fb.Size = Vector3.new(4.2, 3.0, 4.2)
+			fb.Color = Color3.fromRGB(28, 36, 54)
+			fb.Material = Enum.Material.Metal
+			fb.MaterialVariant = "BrushedSciFiArmorMetal"
+			fb.Anchored = true
+			fb.CanCollide = false
+			fb.CanQuery = false
+			fb.CanTouch = false
+			fb.CastShadow = false
+			fb.Parent = m
+			body = fb
+		end
+		meshClone:Destroy()
+	else
+		local fb = Instance.new("Part")
+		fb.Name = "Chassis"
+		fb.Shape = Enum.PartType.Ball
+		fb.Size = Vector3.new(4.2, 3.0, 4.2)
+		fb.Color = Color3.fromRGB(28, 36, 54)
+		fb.Material = Enum.Material.Metal
+		fb.MaterialVariant = "BrushedSciFiArmorMetal"
+		fb.Anchored = true
+		fb.CanCollide = false
+		fb.CanQuery = false
+		fb.CanTouch = false
+		fb.CastShadow = false
+		fb.Parent = m
+		body = fb
+	end
 	m.PrimaryPart = body
+
+	local thruster = Instance.new("ParticleEmitter")
+	thruster.Name = "DroneThrusterFX"
+	thruster.Texture = "rbxassetid://243098098"
+	thruster.Color = ColorSequence.new(color, Color3.fromRGB(255, 65, 110))
+	thruster.Size = NumberSequence.new({NumberSequenceKeypoint.new(0, 0.55), NumberSequenceKeypoint.new(1, 0)})
+	thruster.Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 0.18), NumberSequenceKeypoint.new(1, 1)})
+	thruster.LightEmission = 0.92
+	thruster.EmissionDirection = Enum.NormalId.Bottom
+	thruster.Rate = 18
+	thruster.Lifetime = NumberRange.new(0.22, 0.42)
+	thruster.Speed = NumberRange.new(6, 12)
+	thruster.SpreadAngle = Vector2.new(20, 20)
+	thruster.Parent = body
 
 	local ring = Instance.new("Part")
 	ring.Name = "HaloRing"
 	ring.Shape = Enum.PartType.Cylinder
-	ring.Size = Vector3.new(0.45, 6.4, 6.4)
+	ring.Size = Vector3.new(0.42, 6.4, 6.4)
 	ring.CFrame = CFrame.Angles(0, 0, math.rad(90))
 	ring.Color = color
 	ring.Material = Enum.Material.Neon
@@ -141,8 +192,8 @@ local function buildDroneModel(ownerName: string, idx: number, color: Color3): M
 
 	local eye = Instance.new("Part")
 	eye.Name = "VisorEye"
-	eye.Size = Vector3.new(2.2, 0.9, 1.0)
-	eye.CFrame = CFrame.new(0, 0.1, -1.9)
+	eye.Size = Vector3.new(1.6, 0.55, 0.55)
+	eye.CFrame = CFrame.new(0, 0.1, -2.05)
 	eye.Color = Color3.fromRGB(255, 48, 82)
 	eye.Material = Enum.Material.Neon
 	eye.Anchored = true
@@ -155,7 +206,7 @@ local function buildDroneModel(ownerName: string, idx: number, color: Color3): M
 	local bb = Instance.new("BillboardGui")
 	bb.Name = "DroneTag"
 	bb.Size = UDim2.new(6.8, 0, 1.5, 0)
-	bb.StudsOffset = Vector3.new(0, 3.4, 0)
+	bb.StudsOffset = Vector3.new(0, 3.6, 0)
 	bb.MaxDistance = 180
 	bb.Parent = body
 
@@ -638,9 +689,17 @@ function BountyService.Start()
 			for _, player in Players:GetPlayers() do
 				local ok, err = pcall(function()
 					local rec = records[player.UserId]
-					if not rec then return end
+					if not rec then
+						if player:GetAttribute("BountyDroneChasing") == true then
+							player:SetAttribute("BountyDroneChasing", false)
+						end
+						return
+					end
 					if rec.Bounty <= 0 then
 						if #rec.Drones > 0 then despawnDrones(rec) end
+						if player:GetAttribute("BountyDroneChasing") == true then
+							player:SetAttribute("BountyDroneChasing", false)
+						end
 						return
 					end
 
@@ -650,6 +709,9 @@ function BountyService.Start()
 					local hum = char and char:FindFirstChildOfClass("Humanoid")
 					if not tier or not root or not hum or hum.Health <= 0 then
 						if #rec.Drones > 0 then despawnDrones(rec) end
+						if player:GetAttribute("BountyDroneChasing") == true then
+							player:SetAttribute("BountyDroneChasing", false)
+						end
 						return
 					end
 
@@ -658,6 +720,9 @@ function BountyService.Start()
 					local inSafe = (not carryingStolen) and (pos.Z >= safeHarborZ)
 
 					if inSafe then
+						if player:GetAttribute("BountyDroneChasing") == true then
+							player:SetAttribute("BountyDroneChasing", false)
+						end
 						if rec.SafeZoneSince == 0 then
 							rec.SafeZoneSince = now
 						end
@@ -727,6 +792,10 @@ function BountyService.Start()
 
 					local sheltered = WorldCycleService.IsPositionShielded(pos)
 					local cloaked = rec.CloakJammed
+					local droneChasingNow = (#rec.Drones > 0) and (pos.Z < safeHarborZ) and (not sheltered) and (not cloaked)
+					if (player:GetAttribute("BountyDroneChasing") == true) ~= droneChasingNow then
+						player:SetAttribute("BountyDroneChasing", droneChasingNow)
+					end
 
 					for i, d in rec.Drones do
 						local targetPos: Vector3

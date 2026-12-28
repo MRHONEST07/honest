@@ -1961,6 +1961,54 @@ VFXEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any, arg3
 		spawnBurstRing(arg1 + Vector3.new(0, 1, 0), 11, Color3.fromRGB(255, 65, 85), 0.45)
 	elseif kind == "StunSwing" and typeof(arg1) == "Vector3" then
 		spawnBurstRing(arg1, 9, Color3.fromRGB(0, 240, 255), 0.35)
+		local swinger = (typeof(arg2) == "number" and Players:GetPlayerByUserId(arg2)) or Players.LocalPlayer
+		local sChar = swinger and swinger.Character
+		if sChar then
+			local rUpper = sChar:FindFirstChild("RightUpperArm") or sChar:FindFirstChild("Right Arm")
+			local rHand = (sChar:FindFirstChild("RightHand") or rUpper) :: BasePart?
+			if rHand then
+				local oldBaton = sChar:FindFirstChild("_StunBatonFX")
+				if oldBaton then oldBaton:Destroy() end
+				local gAssets = RS:FindFirstChild("AssetModels") and RS.AssetModels:FindFirstChild("Gadgets")
+				local batonTpl = gAssets and gAssets:FindFirstChild("CyberStunBaton")
+				local batonTargetCF = rHand.CFrame * CFrame.new(0, -1.25, -0.3) * CFrame.Angles(math.rad(90), 0, 0)
+				if batonTpl then
+					local batonModel = batonTpl:Clone() :: Model
+					batonModel.Name = "_StunBatonFX"
+					batonModel:PivotTo(batonTargetCF)
+					local anchorPart: BasePart? = nil
+					for _, d in batonModel:GetDescendants() do
+						if d:IsA("BasePart") then
+							d.Anchored = false
+							d.CanCollide = false
+							d.CanTouch = false
+							d.CanQuery = false
+							d.CastShadow = false
+							d.Massless = true
+							local weld = Instance.new("WeldConstraint")
+							weld.Part0 = rHand
+							weld.Part1 = d
+							weld.Parent = d
+							if not anchorPart then anchorPart = d end
+						end
+					end
+					if anchorPart then
+						local sparks = Instance.new("ParticleEmitter")
+						sparks.Texture = "rbxassetid://241685484"
+						sparks.Color = ColorSequence.new(Color3.fromRGB(180, 252, 255), Color3.fromRGB(0, 220, 255))
+						sparks.Size = NumberSequence.new({NumberSequenceKeypoint.new(0, 0.45), NumberSequenceKeypoint.new(1, 0)})
+						sparks.LightEmission = 0.95
+						sparks.Rate = 45
+						sparks.Lifetime = NumberRange.new(0.12, 0.25)
+						sparks.Speed = NumberRange.new(4, 10)
+						sparks.SpreadAngle = Vector2.new(180, 180)
+						sparks.Parent = anchorPart
+					end
+					batonModel.Parent = sChar
+					Debris:AddItem(batonModel, 0.38)
+				end
+			end
+		end
 	elseif kind == "StunHit" and typeof(arg1) == "Vector3" then
 		spawnBurstRing(arg1, 12, Color3.fromRGB(255, 235, 60), 0.5)
 		spawnParticlePop(arg1 + Vector3.new(0, 1.5, 0), Color3.fromRGB(0, 245, 255), Color3.fromRGB(255, 235, 60), 10, 16, 0.38)
