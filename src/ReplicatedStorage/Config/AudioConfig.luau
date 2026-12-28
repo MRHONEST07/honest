@@ -22,6 +22,18 @@ AudioConfig.Cues = {
 		PlaybackSpeed = 1.0,
 		Looping = true,
 	},
+	ChaseBGM = {
+		Asset = "rbxassetid://1848090337", -- APMOfficial Intense Chase (107.8s, verified loaded)
+		Volume = 0.26,
+		PlaybackSpeed = 1.0,
+		Looping = true,
+	},
+	RaidChaseBGM = {
+		Asset = "rbxassetid://9045178906", -- APMOfficial Reckless Overload EDM/Siren Chase (72s, verified loaded)
+		Volume = 0.28,
+		PlaybackSpeed = 1.0,
+		Looping = true,
+	},
 	UIClick = {
 		Asset = "rbxassetid://109686139331431",
 		Volume = 0.36,

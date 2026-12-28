@@ -178,23 +178,51 @@ function RelicSpawnerService.RollRelicForZone(zone: string, luckMultiplier: numb
 	return def :: RelicConfig.RelicDef, muts
 end
 
-local function addMutationParticles(parent: BasePart, name: string, colorA: Color3, colorB: Color3, sizeStart: number, sizeEnd: number, rate: number, speedMin: number, speedMax: number, lifeMin: number, lifeMax: number)
+local PARTICLE_ORB_TEX = "rbxassetid://243098098"
+local PARTICLE_STAR_TEX = "rbxassetid://241685484"
+
+local function addMutationParticles(parent: BasePart, name: string, colorA: Color3, colorB: Color3, sizeStart: number, sizeEnd: number, rate: number, speedMin: number, speedMax: number, lifeMin: number, lifeMax: number, textureId: string?, emitDir: Enum.NormalId?)
 	local pe = Instance.new("ParticleEmitter")
 	pe.Name = name
+	pe.Texture = textureId or PARTICLE_ORB_TEX
 	pe.Color = ColorSequence.new(colorA, colorB)
-	pe.Size = NumberSequence.new({NumberSequenceKeypoint.new(0, sizeStart), NumberSequenceKeypoint.new(1, sizeEnd)})
+	pe.Size = NumberSequence.new({NumberSequenceKeypoint.new(0, sizeStart), NumberSequenceKeypoint.new(0.65, sizeStart * 0.55 + sizeEnd * 0.45), NumberSequenceKeypoint.new(1, sizeEnd)})
+	pe.Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 0.12), NumberSequenceKeypoint.new(0.75, 0.45), NumberSequenceKeypoint.new(1, 1)})
+	pe.LightEmission = 0.92
 	pe.Rate = rate
 	pe.Speed = NumberRange.new(speedMin, speedMax)
 	pe.Lifetime = NumberRange.new(lifeMin, lifeMax)
-	pe.SpreadAngle = Vector2.new(180, 180)
+	pe.SpreadAngle = emitDir and Vector2.new(32, 32) or Vector2.new(180, 180)
+	if emitDir then
+		pe.EmissionDirection = emitDir
+	end
 	pe.Parent = parent
 end
 
--- Build a complete 3D Relic visual Model (shows actual unique cartoon egg/item silhouette right on the map!)
+local function makeVfxPart(name: string, shape: Enum.PartType, size: Vector3, cf: CFrame, color: Color3, mat: Enum.Material, trans: number, parent: Instance): Part
+	local p = Instance.new("Part")
+	p.Name = name
+	p.Shape = shape
+	p.Size = size
+	p.CFrame = cf
+	p.Color = color
+	p.Material = mat
+	p.Transparency = trans
+	p.Anchored = true
+	p.CanCollide = false
+	p.CanTouch = false
+	p.CanQuery = false
+	p.CastShadow = false
+	p.Parent = parent
+	return p
+end
+
+-- Build a complete 3D Relic visual Model (bespoke 3D PBR mesh + 6-tier Rarity Quality VFX + 5 Mutation VFX)
 function RelicSpawnerService.BuildRelicVisual(relicId: string, mutations: {string}?, isRustShell: boolean?, includeSkyBeam: boolean?): Model
 	ensureFolders()
 	local def = RelicConfig.ById[relicId] or RelicConfig.Relics[1]
 	local rarityColor = GameConfig.RarityColors[def.Rarity] or Color3.fromRGB(62, 188, 255)
+	local rank = GameConfig.RarityRank[def.Rarity] or 1
 	local template = relicTemplates and (relicTemplates:FindFirstChild(def.ModelKey) or relicTemplates:FindFirstChild("CyberEgg"))
 	local model: Model
 	if template and template:IsA("Model") then
@@ -207,11 +235,12 @@ function RelicSpawnerService.BuildRelicVisual(relicId: string, mutations: {strin
 		fallback.Shape = Enum.PartType.Ball
 		fallback.Size = Vector3.new(2.8, 3.4, 2.8)
 		fallback.Color = def.Color
-		fallback.Material = Enum.Material.SmoothPlastic
+		fallback.Material = Enum.Material.Metal
+		fallback.MaterialVariant = "BrushedSciFiArmorMetal"
 		fallback.Anchored = true
 		fallback.CanCollide = false
 		fallback.CanTouch = false
-		fallback.CanQuery = false
+		fallback.CanQuery = true
 		fallback.CastShadow = false
 		fallback.Parent = model
 		model.PrimaryPart = fallback
@@ -226,11 +255,12 @@ function RelicSpawnerService.BuildRelicVisual(relicId: string, mutations: {strin
 		fallback.Shape = Enum.PartType.Ball
 		fallback.Size = Vector3.new(2.8, 3.4, 2.8)
 		fallback.Color = def.Color
-		fallback.Material = Enum.Material.SmoothPlastic
+		fallback.Material = Enum.Material.Metal
+		fallback.MaterialVariant = "BrushedSciFiArmorMetal"
 		fallback.Anchored = true
 		fallback.CanCollide = false
 		fallback.CanTouch = false
-		fallback.CanQuery = false
+		fallback.CanQuery = true
 		fallback.CastShadow = false
 		fallback.Parent = model
 		primary = fallback
@@ -242,85 +272,98 @@ function RelicSpawnerService.BuildRelicVisual(relicId: string, mutations: {strin
 		pcall(function() model:ScaleTo(scale) end)
 	end
 
-	-- Tint Accent parts to Relic/Rarity color (clean cartoon SmoothPlastic - no dizzying neon!)
+	-- Preserve 3D PBR Mesh textures & materials; keep CanQuery=true for reliable ProximityPrompt pickup
+	local meshTintStrength = isRustShell and 0.14 or (rank >= 5 and 0.36 or 0.28)
 	for _, d in model:GetDescendants() do
 		if d:IsA("BasePart") then
 			d.Anchored = true
 			d.CanCollide = false
+			d.CanTouch = false
+			d.CanQuery = true
 			d.CastShadow = false
-			d.Material = Enum.Material.SmoothPlastic
-			if d:GetAttribute("TintRole") == "Accent" then
-				d.Color = def.Color
+			if d:IsA("MeshPart") or d:GetAttribute("IsRemodeledMesh") == true then
+				d.Color = Color3.new(1, 1, 1):Lerp(def.Color, meshTintStrength)
+			else
+				if d.MaterialVariant == "" and d.Material ~= Enum.Material.Neon and d.Material ~= Enum.Material.Glass and d.Material ~= Enum.Material.ForceField then
+					d.Material = Enum.Material.Metal
+					d.MaterialVariant = "BrushedSciFiArmorMetal"
+				end
+				if d:GetAttribute("TintRole") == "Accent" then
+					d.Color = def.Color
+				end
 			end
 		end
 	end
 
 	local prim = primary :: BasePart
 
+	-- 6-Tier Rarity Quality VFX Ladder (0 Highlights, 0 PointLights — Galaxy A06 60 FPS safe)
+	local baseOffsetY = -1.45 * scale
+	local groundDiscCF = prim.CFrame * CFrame.new(0, baseOffsetY, 0) * CFrame.Angles(0, 0, math.rad(90))
+	if isRustShell then
+		makeVfxPart("QualityBaseRing", Enum.PartType.Cylinder, Vector3.new(0.10, 3.1 * scale, 3.1 * scale), groundDiscCF, rarityColor, Enum.Material.Neon, 0.58, model)
+		if rank >= 3 then
+			addMutationParticles(prim, "RarityAuraVFX", rarityColor, Color3.fromRGB(255, 255, 255), 0.24 * scale, 0, math.min(10, 2 + rank * 1.5), 0.8, 2.2, 0.5, 0.95, PARTICLE_ORB_TEX, Enum.NormalId.Top)
+		end
+	else
+		if rank == 1 then
+			makeVfxPart("QualityBaseRing", Enum.PartType.Cylinder, Vector3.new(0.08, 2.8 * scale, 2.8 * scale), groundDiscCF, rarityColor, Enum.Material.Neon, 0.68, model)
+		elseif rank == 2 then
+			makeVfxPart("QualityBaseRing", Enum.PartType.Cylinder, Vector3.new(0.12, 3.2 * scale, 3.2 * scale), groundDiscCF, rarityColor, Enum.Material.Neon, 0.45, model)
+			addMutationParticles(prim, "RarityAuraVFX", rarityColor, Color3.fromRGB(220, 250, 255), 0.22 * scale, 0, 6, 1.0, 2.2, 0.55, 0.95, PARTICLE_ORB_TEX, Enum.NormalId.Top)
+		elseif rank == 3 then
+			makeVfxPart("QualityBaseRing", Enum.PartType.Cylinder, Vector3.new(0.14, 3.5 * scale, 3.5 * scale), groundDiscCF, rarityColor, Enum.Material.Neon, 0.34, model)
+			makeVfxPart("QualityHaloA", Enum.PartType.Cylinder, Vector3.new(0.10, 3.8 * scale, 3.8 * scale), prim.CFrame * CFrame.Angles(math.rad(18), 0, math.rad(90)), rarityColor, Enum.Material.Neon, 0.52, model)
+			addMutationParticles(prim, "RarityAuraVFX", rarityColor, Color3.fromRGB(255, 190, 255), 0.30 * scale, 0, 10, 1.3, 2.8, 0.55, 1.05, PARTICLE_STAR_TEX, Enum.NormalId.Top)
+		elseif rank == 4 then
+			local goldAccent = Color3.fromRGB(255, 224, 92)
+			makeVfxPart("QualityBaseRing", Enum.PartType.Cylinder, Vector3.new(0.16, 4.0 * scale, 4.0 * scale), groundDiscCF, rarityColor, Enum.Material.Neon, 0.26, model)
+			makeVfxPart("QualityHaloA", Enum.PartType.Cylinder, Vector3.new(0.12, 4.3 * scale, 4.3 * scale), prim.CFrame * CFrame.Angles(math.rad(22), 0, math.rad(90)), goldAccent, Enum.Material.Neon, 0.40, model)
+			addMutationParticles(prim, "RarityAuraVFX", goldAccent, rarityColor, 0.36 * scale, 0, 14, 1.5, 3.5, 0.65, 1.15, PARTICLE_STAR_TEX, Enum.NormalId.Top)
+		elseif rank == 5 then
+			local hotAccent = Color3.fromRGB(255, 196, 120)
+			makeVfxPart("QualityBaseRing", Enum.PartType.Cylinder, Vector3.new(0.18, 4.5 * scale, 4.5 * scale), groundDiscCF, rarityColor, Enum.Material.Neon, 0.20, model)
+			makeVfxPart("QualityHaloA", Enum.PartType.Cylinder, Vector3.new(0.13, 4.7 * scale, 4.7 * scale), prim.CFrame * CFrame.Angles(math.rad(26), 0, math.rad(90)), rarityColor, Enum.Material.Neon, 0.34, model)
+			makeVfxPart("QualityHaloB", Enum.PartType.Cylinder, Vector3.new(0.11, 4.2 * scale, 4.2 * scale), prim.CFrame * CFrame.Angles(math.rad(-26), math.rad(45), math.rad(90)), hotAccent, Enum.Material.Neon, 0.42, model)
+			addMutationParticles(prim, "RarityAuraVFX", rarityColor, hotAccent, 0.44 * scale, 0, 18, 1.8, 4.2, 0.65, 1.25, PARTICLE_ORB_TEX, Enum.NormalId.Top)
+			addMutationParticles(prim, "RaritySparkVFX", Color3.fromRGB(255, 255, 255), rarityColor, 0.32 * scale, 0, 8, 2.0, 4.5, 0.45, 0.9, PARTICLE_STAR_TEX)
+		else
+			local sovereignGold = Color3.fromRGB(255, 232, 118)
+			local sovereignCyan = Color3.fromRGB(95, 250, 255)
+			makeVfxPart("QualityBaseRing", Enum.PartType.Cylinder, Vector3.new(0.20, 5.1 * scale, 5.1 * scale), groundDiscCF, rarityColor, Enum.Material.Neon, 0.16, model)
+			makeVfxPart("QualityHaloA", Enum.PartType.Cylinder, Vector3.new(0.14, 5.3 * scale, 5.3 * scale), prim.CFrame * CFrame.Angles(math.rad(28), 0, math.rad(90)), sovereignGold, Enum.Material.Neon, 0.28, model)
+			makeVfxPart("QualityHaloB", Enum.PartType.Cylinder, Vector3.new(0.12, 4.8 * scale, 4.8 * scale), prim.CFrame * CFrame.Angles(math.rad(-28), math.rad(60), math.rad(90)), sovereignCyan, Enum.Material.Neon, 0.34, model)
+			makeVfxPart("QualityHaloC", Enum.PartType.Cylinder, Vector3.new(0.10, 4.3 * scale, 4.3 * scale), prim.CFrame * CFrame.Angles(0, math.rad(30), math.rad(90)), rarityColor, Enum.Material.Neon, 0.42, model)
+			addMutationParticles(prim, "RarityAuraVFX", rarityColor, sovereignGold, 0.50 * scale, 0, 20, 2.2, 5.0, 0.75, 1.35, PARTICLE_ORB_TEX, Enum.NormalId.Top)
+			addMutationParticles(prim, "RaritySparkVFX", Color3.fromRGB(255, 255, 255), sovereignCyan, 0.42 * scale, 0, 12, 2.4, 5.5, 0.55, 1.1, PARTICLE_STAR_TEX)
+		end
+	end
+
 	-- Apply stackable Mutation VFX (zero Highlight instances to respect Roblox's 31-Highlight global cap!)
 	if not isRustShell and mutations then
 		for _, mutId in mutations do
 			if mutId == "Neon" then
-				local neonRing = Instance.new("Part")
-				neonRing.Name = "NeonGlowRing"
-				neonRing.Shape = Enum.PartType.Cylinder
-				neonRing.Size = Vector3.new(0.18, 3.6 * scale, 3.6 * scale)
-				neonRing.CFrame = prim.CFrame * CFrame.Angles(0, 0, math.rad(90))
-				neonRing.Color = Color3.fromRGB(0, 245, 255)
-				neonRing.Material = Enum.Material.Neon
-				neonRing.Transparency = 0.35
-				neonRing.Anchored = true
-				neonRing.CanCollide = false
-				neonRing.CanTouch = false
-				neonRing.CanQuery = false
-				neonRing.CastShadow = false
-				neonRing.Parent = model
-
-				addMutationParticles(prim, "NeonVFX", Color3.fromRGB(0, 245, 255), Color3.fromRGB(255, 80, 220), 0.35, 0, 8, 1.0, 2.5, 0.35, 0.65)
+				makeVfxPart("NeonGlowRing", Enum.PartType.Cylinder, Vector3.new(0.18, 3.8 * scale, 3.8 * scale), prim.CFrame * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(0, 245, 255), Enum.Material.Neon, 0.30, model)
+				addMutationParticles(prim, "NeonVFX", Color3.fromRGB(0, 245, 255), Color3.fromRGB(255, 80, 220), 0.38 * scale, 0, 10, 1.2, 2.8, 0.35, 0.70, PARTICLE_ORB_TEX)
 			elseif mutId == "DarkMatter" then
-				addMutationParticles(prim, "DarkMatterVFX", Color3.fromRGB(160, 40, 255), Color3.fromRGB(20, 5, 45), 0.7, 0, 18, 1.5, 4, 0.6, 1.1)
+				makeVfxPart("DarkMatterRing", Enum.PartType.Cylinder, Vector3.new(0.22, 4.1 * scale, 4.1 * scale), prim.CFrame * CFrame.Angles(math.rad(-16), 0, math.rad(90)), Color3.fromRGB(130, 35, 255), Enum.Material.Neon, 0.38, model)
+				addMutationParticles(prim, "DarkMatterVFX", Color3.fromRGB(175, 50, 255), Color3.fromRGB(25, 8, 60), 0.65 * scale, 0, 16, 1.5, 4.0, 0.60, 1.15, PARTICLE_ORB_TEX)
 			elseif mutId == "Glitch" then
-				addMutationParticles(prim, "GlitchVFX", Color3.fromRGB(45, 255, 140), Color3.fromRGB(255, 45, 140), 0.5, 0.1, 24, 3, 7, 0.25, 0.45)
+				makeVfxPart("GlitchPhaseRing", Enum.PartType.Cylinder, Vector3.new(0.14, 4.2 * scale, 4.2 * scale), prim.CFrame * CFrame.Angles(math.rad(34), math.rad(15), math.rad(90)), Color3.fromRGB(50, 255, 145), Enum.Material.Neon, 0.32, model)
+				addMutationParticles(prim, "GlitchVFX", Color3.fromRGB(45, 255, 140), Color3.fromRGB(255, 45, 140), 0.45 * scale, 0.05, 20, 3.0, 6.8, 0.25, 0.48, PARTICLE_STAR_TEX)
 			elseif mutId == "Cosmic" then
-				local ring = Instance.new("Part")
-				ring.Name = "CosmicHalo"
-				ring.Shape = Enum.PartType.Cylinder
-				ring.Size = Vector3.new(0.2, 4.4 * scale, 4.4 * scale)
-				ring.CFrame = prim.CFrame * CFrame.Angles(math.rad(20), 0, math.rad(90))
-				ring.Color = Color3.fromRGB(255, 218, 84)
-				ring.Material = Enum.Material.SmoothPlastic
-				ring.Transparency = 0.25
-				ring.Anchored = true
-				ring.CanCollide = false
-				ring.CanTouch = false
-				ring.CanQuery = false
-				ring.CastShadow = false
-				ring.Parent = model
-
-				addMutationParticles(prim, "CosmicStarsVFX", Color3.fromRGB(255, 230, 110), Color3.fromRGB(110, 185, 255), 0.55, 0, 22, 2, 5, 0.7, 1.3)
+				makeVfxPart("CosmicHalo", Enum.PartType.Cylinder, Vector3.new(0.22, 4.9 * scale, 4.9 * scale), prim.CFrame * CFrame.Angles(math.rad(20), 0, math.rad(90)), Color3.fromRGB(255, 224, 92), Enum.Material.Neon, 0.24, model)
+				addMutationParticles(prim, "CosmicStarsVFX", Color3.fromRGB(255, 236, 125), Color3.fromRGB(105, 195, 255), 0.55 * scale, 0, 20, 2.2, 5.2, 0.70, 1.35, PARTICLE_STAR_TEX)
 			end
 		end
 	end
 
-	-- Soft Cartoon Sky Beam Beacon for readable loot visibility without harsh neon glare!
-	local rank = GameConfig.RarityRank[def.Rarity] or 1
-	if includeSkyBeam and (rank >= 3 or isRustShell) then
-		local beamHeight = rank >= 6 and 220 or (rank >= 5 and 160 or (rank >= 4 and 100 or 42))
-		local beamWidth = rank >= 5 and 2.8 or 1.4
-		local beam = Instance.new("Part")
-		beam.Name = "RarityBeaconBeam"
-		beam.Shape = Enum.PartType.Cylinder
-		beam.Size = Vector3.new(beamHeight, beamWidth, beamWidth)
-		beam.CFrame = prim.CFrame * CFrame.new(0, beamHeight * 0.5, 0) * CFrame.Angles(0, 0, math.rad(90))
-		beam.Color = rarityColor
-		beam.Material = Enum.Material.SmoothPlastic
-		beam.Transparency = rank >= 5 and 0.62 or 0.78
-		beam.Anchored = true
-		beam.CanCollide = false
-		beam.CanTouch = false
-		beam.CanQuery = false
-		beam.CastShadow = false
-		beam.Parent = model
+	-- Luminous Quality-Scaled Sky Beam Beacon for high-visibility loot reads across the 4,020-stud corridor!
+	if includeSkyBeam and (rank >= 3 or (isRustShell and rank >= 2)) then
+		local beamHeight = rank >= 6 and 230 or (rank >= 5 and 165 or (rank >= 4 and 105 or 48))
+		local beamWidth = rank >= 6 and 3.4 or (rank >= 5 and 2.6 or (rank >= 4 and 1.8 or 1.2))
+		local beamTrans = rank >= 6 and 0.50 or (rank >= 5 and 0.58 or (rank >= 4 and 0.68 or 0.78))
+		makeVfxPart("RarityBeaconBeam", Enum.PartType.Cylinder, Vector3.new(beamHeight, beamWidth, beamWidth), prim.CFrame * CFrame.new(0, beamHeight * 0.5, 0) * CFrame.Angles(0, 0, math.rad(90)), rarityColor, Enum.Material.Neon, beamTrans, model)
 	end
 
 	return model

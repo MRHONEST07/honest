@@ -1701,6 +1701,39 @@ local function stepGuardsAndBosses(now: number, dt: number, snaps: {PlayerSnapsh
 	end
 
 	stepBosses(now, dt, snaps, snapByUserId)
+
+	-- Sync per-player PvE chase state for client Chase Music (stops immediately outside chase line / shelter / bounds)
+	local safeLineZ = GameConfig.SafeHarborZ or -180
+	local chasedKindByUid: {[number]: string} = {}
+	for _, g in guards do
+		if g.IsChasing and g.PursuitTargetUserId then
+			local snap = snapByUserId[g.PursuitTargetUserId]
+			if snap and snap.Pos.Z < safeLineZ and not isSnapSafeHaven(snap) then
+				if not chasedKindByUid[g.PursuitTargetUserId] then
+					chasedKindByUid[g.PursuitTargetUserId] = "Guard"
+				end
+			end
+		end
+	end
+	for _, b in bosses do
+		if b.TargetUserId and b.State ~= "PATROL" then
+			local snap = snapByUserId[b.TargetUserId]
+			if snap and snap.Pos.Z < safeLineZ and not isSnapSafeHaven(snap) then
+				chasedKindByUid[b.TargetUserId] = "Boss"
+			end
+		end
+	end
+	for _, p in Players:GetPlayers() do
+		local kind = chasedKindByUid[p.UserId]
+		local isChased = kind ~= nil
+		if (p:GetAttribute("PvEChasing") == true) ~= isChased then
+			p:SetAttribute("PvEChasing", isChased)
+		end
+		local kindStr = kind or ""
+		if p:GetAttribute("PvEChaseKind") ~= kindStr then
+			p:SetAttribute("PvEChaseKind", kindStr)
+		end
+	end
 end
 
 local function stepShelterDomes(now: number, dt: number, snaps: {PlayerSnapshot})

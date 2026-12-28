@@ -1223,8 +1223,14 @@ function CarryAndHatchService.Start()
 		if not hum or hum.Health <= 0 or not root then return end
 
 		if prompt.Name == "GrabRelicPrompt" then
-			local model = prompt.Parent and prompt.Parent.Parent
-			if not model or not model:IsA("Model") or not model:IsDescendantOf(workspace) then return end
+			local model: Instance? = prompt.Parent
+			while model and model ~= workspace do
+				if model:IsA("Model") and model:GetAttribute("RelicId") ~= nil then
+					break
+				end
+				model = model.Parent
+			end
+			if not model or not model:IsA("Model") or model:GetAttribute("RelicId") == nil or not model:IsDescendantOf(workspace) then return end
 			if model:GetAttribute("Claimed") == true then return end
 			local primary = model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart")
 			if not primary or (root.Position - primary.Position).Magnitude > (prompt.MaxActivationDistance + 4.5) then

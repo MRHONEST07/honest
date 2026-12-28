@@ -41,20 +41,26 @@
   - **全图 42 套 4 通道 PBR 贴图 + 3D 架构与地标精修（已保存至 Roblox Cloud `v164`）**：导入 42 套 4 通道 PBR `MaterialVariant` 至 `MaterialService`，升级全图 4,124 个场景部件，精建 728 个港湾/金库建筑部件、16 座主题区传送门拱门、662 个 4,000-stud 护栏柱及 28 座 AI 3D 英雄地标（`Atomic` 流式加载），调优 PBR 光照反射参数。
   - **超长等级与天价终局升级曲线**：扩展 `Jetpack`（Lv.15）、`Exoskeleton`（Lv.15，Lv.6–15 重载冲刺加速最高 +35%）、`CarryCapacity`（Lv.12，基础 13 格 / Pass 15 格，>4 件双列紧凑搬运）、`ShieldDuration`（Lv.15，最高 285s）、`PedestalSlots`（Lv.10）、全新 20 级永久金库超频 **`VaultOverclock`（Vault Power Core，最高 4.0x 收益、重生保留、满级 $1Qi）** 以及 3 大道具（Lv.15 射程/时长/推力与冷却全方位成长），价格阶梯延伸至 `T` / `Qa` / `Qi`，`FormatUtil` 补充 `Sx` 单位。
 
+- **Cloud `v170`（分支 `feat/pbr-relic-remodel-vfx-chase-music`）：全场景 100% 4 通道 PBR 贴图补齐 + 15/15 可偷盗遗物与 3 道具 3D 重建 + 6 档品质特效 + 追逐音乐与追逐线截断 + 拾取修复**
+  - **全图建筑、道具与守卫 100% 4 通道 PBR（零建筑/地图改模）**：替换全部 16 套缺通道 `Map_*` 材质（覆盖 2,926 个部件），补齐 66 个裸奔道具件（跑步机、去锈台、护盾墙、黑市终端、展台与楼梯）及 322 个守卫/Boss 部件，全部使用 100% 权限合规 4 通道 PBR（零 `TexturePack` 上传报错），并新增 35 处轻量 60-FPS 安全建筑/道具粒子特效。
+  - **15/15 可偷盗遗物 + 3 核心道具 3D 重建模 & 拾取修复**：重新 3D 建模全部 15 个遗物模板与 `CyberJetpack`/`CyberStunBaton`/`EnforcerDrone`；拍平嵌套子模型使 `Core` 直挂顶层并开启 `CanQuery = true`，同时加固 `CarryAndHatchService` 的 `GrabRelicPrompt` 祖先查找，实测拾取与头顶搬运 100% 正常。
+  - **6 档品质视觉特效 + 5 种变异升级**：`RelicSpawnerService.BuildRelicVisual` 保留 3D 网格 PBR 质感并叠加轻度 Relic 配色，建立 `Common`→`Secret` 6 档光环/星环/精细粒子/光柱阶梯（0 Highlight / 0 PointLight）。
+  - **动态追逐音乐（越过追逐线立即结束）**：接入官方已验 APM 曲目 `ChaseBGM`（守卫/无人机）与 `RaidChaseBGM`（Boss/偷家赃物），服务端同步追逐状态，客户端 `AudioController` 平滑淡入淡出并在越过安全港追逐线（`Z >= -180`）、进入穹顶或脱战/入库时立即停止追逐曲并恢复日常 BGM。
+
 *(历史验收明细与技术红线见 `docs/handoff.md`，v2.0 玩法定稿见 `docs/v2-tsunami-redesign.md`。)*
 
 ---
 
 ## 当前目标（Current Goal）
 
-### P0：合并 PR #43 与 `feat/live-monetization-and-endgame-upgrades`，并在 Studio 确认 `Alt+P` 发布 Cloud `v164`
+### P0：按序合并 PR #43 → PR #44 → PR #45，并在 Studio 确认 `Alt+P` 发布 Cloud `v170`
 - **要达成什么效果 / 玩家体验**
-  - 将 PR #43（审计加固与移动端打磨）与今日的正式商业化 ID、全图 PBR/3D 升级记录、天价多级终局成长线合入 `main`，确保 GitHub 仓库与 Roblox Cloud `v164` 完全对齐。
+  - 将 PR #43（审计加固）、PR #44（11/11 正式商业化与终局升级曲线）与 PR #45（全图 4 通道 PBR、15 遗物/3 道具 3D 重建、6 档品质特效、追逐音乐与拾取修复）按序合入 `main`，确保 GitHub 与 Roblox Cloud `v170` 完全对齐。
 - **验收标准（Acceptance Criteria）**
   - [x] 通过 Open Cloud 完成 Creator Hub 配置：`Maximum Visitor Count = 8`、`R15` 校验、7 Pass / 4 Product 真实 ID 发布并回填 `GameConfig.luau`。
-  - [x] 完成全图 42 套 PBR 材质与 3D 架构/地标精修并保存至 Roblox Cloud `v164`。
+  - [x] 完成全图 4 通道 PBR 贴图补齐、15/15 遗物与 3 道具 3D 重建、6 档品质特效、动态追逐音乐及拾取修复，Playtest 实测 0 报错并保存至 Roblox Cloud `v170`。
   - [x] 扩展 Carry / Base / Gadgets / Jetpack 升级等级与 `T`/`Qa`/`Qi` 曲线，新增 20 级 `VaultOverclock` 并 Playtest 校验通过。
-  - [ ] 合并 PR #43 与本 PR 至 `main`，并在 Studio 按 **`Alt+P` Publish to Roblox** 正式对外发布 `v164`。
+  - [ ] 按序合并 PR #43 → PR #44 → PR #45 至 `main`，并在 Studio 按 **`Alt+P` Publish to Roblox** 正式对外发布 `v170`。
 
 ### P1：双人联机 / 手机真机实测与上线前配置核对
 - **要达成什么效果 / 玩家体验**
