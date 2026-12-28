@@ -599,9 +599,28 @@ function CarryAndHatchService.RenderPedestalItem(base: Model, slotIndex: number,
 	local rarityColor = GameConfig.RarityColors[def.Rarity] or Color3.fromRGB(0, 235, 255)
 
 	if anchor then
-		local vis = RelicSpawnerService.BuildRelicVisual(item.RelicId, item.Mutations, false, GameConfig.RarityRank[def.Rarity] >= 4)
+		-- Indoor pedestal display: NO sky pillar piercing ceilings/billboards; fit neatly above plinth!
+		local vis = RelicSpawnerService.BuildRelicVisual(item.RelicId, item.Mutations, false, false)
 		vis.Name = "DisplayedRelic"
-		vis:PivotTo(anchor.CFrame)
+		local _, sz = vis:GetBoundingBox()
+		local maxDim = math.max(sz.X, sz.Y, sz.Z)
+		if maxDim > 4.2 then
+			local ratio = 4.2 / maxDim
+			pcall(function() vis:ScaleTo(ratio) end)
+			for _, d in vis:GetDescendants() do
+				if d:IsA("Beam") then
+					d.CurveSize0 *= ratio
+					d.CurveSize1 *= ratio
+					d.Width0 *= ratio
+					d.Width1 *= ratio
+				end
+			end
+			_, sz = vis:GetBoundingBox()
+		end
+		local trimTopY = trim and (trim.Position.Y + trim.Size.Y * 0.5) or (anchor.Position.Y - 1.9)
+		local targetY = trimTopY + sz.Y * 0.5 + 0.35
+		local targetCF = CFrame.new(anchor.Position.X, targetY, anchor.Position.Z) * (anchor.CFrame - anchor.CFrame.Position)
+		vis:PivotTo(targetCF)
 		vis.Parent = ped
 	end
 	if trim then trim.Color = rarityColor end
